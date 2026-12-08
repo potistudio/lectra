@@ -1,0 +1,7 @@
+packages:
+  - "shared/schema"
+  - "desktop"
+  - "server/web"
+
+allowBuilds:
+  esbuild: true

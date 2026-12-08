@@ -1,0 +1,376 @@
+"""Process-isolated local inference worker for Lectra Desktop (SPEC-01 §2.1, §4, §5).
+
+Runs out-of-process over JSON-lines stdio IPC so a worker crash never stops active recording.
+Requires no server PC, no account, and works fully offline once models are installed.
+
+Protocol (one JSON object per line):
+    request : {"id": "...", "method": "health|transcribe|summarize|embed|list_adapters", "params": {...}}
+    response: {"id": "...", "ok": true, "result": {...}, "meta": {...}?}
+            | {"id": "...", "ok": false, "error": {"code": "...", "message": "..."}}
+
+ASR adapters are pluggable. Each adapter is described by metadata (model, size, runtime module,
+weights location). If the runtime or weights are not installed, the worker reports that
+honestly: with ``allow_fallback=false`` it returns ``ASR_RUNTIME_UNAVAILABLE``; with
+``allow_fallback=true`` it uses the deterministic offline stub and flags ``fallback: true`` in
+``meta.adapter`` so placeholder text is never mistaken for a real transcript.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+from lectra_core import (
+    ASRAdapter,
+    ASRRequest,
+    LocalDeterministicASRAdapter,
+    LocalExtractiveLLMAdapter,
+    LocalHashEmbeddingAdapter,
+    PolicyAction,
+    PolicyViolationError,
+    Segment,
+    SessionPolicy,
+    SummaryRequest,
+    TranscriptRevision,
+    Word,
+    assert_policy_allowed,
+    validate_citations,
+)
+
+PROTOCOL_VERSION = "jsonl-v1"
+WORKER_VERSION = "0.2.0"
+
+
+class AdapterUnavailableError(RuntimeError):
+    """The requested ASR runtime/weights are not installed (or the binding is not implemented)."""
+
+
+class RequestError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class ASRAdapterSpec:
+    model_id: str
+    family: str
+    parameters: str
+    runtime_modules: tuple[str, ...]
+    weights_dirname: str
+    binding_implemented: bool
+    supports_word_timestamps: bool
+    notes: str
+
+
+# Metadata only; nothing here downloads anything. Weights live in <models_dir>/<weights_dirname>.
+ASR_ADAPTER_SPECS: dict[str, ASRAdapterSpec] = {
+    "cohere-transcribe-2.0": ASRAdapterSpec(
+        model_id="cohere-transcribe-2.0",
+        family="cohere-transcribe",
+        parameters="2B",
+        runtime_modules=("mlx_audio", "transformers"),
+        weights_dirname="cohere-transcribe-2.0",
+        binding_implemented=False,
+        supports_word_timestamps=False,
+        notes="Default candidate (SPEC-01 §4). Runtime binding pending P0 verification on MLX Audio / Transformers.",
+    ),
+    "cohere-transcribe-2.0-nano": ASRAdapterSpec(
+        model_id="cohere-transcribe-2.0-nano",
+        family="cohere-transcribe",
+        parameters="450M",
+        runtime_modules=("mlx_audio", "transformers"),
+        weights_dirname="cohere-transcribe-2.0-nano",
+        binding_implemented=False,
+        supports_word_timestamps=False,
+        notes="Lightweight candidate for CPU / low-memory machines. Runtime binding pending P0 verification.",
+    ),
+    "faster-whisper": ASRAdapterSpec(
+        model_id="faster-whisper",
+        family="whisper",
+        parameters="model-dependent (CTranslate2)",
+        runtime_modules=("faster_whisper",),
+        weights_dirname="faster-whisper",
+        binding_implemented=True,
+        supports_word_timestamps=True,
+        notes="Plugin ASR via faster-whisper (CTranslate2). Weights must be a local CTranslate2 model directory.",
+    ),
+}
+
+
+def _module_available(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def default_models_dir() -> Path:
+    env = os.environ.get("LECTRA_MODELS_DIR")
+    if env:
+        return Path(env)
+    return Path.home() / ".lectra" / "models"
+
+
+class FasterWhisperASRAdapter(ASRAdapter):
+    """Real local ASR through faster-whisper. Imported lazily; only used when installed."""
+
+    runtime_name = "faster-whisper"
+
+    def __init__(self, weights_path: Path, device: str = "auto", compute_type: str = "default") -> None:
+        self.weights_path = weights_path
+        self.device = device
+        self.compute_type = compute_type
+        self._model: Any = None
+
+    def _load(self) -> Any:
+        if self._model is None:
+            from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+
+            self._model = WhisperModel(str(self.weights_path), device=self.device, compute_type=self.compute_type)
+        return self._model
+
+    def transcribe(self, request: ASRRequest) -> TranscriptRevision:
+        model = self._load()
+        language = None if request.language == "auto" else request.language
+        raw_segments, info = model.transcribe(
+            str(request.audio_path), language=language, word_timestamps=True, vad_filter=True
+        )
+        detected = language or getattr(info, "language", None)
+        off = request.chunk_offset_ms
+        segments: list[Segment] = []
+        for seg in raw_segments:
+            words = [
+                Word(
+                    text=w.word,
+                    start_ms=off + int(round(w.start * 1000)),
+                    end_ms=off + int(round(w.end * 1000)),
+                    confidence=float(w.probability) if getattr(w, "probability", None) is not None else None,
+                )
+                for w in (getattr(seg, "words", None) or [])
+            ]
+            segments.append(
+                Segment(
+                    segment_id=uuid4(),
+                    start_ms=off + int(round(seg.start * 1000)),
+                    end_ms=off + int(round(seg.end * 1000)),
+                    speaker_kind="unknown",
+                    language=detected,
+                    verbatim=seg.text.strip(),
+                    words=words,
+                )
+            )
+        return TranscriptRevision(
+            revision_id=uuid4(),
+            session_id=request.session_id,
+            created_at=datetime.now(timezone.utc),
+            origin="clean_asr" if request.mode == "clean" else "asr",
+            model_id=request.model_id,
+            model_revision=self.weights_path.name,
+            runtime=self.runtime_name,
+            transcript_mode=request.mode,
+            segments=segments,
+        )
+
+
+class LocalInferenceWorker:
+    def __init__(self, models_dir: Path | None = None) -> None:
+        self.models_dir = models_dir or default_models_dir()
+        self.asr = LocalDeterministicASRAdapter()
+        self.llm = LocalExtractiveLLMAdapter()
+        self.embedder = LocalHashEmbeddingAdapter()
+        self._asr_cache: dict[str, ASRAdapter] = {}
+
+    # ------------------------------------------------------------------ adapters
+
+    def describe_adapter(self, model_id: str) -> dict[str, Any]:
+        spec = ASR_ADAPTER_SPECS.get(model_id)
+        if spec is None:
+            return {
+                "model_id": model_id,
+                "known": False,
+                "available": False,
+                "reason": f"unknown ASR model '{model_id}'",
+            }
+        runtime_module = next((m for m in spec.runtime_modules if _module_available(m)), None)
+        weights_path = self.models_dir / spec.weights_dirname
+        weights_present = weights_path.is_dir() and any(weights_path.iterdir())
+        reasons: list[str] = []
+        if runtime_module is None:
+            reasons.append(f"runtime not installed (one of: {', '.join(spec.runtime_modules)})")
+        if not weights_present:
+            reasons.append(f"weights not found in {weights_path}")
+        if not spec.binding_implemented:
+            reasons.append("adapter binding not implemented yet")
+        return {
+            **asdict(spec),
+            "runtime_modules": list(spec.runtime_modules),
+            "known": True,
+            "runtime_module": runtime_module,
+            "weights_path": str(weights_path),
+            "weights_present": weights_present,
+            "available": not reasons,
+            "reason": "; ".join(reasons) or None,
+        }
+
+    def list_adapters(self) -> list[dict[str, Any]]:
+        return [self.describe_adapter(mid) for mid in ASR_ADAPTER_SPECS]
+
+    def select_asr_adapter(self, model_id: str, allow_fallback: bool) -> tuple[ASRAdapter, dict[str, Any]]:
+        info = self.describe_adapter(model_id)
+        if info["available"]:
+            adapter = self._asr_cache.get(model_id)
+            if adapter is None:
+                if model_id == "faster-whisper":
+                    adapter = FasterWhisperASRAdapter(Path(info["weights_path"]))
+                else:  # pragma: no cover - guarded by binding_implemented
+                    raise AdapterUnavailableError(f"no binding for {model_id}")
+                self._asr_cache[model_id] = adapter
+            return adapter, {"requested": model_id, "selected": model_id, "fallback": False, "reason": None}
+        if not allow_fallback:
+            raise AdapterUnavailableError(f"{model_id}: {info['reason']}")
+        return self.asr, {
+            "requested": model_id,
+            "selected": self.asr.runtime_name,
+            "fallback": True,
+            "reason": info["reason"],
+        }
+
+    # ------------------------------------------------------------------ requests
+
+    @staticmethod
+    def _policy(params: dict[str, Any]) -> SessionPolicy:
+        return SessionPolicy.model_validate(params.get("policy") or {})
+
+    def _guard_cloud(self, params: dict[str, Any]) -> None:
+        # This worker only runs local inference; any request flagged as cloud must be permitted.
+        if bool(params.get("is_cloud_provider", False)):
+            assert_policy_allowed(self._policy(params), PolicyAction.CLOUD_AI)
+
+    def _health(self) -> dict[str, Any]:
+        return {
+            "asr_runtime": self.asr.runtime_name,
+            "llm_provider": self.llm.provider_name,
+            "embedding_model": self.embedder.model_id,
+            "asr_adapters": self.list_adapters(),
+            "models_dir": str(self.models_dir),
+            "offline": True,
+            "protocol": PROTOCOL_VERSION,
+            "worker_version": WORKER_VERSION,
+        }
+
+    def _transcribe(self, params: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        self._guard_cloud(params)
+        audio_path = Path(params["audio_path"])
+        if not audio_path.is_file():
+            raise RequestError("AUDIO_NOT_FOUND", f"audio file not found: {audio_path.name}")
+        model_id = params.get("model_id", "cohere-transcribe-2.0")
+        mode = params.get("mode", "verbatim")
+        if mode not in ("verbatim", "clean"):
+            raise RequestError("INVALID_PARAMS", f"unsupported mode '{mode}'")
+        adapter, selection = self.select_asr_adapter(model_id, bool(params.get("allow_fallback", False)))
+        asr_req = ASRRequest(
+            session_id=UUID(params["session_id"]),
+            audio_path=audio_path,
+            model_id=model_id,
+            language=params.get("language", "auto"),
+            mode=mode,
+            chunk_offset_ms=int(params.get("chunk_offset_ms", 0)),
+        )
+        revision = adapter.transcribe(asr_req)
+        return revision.model_dump(mode="json"), {"adapter": selection}
+
+    def _summarize(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._guard_cloud(params)
+        revision = TranscriptRevision.model_validate(params["revision"])
+        sum_req = SummaryRequest(
+            session_id=UUID(params["session_id"]),
+            revision=revision,
+            template_id=params.get("template_id", "lecture_summary"),
+            provider=params.get("provider", "local"),
+            model_id=params.get("model_id", "qwen2.5:7b-instruct-q4"),
+            is_cloud_provider=bool(params.get("is_cloud_provider", False)),
+            policy=self._policy(params),
+        )
+        summary = self.llm.summarize(sum_req)
+        # Defense in depth: every citation must map to a real segment of the input revision.
+        validate_citations(revision, summary.citations)
+        return summary.model_dump(mode="json")
+
+    def _embed(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._guard_cloud(params)
+        texts = params.get("texts") or []
+        if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
+            raise RequestError("INVALID_PARAMS", "texts must be a list of strings")
+        vectors = self.embedder.embed(list(texts))
+        return {"model_id": self.embedder.model_id, "dimensions": self.embedder.dimensions, "vectors": vectors}
+
+    def handle_request(self, req: Any) -> dict[str, Any]:
+        if not isinstance(req, dict):
+            return {"id": None, "ok": False, "error": {"code": "INVALID_REQUEST", "message": "request must be a JSON object"}}
+        req_id = req.get("id")
+        method = req.get("method")
+        params = req.get("params") or {}
+
+        try:
+            if not isinstance(params, dict):
+                raise RequestError("INVALID_PARAMS", "params must be an object")
+            if method == "health":
+                return {"id": req_id, "ok": True, "result": self._health()}
+            if method == "list_adapters":
+                return {"id": req_id, "ok": True, "result": {"adapters": self.list_adapters()}}
+            if method == "transcribe":
+                result, meta = self._transcribe(params)
+                return {"id": req_id, "ok": True, "result": result, "meta": meta}
+            if method == "summarize":
+                return {"id": req_id, "ok": True, "result": self._summarize(params)}
+            if method == "embed":
+                return {"id": req_id, "ok": True, "result": self._embed(params)}
+            return {
+                "id": req_id,
+                "ok": False,
+                "error": {"code": "UNKNOWN_METHOD", "message": f"Unknown method: {method}"},
+            }
+        except PolicyViolationError as exc:
+            return {"id": req_id, "ok": False, "error": {"code": "POLICY_DENIED", "message": str(exc)}}
+        except AdapterUnavailableError as exc:
+            return {"id": req_id, "ok": False, "error": {"code": "ASR_RUNTIME_UNAVAILABLE", "message": str(exc)}}
+        except RequestError as exc:
+            return {"id": req_id, "ok": False, "error": {"code": exc.code, "message": str(exc)}}
+        except KeyError as exc:
+            return {"id": req_id, "ok": False, "error": {"code": "INVALID_PARAMS", "message": f"missing parameter {exc}"}}
+        except Exception as exc:  # noqa: BLE001 - worker must answer, never die on a bad request
+            return {"id": req_id, "ok": False, "error": {"code": "WORKER_ERROR", "message": f"{type(exc).__name__}: {exc}"}}
+
+
+def serve_stdio(stdin: Any = None, stdout: Any = None) -> None:
+    stdin = stdin or sys.stdin
+    stdout = stdout or sys.stdout
+    worker = LocalInferenceWorker()
+    for line in stdin:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            request = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            response: dict[str, Any] = {
+                "id": None,
+                "ok": False,
+                "error": {"code": "INVALID_JSON", "message": f"line is not valid JSON: {exc.msg}"},
+            }
+        else:
+            response = worker.handle_request(request)
+        stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+        stdout.flush()
+
+
+if __name__ == "__main__":
+    serve_stdio()

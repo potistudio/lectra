@@ -1,0 +1,340 @@
+use serde::{Deserialize, Serialize};
+
+pub const SCHEMA_VERSION: &str = "1.0";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionSource {
+    Zoom,
+    Manual,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingState {
+    Idle,
+    Detecting,
+    Recording,
+    Paused,
+    Finalizing,
+    Finalized,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscriptOrigin {
+    Asr,
+    CleanAsr,
+    Manual,
+    Postprocess,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscriptMode {
+    Verbatim,
+    Clean,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeakerKind {
+    SelfSpeaker,
+    Inferred,
+    Unknown,
+}
+
+impl SpeakerKind {
+    pub fn as_wire(&self) -> &'static str {
+        match self {
+            SpeakerKind::SelfSpeaker => "self",
+            SpeakerKind::Inferred => "inferred",
+            SpeakerKind::Unknown => "unknown",
+        }
+    }
+
+    pub fn from_wire(v: &str) -> Self {
+        match v {
+            "self" => SpeakerKind::SelfSpeaker,
+            "inferred" => SpeakerKind::Inferred,
+            _ => SpeakerKind::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SessionPolicy {
+    #[serde(default)]
+    pub server_sync_allowed: bool,
+    #[serde(default)]
+    pub remote_audio_allowed: bool,
+    #[serde(default)]
+    pub remote_transcript_allowed: bool,
+    #[serde(default)]
+    pub remote_summary_allowed: bool,
+    #[serde(default)]
+    pub cloud_ai_allowed: bool,
+    #[serde(default)]
+    pub cloud_storage_allowed: bool,
+    #[serde(default)]
+    pub mcp_allowed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Course {
+    pub course_id: String,
+    pub name: String,
+    pub code: Option<String>,
+    pub tags: Vec<String>,
+    pub default_policy: SessionPolicy,
+    pub export_preset_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionMetadata {
+    pub schema_version: String,
+    pub session_id: String,
+    pub device_id: String,
+    pub source: SessionSource,
+    pub title: String,
+    pub course_id: Option<String>,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    pub duration_ms: i64,
+    pub recording_state: RecordingState,
+    pub tags: Vec<String>,
+    pub policy: SessionPolicy,
+    pub version: i64,
+    pub current_revision_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioChunk {
+    pub chunk_id: String,
+    pub session_id: String,
+    pub track_id: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub sha256: String,
+    pub bytes: i64,
+    pub mime_type: String,
+    pub sample_rate: i32,
+    pub channels: i32,
+    pub gap_before_ms: i64,
+    pub relative_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Word {
+    pub text: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub confidence: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Segment {
+    pub segment_id: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub speaker_id: Option<String>,
+    pub speaker_kind: String,
+    pub language: Option<String>,
+    pub verbatim: String,
+    pub clean: Option<String>,
+    pub edited: Option<String>,
+    pub words: Vec<Word>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscriptRevision {
+    pub revision_id: String,
+    pub session_id: String,
+    pub parent_revision_id: Option<String>,
+    pub created_at: String,
+    pub origin: TranscriptOrigin,
+    pub model_id: Option<String>,
+    pub model_revision: Option<String>,
+    pub runtime: Option<String>,
+    pub transcript_mode: TranscriptMode,
+    pub segments: Vec<Segment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Citation {
+    pub revision_id: String,
+    pub segment_id: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Summary {
+    pub summary_id: String,
+    pub session_id: String,
+    pub revision_id: String,
+    pub created_at: String,
+    pub provider: String,
+    pub model_id: String,
+    pub template_id: String,
+    pub markdown: String,
+    pub citations: Vec<Citation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    Asr,
+    Summarize,
+    Embed,
+    ExportSync,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionTarget {
+    Local,
+    ServerPreferred,
+    ServerOnly,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Job {
+    pub job_id: String,
+    pub idempotency_key: String,
+    pub session_id: String,
+    pub kind: JobKind,
+    pub input_revision_id: Option<String>,
+    pub status: JobStatus,
+    pub execution_target: ExecutionTarget,
+    pub attempts: i32,
+    pub progress: Option<f64>,
+    pub result_ref: Option<String>,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub session_id: String,
+    pub revision_id: String,
+    pub segment_id: String,
+    pub title: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub excerpt: String,
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordingManifest {
+    pub schema_version: String,
+    pub session_id: String,
+    pub recording_state: RecordingState,
+    pub sample_rate: i32,
+    pub channels: i32,
+    pub chunks: Vec<AudioChunk>,
+    pub updated_at: String,
+}
+
+/// Lightweight listing entry for transcript revision history (SPEC-01 §6: 編集前の版へ戻せる).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RevisionInfo {
+    pub revision_id: String,
+    pub session_id: String,
+    pub parent_revision_id: Option<String>,
+    pub created_at: String,
+    pub origin: TranscriptOrigin,
+    pub model_id: Option<String>,
+    pub runtime: Option<String>,
+    pub transcript_mode: TranscriptMode,
+    pub segment_count: i64,
+    pub is_current: bool,
+}
+
+/// Partial metadata update. `None` fields are left unchanged.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SessionMetadataPatch {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub course_id: Option<String>,
+    /// Explicitly detach the session from its course (since `course_id: None` means "unchanged").
+    #[serde(default)]
+    pub clear_course_id: bool,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeleteMode {
+    /// Hide from library/search; all local files are kept and can be restored.
+    Soft,
+    /// Permanently remove local DB rows and audio/transcript/summary files.
+    Hard,
+}
+
+/// Result of a delete, always carrying an explicit notice about copies that this app
+/// does NOT delete (SPEC-01 §9 自動削除なし, §11 削除済みデータの残存を明示).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeletionReport {
+    pub session_id: String,
+    pub mode: DeleteMode,
+    pub local_files_removed: bool,
+    pub cancelled_outbox_entries: usize,
+    pub synced_destinations: Vec<String>,
+    pub residual_notices: Vec<String>,
+}
+
+/// Non-secret local application settings stored in SQLite `app_settings`.
+/// Credentials (API keys, OAuth tokens, server secrets) MUST live in the OS secure store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppSettings {
+    pub language: String,
+    pub theme: String,
+    pub auto_record_enabled: bool,
+    pub microphone_enabled: bool,
+    pub reconnect_grace_ms: i64,
+    pub chunk_duration_ms: i64,
+    pub asr_execution_target: ExecutionTarget,
+    pub summarize_execution_target: ExecutionTarget,
+    pub embed_execution_target: ExecutionTarget,
+    pub cloud_asr_fallback_enabled: bool,
+    pub asr_model_id: String,
+    pub server_url: Option<String>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            language: "ja".into(),
+            theme: "system".into(),
+            auto_record_enabled: false, // SPEC-01 §3.1 初期状態は自動録音OFF
+            microphone_enabled: false,  // SPEC-01 §3.3 マイクは初期OFF
+            reconnect_grace_ms: 30_000,
+            chunk_duration_ms: 30_000,
+            asr_execution_target: ExecutionTarget::Local,
+            summarize_execution_target: ExecutionTarget::Local,
+            embed_execution_target: ExecutionTarget::Local,
+            cloud_asr_fallback_enabled: false, // SPEC-01 §4.1 クラウドASRへの自動切替は既定OFF
+            asr_model_id: "cohere-transcribe-2.0".into(),
+            server_url: None, // SPEC-01 §10 接続なしが既定
+        }
+    }
+}

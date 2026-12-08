@@ -1,0 +1,283 @@
+pub mod audio_import;
+pub mod commands;
+pub mod exporter;
+pub mod local_summary;
+pub mod models;
+pub mod policy;
+pub mod recorder;
+pub mod settings;
+pub mod storage;
+pub mod sync_outbox;
+pub mod worker_bridge;
+
+#[cfg(test)]
+mod tests_backend;
+
+use crate::commands::AppState;
+use crate::storage::LocalStore;
+use crate::worker_bridge::WorkerConfig;
+use std::path::PathBuf;
+use tauri::Manager;
+
+/// Default location of the Python worker project. Overridable via LECTRA_WORKER_DIR /
+/// LECTRA_WORKER_PROGRAM (see `WorkerConfig::from_env`). The worker is started lazily, so the
+/// app launches and records even when Python/uv is not installed.
+fn default_worker_dir(app: &tauri::App) -> PathBuf {
+    let bundled = app
+        .path()
+        .resource_dir()
+        .map(|d| d.join("worker"))
+        .ok()
+        .filter(|d| d.join("pyproject.toml").exists());
+    bundled.unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../worker")))
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("./.lectra-data"));
+            let store = LocalStore::open(&data_dir).expect("failed to initialize Lectra LocalStore");
+            let _ = sync_outbox::recover_in_flight(&store);
+            let worker = WorkerConfig::from_env(&default_worker_dir(app));
+            app.manage(AppState::new(store, worker));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_sessions,
+            commands::list_courses,
+            commands::create_course,
+            commands::start_manual_recording,
+            commands::pause_recording,
+            commands::resume_recording,
+            commands::append_recording_chunk,
+            commands::stop_recording,
+            commands::get_recording_state,
+            commands::import_audio_file,
+            commands::update_session_policy,
+            commands::update_session_metadata,
+            commands::delete_session,
+            commands::get_transcript_revision,
+            commands::list_revisions,
+            commands::save_manual_edit,
+            commands::restore_transcript_revision,
+            commands::transcribe_session,
+            commands::list_summaries,
+            commands::create_local_summary,
+            commands::search_fulltext,
+            commands::list_jobs,
+            commands::enqueue_local_job,
+            commands::preview_export,
+            commands::write_export_file,
+            commands::get_app_settings,
+            commands::save_app_settings,
+            commands::list_sync_outbox,
+            commands::resolve_sync_conflict,
+            commands::switch_sync_owner,
+            commands::evaluate_server_capabilities,
+            commands::worker_status,
+            commands::worker_health,
+            commands::worker_reset,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Lectra desktop application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exporter::{render_export, ExportOptions};
+    use super::models::*;
+    use super::policy::{assert_allowed, redact_log_message, PolicyAction};
+    use super::recorder::{RecordingController, ZoomDetectorAction, ZoomMeetingEvent};
+    use super::storage::LocalStore;
+    use chrono::Utc;
+    use tempfile::tempdir;
+    use uuid::Uuid;
+
+    #[test]
+    fn standalone_offline_lifecycle_and_verbatim_restore() {
+        let dir = tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+
+        let course = store
+            .create_course("科学技術社会論", Some("STS101"), vec!["lecture".into()])
+            .unwrap();
+        let session = store
+            .create_session(
+                "第10回 ガバナンス",
+                SessionSource::Manual,
+                Some(course.course_id),
+                vec!["lecture".into()],
+                RecordingState::Recording,
+            )
+            .unwrap();
+        assert!(!session.policy.server_sync_allowed);
+        assert!(!session.policy.cloud_ai_allowed);
+
+        // Persist audio chunk atomically and verify crash recovery
+        let chunk = store
+            .persist_audio_chunk(
+                &session.session_id,
+                "remote",
+                0,
+                30_000,
+                16_000,
+                1,
+                0,
+                "audio/flac",
+                "flac",
+                b"dummy-flac-frame-data",
+            )
+            .unwrap();
+        let recovered = store.recover_chunks_from_manifest(&session.session_id).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].sha256, chunk.sha256);
+
+        // Save immutable original verbatim ASR revision
+        let orig_seg_id = Uuid::new_v4().to_string();
+        let orig_rev = TranscriptRevision {
+            revision_id: Uuid::new_v4().to_string(),
+            session_id: session.session_id.clone(),
+            parent_revision_id: None,
+            created_at: Utc::now().to_rfc3339(),
+            origin: TranscriptOrigin::Asr,
+            model_id: Some("cohere-transcribe-2.0".into()),
+            model_revision: Some("v2.0".into()),
+            runtime: Some("mlx-audio".into()),
+            transcript_mode: TranscriptMode::Verbatim,
+            segments: vec![Segment {
+                segment_id: orig_seg_id.clone(),
+                start_ms: 0,
+                end_ms: 5_000,
+                speaker_id: None,
+                speaker_kind: "unknown".into(),
+                language: Some("ja".into()),
+                verbatim: "えーと、技術ガバナンスと課題について説明します。".into(),
+                clean: None,
+                edited: None,
+                words: vec![],
+            }],
+        };
+        store.save_transcript_revision(&orig_rev, true).unwrap();
+
+        // Immutability check: re-saving same revision fails with conflict
+        assert!(store.save_transcript_revision(&orig_rev, false).is_err());
+
+        // Japanese fulltext search (both trigram >= 3 chars and short term 2 chars)
+        let hits_long = store.search_fulltext("技術ガバナンス", 10).unwrap();
+        assert_eq!(hits_long.len(), 1);
+        let hits_short = store.search_fulltext("課題", 10).unwrap();
+        assert_eq!(hits_short.len(), 1);
+
+        // Derived manual edit keeps original intact and allows restoring original verbatim
+        let edited_rev = store
+            .create_edited_revision(
+                &orig_rev.revision_id,
+                &[(orig_seg_id, "技術ガバナンスと課題について説明します。".into())],
+            )
+            .unwrap();
+        assert_eq!(
+            store.get_session(&session.session_id).unwrap().current_revision_id.as_deref(),
+            Some(edited_rev.revision_id.as_str())
+        );
+        store
+            .restore_revision(&session.session_id, &orig_rev.revision_id)
+            .unwrap();
+        assert_eq!(
+            store.get_session(&session.session_id).unwrap().current_revision_id.as_deref(),
+            Some(orig_rev.revision_id.as_str())
+        );
+
+        // Export preview & SRT timestamp override warning
+        let loaded_session = store.get_session(&session.session_id).unwrap();
+        let preview = render_export(
+            &loaded_session,
+            Some(&orig_rev),
+            &[],
+            &ExportOptions {
+                format: "srt".into(),
+                include_transcript: true,
+                include_summary: false,
+                include_metadata: false,
+                timestamp_style: "none".into(),
+                include_speaker: false,
+                use_edited_if_available: true,
+            },
+        );
+        assert!(!preview.warnings.is_empty());
+        assert!(preview.content.contains("00:00:00,000 --> 00:00:05,000"));
+    }
+
+    #[test]
+    fn job_idempotency_policy_guard_and_zoom_reconnect_grace() {
+        let dir = tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+        let session = store
+            .create_session("Zoom Lecture", SessionSource::Zoom, None, vec![], RecordingState::Idle)
+            .unwrap();
+
+        let j1 = store
+            .enqueue_job("asr-key-1", &session.session_id, JobKind::Asr, None, ExecutionTarget::Local)
+            .unwrap();
+        let j2 = store
+            .enqueue_job("asr-key-1", &session.session_id, JobKind::Asr, None, ExecutionTarget::Local)
+            .unwrap();
+        assert_eq!(j1.job_id, j2.job_id);
+
+        // Policy denies all external actions by default
+        assert!(assert_allowed(&session.policy, PolicyAction::CloudAi).is_err());
+        assert!(assert_allowed(&session.policy, PolicyAction::ServerSync).is_err());
+        assert!(assert_allowed(&session.policy, PolicyAction::McpExpose).is_err());
+
+        // Diagnostic log redaction
+        let redacted = redact_log_message("auth failed api_key=sk-1234567890 token=lct_secret");
+        assert!(!redacted.contains("sk-1234567890"));
+        assert!(!redacted.contains("lct_secret"));
+
+        // Zoom detector: SDK unavailable falls back to manual; reconnect grace prevents double session
+        let mut ctrl = RecordingController::default();
+        let join_ev = ZoomMeetingEvent {
+            meeting_id: "m-100".into(),
+            title: Some("CS101".into()),
+            in_meeting: true,
+            recording_permitted: true,
+            timestamp_ms: 1_000,
+        };
+        assert!(matches!(
+            ctrl.handle_zoom_event(&join_ev),
+            ZoomDetectorAction::FallbackToManual { .. }
+        ));
+
+        ctrl.set_sdk_available(true);
+        ctrl.set_auto_record(true);
+        assert!(matches!(
+            ctrl.handle_zoom_event(&join_ev),
+            ZoomDetectorAction::StartNewSession { .. }
+        ));
+        ctrl.start_manual(session.session_id.clone()).unwrap();
+        // Duplicate join event is ignored
+        assert_eq!(ctrl.handle_zoom_event(&join_ev), ZoomDetectorAction::NoOp);
+
+        // Short disconnect (10s < 30s grace) pauses then resumes same session
+        let leave_ev = ZoomMeetingEvent {
+            in_meeting: false,
+            timestamp_ms: 10_000,
+            ..join_ev.clone()
+        };
+        assert!(matches!(
+            ctrl.handle_zoom_event(&leave_ev),
+            ZoomDetectorAction::PauseForReconnectGrace { .. }
+        ));
+        let rejoin_ev = ZoomMeetingEvent {
+            in_meeting: true,
+            timestamp_ms: 20_000,
+            ..join_ev
+        };
+        assert!(matches!(
+            ctrl.handle_zoom_event(&rejoin_ev),
+            ZoomDetectorAction::ResumeCurrentSession { .. }
+        ));
+    }
+}

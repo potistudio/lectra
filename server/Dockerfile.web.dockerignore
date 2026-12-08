@@ -1,0 +1,14 @@
+**
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!shared/
+!shared/schema/
+!shared/schema/**
+!server/
+!server/nginx.conf
+!server/web/
+!server/web/**
+**/node_modules/
+**/dist/
+**/*.tsbuildinfo

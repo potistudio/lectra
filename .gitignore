@@ -1,0 +1,47 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Node / pnpm
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+.vite/
+
+# Rust / Tauri
+target/
+desktop/src-tauri/gen/
+desktop/src-tauri/target/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+
+# Local runtime data & secrets
+.env
+.env.local
+.env.*.local
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+data/
+recordings/
+models/
+exports/
+*.flac
+*.wav
+*.mp3
+*.m4a
+*.log

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lectra-desktop-worker"
+version = "0.2.0"
+description = "Isolated local ASR/LLM/Embedding inference worker for Lectra Desktop (no server dependency)."
+requires-python = ">=3.11"
+dependencies = [
+    "lectra-core",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+]
+# Optional real ASR runtime (weights are installed separately into LECTRA_MODELS_DIR).
+faster-whisper = [
+    "faster-whisper>=1.0.0",
+]
+
+[project.scripts]
+lectra-worker = "lectra_worker.main:serve_stdio"
+
+[tool.uv.sources]
+lectra-core = { path = "../../shared/python", editable = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lectra_worker"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

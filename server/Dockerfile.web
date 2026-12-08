@@ -1,0 +1,14 @@
+FROM node:24-bookworm-slim AS build
+RUN npm install --global pnpm@12.16.1
+WORKDIR /app
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml /app/
+COPY shared/schema /app/shared/schema
+COPY server/web /app/server/web
+RUN pnpm --filter @lectra/server-web... install --frozen-lockfile \
+    && pnpm --filter @lectra/schema build \
+    && pnpm --filter @lectra/server-web build
+
+FROM nginx:1.28-alpine
+COPY --from=build /app/server/web/dist /usr/share/nginx/html
+COPY server/nginx.conf /etc/nginx/conf.d/default.conf
+EXPOSE 80

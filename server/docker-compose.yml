@@ -1,0 +1,102 @@
+services:
+  db:
+    networks: [backend]
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: lectra
+      POSTGRES_DB: lectra
+      POSTGRES_PASSWORD: ${LECTRA_POSTGRES_PASSWORD:-lectra-local}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lectra -d lectra"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    networks: [backend, frontend]
+    build:
+      context: ..
+      dockerfile: server/Dockerfile.api
+    environment: &api_environment
+      LECTRA_DATABASE_URL: postgresql+psycopg://lectra@db:5432/lectra
+      PGPASSWORD: ${LECTRA_POSTGRES_PASSWORD:-lectra-local}
+      LECTRA_AUDIO_STORAGE_DIR: /data/audio
+      LECTRA_MAX_CHUNK_SIZE: ${LECTRA_MAX_CHUNK_SIZE:-67108864}
+      LECTRA_ADMIN_BOOTSTRAP_TOKEN: ${LECTRA_ADMIN_BOOTSTRAP_TOKEN:-}
+      LECTRA_CORS_ORIGINS: '${LECTRA_CORS_ORIGINS:-[]}'
+      LECTRA_SYNC_ENABLED: ${LECTRA_SYNC_ENABLED:-true}
+      LECTRA_SEARCH_ENABLED: ${LECTRA_SEARCH_ENABLED:-true}
+      LECTRA_REMOTE_ASR_ENABLED: ${LECTRA_REMOTE_ASR_ENABLED:-false}
+      LECTRA_REMOTE_SUMMARIZE_ENABLED: ${LECTRA_REMOTE_SUMMARIZE_ENABLED:-false}
+      LECTRA_DRIVE_SYNC_ENABLED: ${LECTRA_DRIVE_SYNC_ENABLED:-false}
+      LECTRA_ASR_MODELS: '${LECTRA_ASR_MODELS:-["faster-whisper:small"]}'
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - audio:/data/audio
+    ports:
+      - "127.0.0.1:8765:8765"
+    healthcheck: &api_health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    networks: [frontend]
+    build:
+      context: ..
+      dockerfile: server/Dockerfile.web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8766:80"
+
+  worker:
+    networks: [frontend]
+    profiles: ["worker"]
+    build:
+      context: ..
+      dockerfile: server/Dockerfile.api
+      args:
+        INSTALL_ASR: ${LECTRA_WORKER_INSTALL_ASR:-0}
+    command: ["lectra-worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      LECTRA_API_URL: http://api:8765
+      LECTRA_WORKER_TOKEN: ${LECTRA_WORKER_TOKEN:-}
+      LECTRA_WORKER_ASR_MODELS: ${LECTRA_WORKER_ASR_MODELS:-}
+      LECTRA_WORKER_DEVICE: ${LECTRA_WORKER_DEVICE:-cpu}
+
+  mcp:
+    networks: [backend, frontend]
+    profiles: ["mcp"]
+    build:
+      context: ..
+      dockerfile: server/Dockerfile.api
+    command: ["uvicorn", "lectra_server.main:create_mcp_app", "--factory", "--host", "0.0.0.0", "--port", "8765", "--no-access-log", "--no-proxy-headers"]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      <<: *api_environment
+      LECTRA_MCP_ENABLED: "true"
+      LECTRA_ADMIN_BOOTSTRAP_TOKEN: ""
+    ports:
+      - "127.0.0.1:8767:8765"
+    healthcheck: *api_health
+
+volumes:
+  postgres:
+  audio:
+
+networks:
+  backend:
+    internal: true
+  frontend:

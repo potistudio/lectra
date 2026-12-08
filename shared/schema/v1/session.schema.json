@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lectra.local/schemas/v1/session.schema.json",
+  "title": "Lectra Session Metadata v1.0",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "session_id",
+    "device_id",
+    "source",
+    "title",
+    "started_at",
+    "duration_ms",
+    "recording_state",
+    "tags",
+    "policy"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "session_id": { "type": "string", "format": "uuid" },
+    "device_id": { "type": "string", "format": "uuid" },
+    "source": { "enum": ["zoom", "manual", "file"] },
+    "title": { "type": "string", "minLength": 1 },
+    "course_id": { "type": ["string", "null"], "format": "uuid" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "ended_at": { "type": ["string", "null"], "format": "date-time" },
+    "duration_ms": { "type": "integer", "minimum": 0 },
+    "recording_state": {
+      "enum": ["idle", "detecting", "recording", "paused", "finalizing", "finalized", "interrupted"]
+    },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "version": { "type": "integer", "minimum": 1 },
+    "policy": {
+      "type": "object",
+      "required": [
+        "server_sync_allowed",
+        "remote_audio_allowed",
+        "remote_transcript_allowed",
+        "remote_summary_allowed",
+        "cloud_ai_allowed",
+        "cloud_storage_allowed",
+        "mcp_allowed"
+      ],
+      "properties": {
+        "server_sync_allowed": { "type": "boolean", "default": false },
+        "remote_audio_allowed": { "type": "boolean", "default": false },
+        "remote_transcript_allowed": { "type": "boolean", "default": false },
+        "remote_summary_allowed": { "type": "boolean", "default": false },
+        "cloud_ai_allowed": { "type": "boolean", "default": false },
+        "cloud_storage_allowed": { "type": "boolean", "default": false },
+        "mcp_allowed": { "type": "boolean", "default": false }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}
