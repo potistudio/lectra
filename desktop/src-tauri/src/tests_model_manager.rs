@@ -195,10 +195,9 @@ fn catalog_lists_all_spec_models_not_installed() {
             "cohere-transcribe-2.0",
             "cohere-transcribe-2.0-nano",
             "faster-whisper-large-v3",
-            "qwen3:8b",
-            "qwen3:4b",
+            "qwen3.5:9b",
+            "qwen3.5:4b",
             "gemma3:4b",
-            "qwen3:14b",
             "qwen3-embedding:0.6b",
             "bge-m3"
         ]
@@ -229,13 +228,12 @@ fn catalog_lists_all_spec_models_not_installed() {
         assert_eq!(s.recommended_ram_gb, ram, "{}", id);
         assert_eq!(s.low_memory, low, "{}", id);
     };
-    llm("qwen3:8b", 52, Some(16), false);
-    llm("qwen3:4b", 26, Some(8), true);
+    llm("qwen3.5:9b", 58, Some(16), false);
+    llm("qwen3.5:4b", 27, Some(8), true);
     llm("gemma3:4b", 33, Some(8), true);
-    llm("qwen3:14b", 93, Some(24), false);
-    assert_eq!(by("qwen3:8b").display_name, "Qwen3 8B");
+    assert_eq!(by("qwen3.5:9b").display_name, "Qwen 3.5 9B");
+    assert_eq!(by("qwen3.5:4b").display_name, "Qwen 3.5 4B");
     assert_eq!(by("gemma3:4b").display_name, "Gemma 3 4B");
-    assert_eq!(by("qwen3:14b").display_name, "Qwen3 14B");
     for (id, bytes) in [("qwen3-embedding:0.6b", 640_000_000), ("bge-m3", 1_200_000_000)] {
         let s = by(id);
         assert_eq!(s.kind, ModelKind::Embedding);
@@ -248,7 +246,7 @@ fn catalog_lists_all_spec_models_not_installed() {
     // The settings default LLM is in the catalog.
     assert!(list.iter().any(|s| s.model_id == crate::models::AppSettings::default().llm_model_id));
     // Windows-safe dir names for ids containing ':'
-    assert!(by("qwen3:8b").local_dir.ends_with("qwen3_8b"));
+    assert!(by("qwen3.5:9b").local_dir.ends_with("qwen3.5_9b"));
     assert!(by("qwen3-embedding:0.6b").local_dir.ends_with("qwen3-embedding_0.6b"));
     assert!(m.status("nope").is_err());
 }
@@ -542,8 +540,8 @@ fn ollama_pull_progress_and_reachability() {
     let m = manager(dir.path(), FakeDownloader::new(b""));
     m.set_ollama_base_url(&unused_port_base());
     assert!(!m.ollama_reachable(Duration::from_millis(300)));
-    m.start_download("qwen3:8b", None, None).unwrap();
-    let st = m.wait("qwen3:8b", WAIT).unwrap();
+    m.start_download("qwen3.5:9b", None, None).unwrap();
+    let st = m.wait("qwen3.5:9b", WAIT).unwrap();
     assert_eq!(st.state, ModelState::Failed);
     assert!(st.error.unwrap().contains("Ollama is not reachable"));
 }

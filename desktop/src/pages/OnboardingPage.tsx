@@ -50,8 +50,8 @@ interface OnboardingPageProps {
   onCloseReopen?: () => void;
 }
 
-const STANDARD_BUNDLE = ["cohere-transcribe-2.0", "qwen3:8b", "qwen3-embedding:0.6b"];
-const LIGHT_BUNDLE = ["cohere-transcribe-2.0-nano", "qwen3:4b", "qwen3-embedding:0.6b"];
+const STANDARD_BUNDLE = ["cohere-transcribe-2.0", "qwen3.5:9b", "qwen3-embedding:0.6b"];
+const LIGHT_BUNDLE = ["cohere-transcribe-2.0-nano", "qwen3.5:4b", "qwen3-embedding:0.6b"];
 
 export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   locale,
@@ -95,13 +95,13 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       onUpdateSettings({
         aiProfile: profile,
         defaultAsrModel: "cohere-transcribe-2.0",
-        defaultLlmModel: "qwen3:8b",
+        defaultLlmModel: "qwen3.5:9b",
       });
     } else if (profile === "local_light") {
       onUpdateSettings({
         aiProfile: profile,
         defaultAsrModel: "cohere-transcribe-2.0-nano",
-        defaultLlmModel: "qwen3:4b",
+        defaultLlmModel: "qwen3.5:4b",
       });
     } else {
       onUpdateSettings({ aiProfile: profile });
@@ -335,8 +335,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   title: isJa ? "標準（ローカル推奨）" : "Standard (Local Recommended)",
                   badge: "RAM 16GB+",
                   desc: isJa
-                    ? "Cohere Transcribe 2 + Qwen3 8B + Qwen3 Embedding 0.6B（約 10 GB）"
-                    : "Cohere Transcribe 2 + Qwen3 8B + Qwen3 Embedding 0.6B (~10 GB)",
+                    ? "Cohere Transcribe 2 + Qwen 3.5 9B + Qwen3 Embedding 0.6B（約 10.6 GB）"
+                    : "Cohere Transcribe 2 + Qwen 3.5 9B + Qwen3 Embedding 0.6B (~10.6 GB)",
                   icon: <Sparkles size={15} style={{ color: "var(--accent)" }} />,
                 },
                 {
@@ -344,8 +344,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   title: isJa ? "軽量（省メモリローカル）" : "Lightweight (Low RAM Local)",
                   badge: isJa ? "高速・省メモリ" : "Fast / Low RAM",
                   desc: isJa
-                    ? "Cohere Nano + Qwen3 4B + Qwen3 Embedding 0.6B（約 4.2 GB）"
-                    : "Cohere Nano + Qwen3 4B + Qwen3 Embedding 0.6B (~4.2 GB)",
+                    ? "Cohere Nano + Qwen 3.5 4B + Qwen3 Embedding 0.6B（約 4.3 GB）"
+                    : "Cohere Nano + Qwen 3.5 4B + Qwen3 Embedding 0.6B (~4.3 GB)",
                   icon: <Cpu size={15} style={{ color: "var(--success)" }} />,
                 },
                 {

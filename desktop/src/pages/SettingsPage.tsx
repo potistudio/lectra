@@ -211,10 +211,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   value={settings.defaultLlmModel}
                   onChange={(e) => onUpdateSettings({ defaultLlmModel: e.target.value })}
                 >
-                  <option value="qwen3:8b">Qwen3 8B（標準推奨 · RAM 16GB+）</option>
-                  <option value="qwen3:4b">Qwen3 4B（軽量・高速）</option>
+                  <option value="qwen3.5:9b">Qwen 3.5 9B（標準推奨 · RAM 16GB+）</option>
+                  <option value="qwen3.5:4b">Qwen 3.5 4B（軽量・高速）</option>
                   <option value="gemma3:4b">Gemma 3 4B（軽量・自然な日本語）</option>
-                  <option value="qwen3:14b">Qwen3 14B（高精度 · RAM 24GB+）</option>
                 </select>
               </div>
               <div>

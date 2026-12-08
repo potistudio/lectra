@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn defaults_for_new_ai_and_zoom_fields() {
         let s = AppSettings::default();
-        assert_eq!(s.llm_model_id, "qwen3:8b");
+        assert_eq!(s.llm_model_id, "qwen3.5:9b");
         assert_eq!(s.ai_profile, "local_standard");
         assert_eq!(s.cloud_provider, None);
         assert_eq!(s.cloud_model_id, None);
@@ -229,7 +229,7 @@ mod tests {
         let s: AppSettings = serde_json::from_value(legacy.clone()).unwrap();
         assert_eq!(s.language, "en");
         assert!(s.onboarding_completed);
-        assert_eq!(s.llm_model_id, "qwen3:8b");
+        assert_eq!(s.llm_model_id, "qwen3.5:9b");
         assert_eq!(s.ai_profile, "local_standard");
         assert!(s.zoom_auto_fill_title && !s.zoom_auto_start);
 
@@ -239,7 +239,7 @@ mod tests {
         store.set_setting_raw(APP_SETTINGS_KEY, &legacy).unwrap();
         let loaded = load_app_settings(&store).unwrap();
         assert_eq!(loaded.theme, "dark");
-        assert_eq!(loaded.llm_model_id, "qwen3:8b");
+        assert_eq!(loaded.llm_model_id, "qwen3.5:9b");
         assert_eq!(loaded.ai_profile, "local_standard");
     }
 

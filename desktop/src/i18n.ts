@@ -68,7 +68,7 @@ const dict = {
     chat: {
       title: "ローカルRAG / AIチャット",
       scopeAll: "すべての科目",
-      modelLocal: "ローカルモデル (Ollama / Qwen3 8B)",
+      modelLocal: "ローカルモデル (Ollama / Qwen 3.5 9B)",
       modelCloud: "クラウドAPI（セッション許可必須）",
       placeholder: "講義内容や課題について質問（例：レポートの締切やガバナンスの要点は？）",
       send: "質問する",
@@ -156,7 +156,7 @@ const dict = {
     chat: {
       title: "Local RAG / AI Chat",
       scopeAll: "All Courses",
-      modelLocal: "Local Model (Ollama / Qwen3 8B)",
+      modelLocal: "Local Model (Ollama / Qwen 3.5 9B)",
       modelCloud: "Cloud API (Requires Session Permission)",
       placeholder: "Ask about lectures or assignments...",
       send: "Ask",

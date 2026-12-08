@@ -354,7 +354,7 @@ impl Default for AppSettings {
             server_url: None, // SPEC-01 §10 接続なしが既定
             onboarding_completed: false,
             models_dir_override: None,
-            llm_model_id: "qwen3:8b".into(),
+            llm_model_id: "qwen3.5:9b".into(),
             ai_profile: "local_standard".into(),
             cloud_provider: None,
             cloud_model_id: None,

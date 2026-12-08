@@ -58,7 +58,7 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
-  defaultLlmModel: "qwen3:8b",
+  defaultLlmModel: "qwen3.5:9b",
   asrTarget: "local",
   summaryTarget: "local",
   googleConnected: false,
