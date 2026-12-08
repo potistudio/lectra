@@ -121,8 +121,10 @@ def test_stdio_health_transcribe_summarize_embed_roundtrip(models_dir: Path, aud
     assert {a["model_id"] for a in health["asr_adapters"]} == {
         "cohere-transcribe-2.0",
         "cohere-transcribe-2.0-nano",
+        "faster-whisper-large-v3",
         "faster-whisper",
     }
+    assert health["installed_models"] == []
 
     # Transcribe: runtime/weights missing -> explicit fallback metadata, offsets preserved, no fake words.
     t = by_id["t"]

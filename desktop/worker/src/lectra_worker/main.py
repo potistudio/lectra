@@ -4,7 +4,7 @@ Runs out-of-process over JSON-lines stdio IPC so a worker crash never stops acti
 Requires no server PC, no account, and works fully offline once models are installed.
 
 Protocol (one JSON object per line):
-    request : {"id": "...", "method": "health|transcribe|summarize|embed|list_adapters", "params": {...}}
+    request : {"id": "...", "method": "health|transcribe|summarize|embed|list_adapters|self_test", "params": {...}}
     response: {"id": "...", "ok": true, "result": {...}, "meta": {...}?}
             | {"id": "...", "ok": false, "error": {"code": "...", "message": "..."}}
 
@@ -21,6 +21,7 @@ import importlib.util
 import json
 import os
 import sys
+import wave
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,7 +46,9 @@ from lectra_core import (
 )
 
 PROTOCOL_VERSION = "jsonl-v1"
-WORKER_VERSION = "0.2.0"
+WORKER_VERSION = "0.3.0"
+MANIFEST_FILE = "model.json"
+SELF_TEST_MAX_MS = 30_000
 
 
 class AdapterUnavailableError(RuntimeError):
@@ -92,6 +95,16 @@ ASR_ADAPTER_SPECS: dict[str, ASRAdapterSpec] = {
         supports_word_timestamps=False,
         notes="Lightweight candidate for CPU / low-memory machines. Runtime binding pending P0 verification.",
     ),
+    "faster-whisper-large-v3": ASRAdapterSpec(
+        model_id="faster-whisper-large-v3",
+        family="whisper",
+        parameters="1.55B",
+        runtime_modules=("faster_whisper",),
+        weights_dirname="faster-whisper-large-v3",
+        binding_implemented=True,
+        supports_word_timestamps=True,
+        notes="faster-whisper large-v3 as installed by the desktop model manager (CTranslate2 directory).",
+    ),
     "faster-whisper": ASRAdapterSpec(
         model_id="faster-whisper",
         family="whisper",
@@ -110,6 +123,50 @@ def _module_available(name: str) -> bool:
         return importlib.util.find_spec(name) is not None
     except (ImportError, ValueError):
         return False
+
+
+def _weights_present(weights_path: Path) -> bool:
+    """True when the directory holds real weight files (manifest / partial downloads excluded)."""
+    if not weights_path.is_dir():
+        return False
+    return any(
+        p.is_file() and p.name != MANIFEST_FILE and not p.name.endswith((".part", ".tmp"))
+        for p in weights_path.iterdir()
+    )
+
+
+def read_manifest(model_dir: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads((model_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def inspect_wav(path: Path) -> dict[str, Any]:
+    """Validate a short PCM WAV (stdlib only). Never raises."""
+    info: dict[str, Any] = {"valid": False, "path_name": path.name, "error": None}
+    try:
+        with wave.open(str(path), "rb") as w:
+            frames = w.getnframes()
+            rate = w.getframerate()
+            info.update(
+                sample_rate=rate,
+                channels=w.getnchannels(),
+                sample_width_bytes=w.getsampwidth(),
+                frames=frames,
+                duration_ms=int(frames * 1000 / rate) if rate else 0,
+            )
+    except (OSError, EOFError, wave.Error) as exc:
+        info["error"] = f"invalid WAV: {exc}"
+        return info
+    if not info["frames"] or not info["sample_rate"]:
+        info["error"] = "WAV has no audio frames"
+    elif info["duration_ms"] > SELF_TEST_MAX_MS:
+        info["error"] = f"self-test audio must be <= {SELF_TEST_MAX_MS} ms"
+    else:
+        info["valid"] = True
+    return info
 
 
 def default_models_dir() -> Path:
@@ -201,7 +258,8 @@ class LocalInferenceWorker:
             }
         runtime_module = next((m for m in spec.runtime_modules if _module_available(m)), None)
         weights_path = self.models_dir / spec.weights_dirname
-        weights_present = weights_path.is_dir() and any(weights_path.iterdir())
+        weights_present = _weights_present(weights_path)
+        manifest = read_manifest(weights_path)
         reasons: list[str] = []
         if runtime_module is None:
             reasons.append(f"runtime not installed (one of: {', '.join(spec.runtime_modules)})")
@@ -216,9 +274,40 @@ class LocalInferenceWorker:
             "runtime_module": runtime_module,
             "weights_path": str(weights_path),
             "weights_present": weights_present,
+            "manifest": {
+                "verification": manifest.get("verification"),
+                "sha256": manifest.get("sha256"),
+                "installed_at": manifest.get("installed_at"),
+            }
+            if manifest
+            else None,
             "available": not reasons,
             "reason": "; ".join(reasons) or None,
         }
+
+    def installed_models(self) -> list[dict[str, Any]]:
+        """Models recorded by the desktop model manager (``<models_dir>/<dir>/model.json``)."""
+        out: list[dict[str, Any]] = []
+        if not self.models_dir.is_dir():
+            return out
+        for d in sorted(p for p in self.models_dir.iterdir() if p.is_dir()):
+            m = read_manifest(d)
+            if not m or not isinstance(m.get("model_id"), str):
+                continue
+            file_name = m.get("file_name")
+            out.append(
+                {
+                    "model_id": m["model_id"],
+                    "kind": m.get("kind"),
+                    "install_method": m.get("install_method"),
+                    "verification": m.get("verification"),
+                    "dir": d.name,
+                    "file_present": bool(file_name) and (d / str(file_name)).is_file()
+                    if m.get("install_method") != "ollama"
+                    else None,
+                }
+            )
+        return out
 
     def list_adapters(self) -> list[dict[str, Any]]:
         return [self.describe_adapter(mid) for mid in ASR_ADAPTER_SPECS]
@@ -228,7 +317,7 @@ class LocalInferenceWorker:
         if info["available"]:
             adapter = self._asr_cache.get(model_id)
             if adapter is None:
-                if model_id == "faster-whisper":
+                if ASR_ADAPTER_SPECS[model_id].family == "whisper":
                     adapter = FasterWhisperASRAdapter(Path(info["weights_path"]))
                 else:  # pragma: no cover - guarded by binding_implemented
                     raise AdapterUnavailableError(f"no binding for {model_id}")
@@ -261,6 +350,7 @@ class LocalInferenceWorker:
             "embedding_model": self.embedder.model_id,
             "asr_adapters": self.list_adapters(),
             "models_dir": str(self.models_dir),
+            "installed_models": self.installed_models(),
             "offline": True,
             "protocol": PROTOCOL_VERSION,
             "worker_version": WORKER_VERSION,
@@ -286,6 +376,59 @@ class LocalInferenceWorker:
         )
         revision = adapter.transcribe(asr_req)
         return revision.model_dump(mode="json"), {"adapter": selection}
+
+    def _self_test(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Run a short scratch WAV through adapter selection (and the real runtime if present).
+
+        ``passed`` is true only when the real model transcribed the audio. When the runtime or
+        weights are missing the offline stub still exercises the pipeline, flagged
+        ``fallback_used``, so a missing model is reported clearly instead of as a crash.
+        """
+        audio_path = Path(params["audio_path"])
+        model_id = str(params.get("model_id", "cohere-transcribe-2.0"))
+        reasons: list[str] = []
+        audio = inspect_wav(audio_path) if audio_path.is_file() else {"valid": False, "error": "audio file not found"}
+        adapter_info = self.describe_adapter(model_id)
+        result: dict[str, Any] = {
+            "model_id": model_id,
+            "audio": audio,
+            "adapter": adapter_info,
+            "runtime_available": adapter_info.get("runtime_module") is not None if adapter_info.get("known") else False,
+            "weights_present": bool(adapter_info.get("weights_present")),
+            "fallback_used": False,
+            "segment_count": 0,
+            "transcript_preview": None,
+            "pipeline_ok": False,
+            "passed": False,
+            "reasons": reasons,
+        }
+        if not audio["valid"]:
+            reasons.append(str(audio.get("error")))
+            return result
+        if not adapter_info.get("available"):
+            reasons.append(str(adapter_info.get("reason")))
+        try:
+            adapter, selection = self.select_asr_adapter(model_id, allow_fallback=True)
+            rev = adapter.transcribe(
+                ASRRequest(
+                    session_id=uuid4(),
+                    audio_path=audio_path,
+                    model_id=model_id,
+                    language=str(params.get("language", "auto")),
+                    mode="verbatim",
+                    chunk_offset_ms=0,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - report runtime failures, never crash
+            reasons.append(f"runtime error: {type(exc).__name__}: {exc}")
+            return result
+        result["fallback_used"] = bool(selection["fallback"])
+        result["segment_count"] = len(rev.segments)
+        preview = " ".join(s.verbatim for s in rev.segments).strip()
+        result["transcript_preview"] = preview[:200] or None
+        result["pipeline_ok"] = True
+        result["passed"] = not selection["fallback"]
+        return result
 
     def _summarize(self, params: dict[str, Any]) -> dict[str, Any]:
         self._guard_cloud(params)
@@ -329,6 +472,8 @@ class LocalInferenceWorker:
             if method == "transcribe":
                 result, meta = self._transcribe(params)
                 return {"id": req_id, "ok": True, "result": result, "meta": meta}
+            if method == "self_test":
+                return {"id": req_id, "ok": True, "result": self._self_test(params)}
             if method == "summarize":
                 return {"id": req_id, "ok": True, "result": self._summarize(params)}
             if method == "embed":

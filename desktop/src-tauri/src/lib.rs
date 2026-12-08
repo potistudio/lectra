@@ -2,6 +2,7 @@ pub mod audio_import;
 pub mod commands;
 pub mod exporter;
 pub mod local_summary;
+pub mod model_manager;
 pub mod models;
 pub mod policy;
 pub mod recorder;
@@ -12,6 +13,8 @@ pub mod worker_bridge;
 
 #[cfg(test)]
 mod tests_backend;
+#[cfg(test)]
+mod tests_model_manager;
 
 use crate::commands::AppState;
 use crate::storage::LocalStore;
@@ -80,6 +83,15 @@ pub fn run() {
             commands::worker_status,
             commands::worker_health,
             commands::worker_reset,
+            commands::get_environment_precheck,
+            commands::list_models,
+            commands::start_model_download,
+            commands::get_model_download_status,
+            commands::cancel_model_download,
+            commands::verify_model,
+            commands::delete_model,
+            commands::run_model_self_test,
+            commands::complete_onboarding,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lectra desktop application");

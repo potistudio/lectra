@@ -143,6 +143,11 @@ pub struct WorkerHealth {
     pub asr_adapters: Value,
     #[serde(default)]
     pub offline: Option<bool>,
+    /// Models with a `model.json` manifest under `LECTRA_MODELS_DIR` (worker >= 0.3).
+    #[serde(default)]
+    pub installed_models: Value,
+    #[serde(default)]
+    pub models_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

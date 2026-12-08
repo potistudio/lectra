@@ -783,7 +783,8 @@ fn real_python_worker_schema_compatibility() {
     });
     let health = w.health().unwrap();
     assert_eq!(health.offline, Some(true));
-    assert_eq!(health.asr_adapters.as_array().map(|a| a.len()), Some(3));
+    assert_eq!(health.asr_adapters.as_array().map(|a| a.len()), Some(4));
+    assert_eq!(health.installed_models, serde_json::json!([]));
 
     let audio = models.path().join("c.wav");
     fs::write(&audio, b"RIFF....").unwrap();

@@ -104,7 +104,34 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
             return Err(reject_secret());
         }
     }
+    if let Some(dir) = &settings.models_dir_override {
+        let trimmed = dir.trim();
+        if trimmed.is_empty() || !std::path::Path::new(trimmed).is_absolute() {
+            return Err(StorageError::Invalid("models_dir_override must be an absolute path".into()));
+        }
+        if looks_like_secret(trimmed) {
+            return Err(reject_secret());
+        }
+    }
     Ok(())
+}
+
+/// Mark first-run onboarding as completed (idempotent) and persist it.
+pub fn complete_onboarding(store: &LocalStore) -> StorageResult<AppSettings> {
+    let mut s = load_app_settings(store)?;
+    s.onboarding_completed = true;
+    save_app_settings(store, &s)
+}
+
+/// Effective models directory: the validated override, or `<data_dir>/models`.
+pub fn effective_models_dir(store: &LocalStore, settings: &AppSettings) -> std::path::PathBuf {
+    settings
+        .models_dir_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && std::path::Path::new(d).is_absolute())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| store.data_dir().join("models"))
 }
 
 /// Load typed settings, filling missing fields with defaults (forward compatible).

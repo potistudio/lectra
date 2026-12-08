@@ -10,6 +10,7 @@ const dict = {
       export: "エクスポート",
       chat: "AIチャット",
       jobs: "ジョブ管理",
+      setup: "初期設定・モデル",
       settings: "設定",
     },
     status: {
@@ -97,6 +98,7 @@ const dict = {
       export: "Export",
       chat: "AI Chat",
       jobs: "Jobs",
+      setup: "Setup & Models",
       settings: "Settings",
     },
     status: {

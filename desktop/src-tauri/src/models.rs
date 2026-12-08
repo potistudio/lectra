@@ -305,6 +305,7 @@ pub struct DeletionReport {
 /// Non-secret local application settings stored in SQLite `app_settings`.
 /// Credentials (API keys, OAuth tokens, server secrets) MUST live in the OS secure store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     pub language: String,
     pub theme: String,
@@ -318,6 +319,10 @@ pub struct AppSettings {
     pub cloud_asr_fallback_enabled: bool,
     pub asr_model_id: String,
     pub server_url: Option<String>,
+    /// First-run onboarding (SPEC-01 §3.1) finished or explicitly skipped.
+    pub onboarding_completed: bool,
+    /// Absolute directory for model weights; `None` = `<data_dir>/models`. Applied at startup.
+    pub models_dir_override: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -335,6 +340,8 @@ impl Default for AppSettings {
             cloud_asr_fallback_enabled: false, // SPEC-01 §4.1 クラウドASRへの自動切替は既定OFF
             asr_model_id: "cohere-transcribe-2.0".into(),
             server_url: None, // SPEC-01 §10 接続なしが既定
+            onboarding_completed: false,
+            models_dir_override: None,
         }
     }
 }

@@ -1,0 +1,290 @@
+import React, { useState } from "react";
+import {
+  CheckCircle2,
+  Download,
+  HardDrive,
+  PlayCircle,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  X,
+  AlertCircle,
+} from "lucide-react";
+import { ModelItem, SelfTestResult } from "../api/client";
+import { Locale } from "../i18n";
+
+interface ModelDownloaderPanelProps {
+  locale: Locale;
+  models: ModelItem[];
+  selfTestByModel: Record<string, SelfTestResult | undefined>;
+  testingModelId: string | null;
+  onDownload: (modelId: string, sourceUrl?: string, expectedSha256?: string) => void;
+  onCancel: (modelId: string) => void;
+  onVerify: (modelId: string) => void;
+  onDelete: (modelId: string) => void;
+  onSelfTest: (modelId: string) => void;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(2)} GB`;
+  if (bytes >= 1_000_000) return `${Math.round(bytes / 1_000_000)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
+  locale,
+  models,
+  selfTestByModel,
+  testingModelId,
+  onDownload,
+  onCancel,
+  onVerify,
+  onDelete,
+  onSelfTest,
+}) => {
+  const [category, setCategory] = useState<"all" | "asr" | "llm" | "embedding">("all");
+  const [expandedSourceId, setExpandedSourceId] = useState<string | null>(null);
+  const [sourceUrls, setSourceUrls] = useState<Record<string, string>>({});
+  const [expectedHashes, setExpectedHashes] = useState<Record<string, string>>({});
+  const isJa = locale === "ja";
+
+  const filtered = models.filter((m) => category === "all" || m.category === category);
+
+  const statusLabel = (state: ModelItem["state"]) => {
+    switch (state) {
+      case "installed":
+        return isJa ? "導入済み・検証済" : "Installed & Verified";
+      case "downloading":
+        return isJa ? "ダウンロード中" : "Downloading";
+      case "verifying":
+        return isJa ? "SHA-256 検証中" : "Verifying SHA-256";
+      case "failed":
+        return isJa ? "失敗" : "Failed";
+      case "cancelled":
+        return isJa ? "キャンセル済" : "Cancelled";
+      default:
+        return isJa ? "未取得" : "Not Installed";
+    }
+  };
+
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <div className="row">
+          {(
+            [
+              ["all", isJa ? "すべて" : "All"],
+              ["asr", isJa ? "文字起こし (ASR)" : "Speech (ASR)"],
+              ["llm", isJa ? "ローカル要約 (LLM)" : "Summary (LLM)"],
+              ["embedding", isJa ? "意味検索 (Embedding)" : "Search (Embedding)"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              className={`btn btn-sm ${category === id ? "btn-primary" : ""}`}
+              onClick={() => setCategory(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="muted">
+          <HardDrive size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+          {isJa ? "モデルはアプリ本体と分離保存 (<data>/models/)" : "Stored separately in <data>/models/"}
+        </span>
+      </div>
+
+      <div className="stack" style={{ gap: 10 }}>
+        {filtered.map((model) => {
+          const pct = Math.round(model.progress * 100);
+          const testResult = selfTestByModel[model.model_id];
+          const isBusy = model.state === "downloading" || model.state === "verifying";
+
+          return (
+            <div
+              key={model.model_id}
+              style={{
+                padding: 14,
+                borderRadius: 10,
+                border: `1px solid ${model.state === "installed" ? "var(--success)" : "var(--border)"}`,
+                background: "var(--bg-app)",
+              }}
+            >
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+                <div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <strong style={{ fontSize: 14 }}>{model.display_name}</strong>
+                    <span className="tag accent">{model.category.toUpperCase()}</span>
+                    <span className="tag">{model.recommended_profile}</span>
+                    {model.is_default_recommended && (
+                      <span className="status-pill local" style={{ padding: "1px 7px", fontSize: 11 }}>
+                        {isJa ? "推奨" : "Recommended"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="muted" style={{ marginTop: 4 }}>
+                    {model.description}
+                  </div>
+                  <div className="muted mono" style={{ marginTop: 4 }}>
+                    {model.model_id} · {model.runtime} · {formatBytes(model.total_bytes)}
+                    {model.sha256_short ? ` · sha256:${model.sha256_short}…` : ""}
+                  </div>
+                </div>
+
+                <span
+                  className={`status-pill ${
+                    model.state === "installed"
+                      ? "local"
+                      : model.state === "failed"
+                        ? "recording"
+                        : isBusy
+                          ? "warning"
+                          : ""
+                  }`}
+                >
+                  {model.state === "installed" && <CheckCircle2 size={12} />}
+                  {model.state === "failed" && <AlertCircle size={12} />}
+                  {statusLabel(model.state)}
+                </span>
+              </div>
+
+              {(isBusy || (model.progress > 0 && model.state !== "installed")) && (
+                <div style={{ marginTop: 10 }}>
+                  <div
+                    style={{
+                      height: 7,
+                      borderRadius: 999,
+                      background: "var(--bg-subtle)",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${pct}%`,
+                        height: "100%",
+                        background: model.state === "verifying" ? "var(--success)" : "var(--accent)",
+                        transition: "width 180ms ease",
+                      }}
+                    />
+                  </div>
+                  <div className="row muted mono" style={{ justifyContent: "space-between", marginTop: 4 }}>
+                    <span>
+                      {formatBytes(model.downloaded_bytes)} / {formatBytes(model.total_bytes)}
+                    </span>
+                    <span>{pct}%</span>
+                  </div>
+                </div>
+              )}
+
+              {model.error && (
+                <div className="status-pill recording" style={{ marginTop: 8, borderRadius: 6 }}>
+                  {model.error}
+                </div>
+              )}
+
+              {testResult && (
+                <div
+                  className={`status-pill ${testResult.ok ? "local" : "warning"}`}
+                  style={{ marginTop: 8, borderRadius: 6 }}
+                >
+                  <ShieldCheck size={13} />
+                  {testResult.message} ({testResult.elapsed_ms} ms)
+                </div>
+              )}
+
+              <div className="row" style={{ marginTop: 10 }}>
+                {model.state !== "installed" && !isBusy && (
+                  <>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() =>
+                        onDownload(
+                          model.model_id,
+                          sourceUrls[model.model_id]?.trim() || undefined,
+                          expectedHashes[model.model_id]?.trim() || undefined
+                        )
+                      }
+                    >
+                      <Download size={13} />
+                      {isJa ? "アプリ内でダウンロード" : "Download in App"}
+                    </button>
+                    <button
+                      className="btn btn-sm btn-ghost"
+                      onClick={() =>
+                        setExpandedSourceId((cur) => (cur === model.model_id ? null : model.model_id))
+                      }
+                    >
+                      {isJa ? "URL / SHA-256 指定" : "Custom URL / SHA-256"}
+                    </button>
+                  </>
+                )}
+
+                {isBusy && (
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => onCancel(model.model_id)}
+                  >
+                    <X size={13} />
+                    {isJa ? "キャンセル" : "Cancel"}
+                  </button>
+                )}
+
+                {model.state === "installed" && (
+                  <>
+                    <button
+                      className="btn btn-sm"
+                      disabled={testingModelId === model.model_id}
+                      onClick={() => onSelfTest(model.model_id)}
+                    >
+                      <PlayCircle size={13} />
+                      {testingModelId === model.model_id
+                        ? isJa
+                          ? "テスト実行中..."
+                          : "Testing..."
+                        : isJa
+                          ? "短い音声で動作テスト"
+                          : "Run Audio Self-Test"}
+                    </button>
+                    <button className="btn btn-sm" onClick={() => onVerify(model.model_id)}>
+                      <RefreshCw size={13} />
+                      {isJa ? "ハッシュ検証" : "Verify Hash"}
+                    </button>
+                    <button
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => onDelete(model.model_id)}
+                      style={{ marginLeft: "auto", color: "var(--recording)" }}
+                    >
+                      <Trash2 size={13} />
+                      {isJa ? "削除" : "Delete"}
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {expandedSourceId === model.model_id && model.state !== "installed" && (
+                <div className="grid-2" style={{ marginTop: 10, gap: 8 }}>
+                  <input
+                    className="input mono"
+                    placeholder="https://... (HTTPS or localhost mirror)"
+                    value={sourceUrls[model.model_id] ?? ""}
+                    onChange={(e) =>
+                      setSourceUrls((prev) => ({ ...prev, [model.model_id]: e.target.value }))
+                    }
+                  />
+                  <input
+                    className="input mono"
+                    placeholder="Optional expected SHA-256 (64 hex)"
+                    value={expectedHashes[model.model_id] ?? ""}
+                    onChange={(e) =>
+                      setExpectedHashes((prev) => ({ ...prev, [model.model_id]: e.target.value }))
+                    }
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

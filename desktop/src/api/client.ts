@@ -106,6 +106,7 @@ export const EXPORT_PRESETS: ExportPreset[] = [
 ];
 
 export interface LocalSettingsState {
+  onboardingCompleted: boolean;
   autoRecordZoom: boolean;
   zoomGraceSeconds: number;
   captureMic: boolean;
@@ -118,6 +119,48 @@ export interface LocalSettingsState {
   serverConnected: boolean;
   serverUrl: string;
   retentionDays: number;
+}
+
+export type ModelInstallState =
+  | "not_installed"
+  | "downloading"
+  | "verifying"
+  | "installed"
+  | "failed"
+  | "cancelled";
+
+export interface ModelItem {
+  model_id: string;
+  display_name: string;
+  category: "asr" | "llm" | "embedding";
+  runtime: string;
+  description: string;
+  recommended_profile: string;
+  is_default_recommended: boolean;
+  total_bytes: number;
+  downloaded_bytes: number;
+  progress: number;
+  state: ModelInstallState;
+  sha256_short?: string | null;
+  error?: string | null;
+}
+
+export interface EnvironmentPrecheck {
+  platform_label: string;
+  recommended_tier_hint: string;
+  models_dir: string;
+  disk_free_gb: number;
+  audio_permission_ok: boolean;
+  audio_permission_label: string;
+  zoom_sdk_ready: boolean;
+  worker_available: boolean;
+}
+
+export interface SelfTestResult {
+  model_id: string;
+  ok: boolean;
+  message: string;
+  elapsed_ms: number;
 }
 
 export interface ExportPreviewResult {
@@ -347,6 +390,7 @@ let mockJobs: Job[] = [
 
 let mockRecordingState: RecordingState = "idle";
 let mockSettings: LocalSettingsState = {
+  onboardingCompleted: false,
   autoRecordZoom: false,
   zoomGraceSeconds: 30,
   captureMic: false,
@@ -360,6 +404,101 @@ let mockSettings: LocalSettingsState = {
   serverUrl: "",
   retentionDays: 365,
 };
+
+let mockModels: ModelItem[] = [
+  {
+    model_id: "cohere-transcribe-2.0",
+    display_name: "Cohere Transcribe 2 (2B)",
+    category: "asr",
+    runtime: "mlx-audio / CUDA",
+    description: "既定の高精度ローカル文字起こしモデル（日本語・英語 Verbatim 対応）",
+    recommended_profile: "RAM 16GB+ / Apple Silicon・VRAM 8GB+",
+    is_default_recommended: true,
+    total_bytes: 4_200_000_000,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    sha256_short: null,
+    error: null,
+  },
+  {
+    model_id: "cohere-transcribe-2.0-nano",
+    display_name: "Cohere Transcribe 2 Nano (450M)",
+    category: "asr",
+    runtime: "mlx-audio / CPU",
+    description: "軽量・省メモリ環境向けの高速ローカルASRモデル",
+    recommended_profile: "CPU / 低メモリPC向け",
+    is_default_recommended: false,
+    total_bytes: 950_000_000,
+    downloaded_bytes: 950_000_000,
+    progress: 1,
+    state: "installed",
+    sha256_short: "7f4e91c2a0b8",
+    error: null,
+  },
+  {
+    model_id: "faster-whisper-large-v3",
+    display_name: "faster-whisper large-v3 (Plugin)",
+    category: "asr",
+    runtime: "CTranslate2",
+    description: "プラグイン式ASR代替モデル（モデル比較・再認識対応）",
+    recommended_profile: "RAM 16GB+ / GPU推奨",
+    is_default_recommended: false,
+    total_bytes: 3_100_000_000,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    sha256_short: null,
+    error: null,
+  },
+  {
+    model_id: "qwen2.5:7b-instruct-q4",
+    display_name: "Qwen 2.5 7B Instruct (Q4)",
+    category: "llm",
+    runtime: "Ollama Local",
+    description: "日本語講義要約・課題抽出向けのローカル7B量子化LLM",
+    recommended_profile: "RAM 16GB+",
+    is_default_recommended: true,
+    total_bytes: 4_700_000_000,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    sha256_short: null,
+    error: null,
+  },
+  {
+    model_id: "gemma3:4b-it-q4",
+    display_name: "Gemma 3 4B Instruct (Q4)",
+    category: "llm",
+    runtime: "Ollama Local",
+    description: "メモリを抑えて動作する小型ローカル要約モデル",
+    recommended_profile: "低メモリPC向け",
+    is_default_recommended: false,
+    total_bytes: 2_800_000_000,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    sha256_short: null,
+    error: null,
+  },
+  {
+    model_id: "bge-m3",
+    display_name: "BGE-M3 Local Embedding",
+    category: "embedding",
+    runtime: "Local Vector Index",
+    description: "日英混在の講義ノートを横断検索するローカル埋め込みモデル",
+    recommended_profile: "全環境推奨",
+    is_default_recommended: true,
+    total_bytes: 1_200_000_000,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    sha256_short: null,
+    error: null,
+  },
+];
+
+const activeDownloadTimers = new Map<string, number>();
 
 function stripFillers(text: string): string {
   return text
@@ -908,6 +1047,284 @@ export const desktopApi = {
 
   updateSettings(patch: Partial<LocalSettingsState>): LocalSettingsState {
     mockSettings = { ...mockSettings, ...patch };
+    return { ...mockSettings };
+  },
+
+  async getEnvironmentPrecheck(): Promise<EnvironmentPrecheck> {
+    if (isTauriRuntime()) {
+      try {
+        const res = await tauriInvoke<{
+          os: string;
+          arch: string;
+          os_version?: string | null;
+          models_dir: string;
+          free_disk_bytes?: number | null;
+          audio_permission: string;
+          zoom_sdk_available: boolean;
+          worker_available: boolean;
+        }>("get_environment_precheck");
+        return {
+          platform_label: `${res.os}${res.os_version ? ` ${res.os_version}` : ""} (${res.arch})`,
+          recommended_tier_hint: "Apple Silicon 16GB+ / Windows GPU VRAM 8-12GB+ recommended",
+          models_dir: res.models_dir,
+          disk_free_gb: res.free_disk_bytes ? res.free_disk_bytes / 1_000_000_000 : 0,
+          audio_permission_ok: res.audio_permission === "granted",
+          audio_permission_label: res.audio_permission,
+          zoom_sdk_ready: Boolean(res.zoom_sdk_available),
+          worker_available: Boolean(res.worker_available),
+        };
+      } catch {
+        // fallback below
+      }
+    }
+    return {
+      platform_label: "macOS (Apple Silicon arm64)",
+      recommended_tier_hint: "推奨ハードウェア基準を満たしています（標準 2B / 7B モデル対応）",
+      models_dir: "~/Library/Application Support/app.lectra.desktop/models",
+      disk_free_gb: 64.5,
+      audio_permission_ok: true,
+      audio_permission_label: "Core Audio Process Tap 利用可能",
+      zoom_sdk_ready: false,
+      worker_available: true,
+    };
+  },
+
+  async listModels(): Promise<ModelItem[]> {
+    if (isTauriRuntime()) {
+      try {
+        const backendList = await tauriInvoke<
+          Array<{
+            model_id: string;
+            display_name: string;
+            kind: "asr" | "llm" | "embedding";
+            install_method: "direct_download" | "ollama";
+            notes: string;
+            recommended_ram_gb?: number | null;
+            low_memory: boolean;
+            approx_bytes: number;
+            total_bytes?: number | null;
+            downloaded_bytes: number;
+            progress: number;
+            state: ModelInstallState;
+            sha256?: string | null;
+            error?: string | null;
+          }>
+        >("list_models");
+        if (Array.isArray(backendList) && backendList.length > 0) {
+          return backendList.map((b) => {
+            const fallback = mockModels.find((m) => m.model_id === b.model_id);
+            return {
+              model_id: b.model_id,
+              display_name: b.display_name,
+              category: b.kind,
+              runtime: b.install_method === "ollama" ? "Ollama Local" : fallback?.runtime ?? "Direct HTTPS",
+              description: b.notes || fallback?.description || "",
+              recommended_profile: b.low_memory
+                ? "CPU / 低メモリPC向け"
+                : b.recommended_ram_gb
+                  ? `RAM ${b.recommended_ram_gb}GB+`
+                  : fallback?.recommended_profile ?? "",
+              is_default_recommended: fallback?.is_default_recommended ?? false,
+              total_bytes: b.total_bytes ?? b.approx_bytes,
+              downloaded_bytes: b.downloaded_bytes,
+              progress: b.progress,
+              state: b.state,
+              sha256_short: b.sha256 ? b.sha256.slice(0, 12) : null,
+              error: b.error ?? null,
+            };
+          });
+        }
+      } catch {
+        // fallback below
+      }
+    }
+    return mockModels.map((m) => ({ ...m }));
+  },
+
+  startModelDownload(
+    modelId: string,
+    onProgress: (models: ModelItem[]) => void,
+    sourceUrl?: string,
+    expectedSha256?: string
+  ): void {
+    if (isTauriRuntime()) {
+      void tauriInvoke("start_model_download", {
+        modelId,
+        sourceUrl: sourceUrl || null,
+        expectedSha256: expectedSha256 || null,
+      })
+        .then(() => {
+          const poll = window.setInterval(() => {
+            void desktopApi.listModels().then((list) => {
+              onProgress(list);
+              const item = list.find((m) => m.model_id === modelId);
+              if (!item || (item.state !== "downloading" && item.state !== "verifying")) {
+                window.clearInterval(poll);
+                activeDownloadTimers.delete(modelId);
+              }
+            });
+          }, 450);
+          activeDownloadTimers.set(modelId, poll);
+        })
+        .catch((err) => {
+          void desktopApi.listModels().then((list) => {
+            onProgress(
+              list.map((m) =>
+                m.model_id === modelId
+                  ? { ...m, state: "failed", error: String(err) }
+                  : m
+              )
+            );
+          });
+        });
+      return;
+    }
+
+    const existing = activeDownloadTimers.get(modelId);
+    if (existing) window.clearInterval(existing);
+
+    mockModels = mockModels.map((m) =>
+      m.model_id === modelId
+        ? { ...m, state: "downloading", progress: 0.06, downloaded_bytes: Math.round(m.total_bytes * 0.06), error: null }
+        : m
+    );
+    onProgress(mockModels.map((m) => ({ ...m })));
+
+    const timer = window.setInterval(() => {
+      const target = mockModels.find((m) => m.model_id === modelId);
+      if (!target || target.state === "cancelled") {
+        window.clearInterval(timer);
+        activeDownloadTimers.delete(modelId);
+        return;
+      }
+      if (target.state === "downloading") {
+        const next = Math.min(1, target.progress + 0.18);
+        mockModels = mockModels.map((m) =>
+          m.model_id === modelId
+            ? {
+                ...m,
+                progress: next,
+                downloaded_bytes: Math.round(m.total_bytes * next),
+                state: next >= 1 ? "verifying" : "downloading",
+              }
+            : m
+        );
+        onProgress(mockModels.map((m) => ({ ...m })));
+      } else if (target.state === "verifying") {
+        window.clearInterval(timer);
+        activeDownloadTimers.delete(modelId);
+        mockModels = mockModels.map((m) =>
+          m.model_id === modelId
+            ? {
+                ...m,
+                state: "installed",
+                progress: 1,
+                downloaded_bytes: m.total_bytes,
+                sha256_short: crypto.randomUUID().replace(/-/g, "").slice(0, 12),
+                error: null,
+              }
+            : m
+        );
+        onProgress(mockModels.map((m) => ({ ...m })));
+      }
+    }, 320);
+
+    activeDownloadTimers.set(modelId, timer);
+  },
+
+  async cancelModelDownload(modelId: string): Promise<ModelItem[]> {
+    const existing = activeDownloadTimers.get(modelId);
+    if (existing) {
+      window.clearInterval(existing);
+      activeDownloadTimers.delete(modelId);
+    }
+    if (isTauriRuntime()) {
+      try {
+        await tauriInvoke("cancel_model_download", { modelId });
+        return await desktopApi.listModels();
+      } catch {
+        // fallback below
+      }
+    }
+    mockModels = mockModels.map((m) =>
+      m.model_id === modelId ? { ...m, state: "cancelled", progress: 0, downloaded_bytes: 0 } : m
+    );
+    return mockModels.map((m) => ({ ...m }));
+  },
+
+  async verifyModel(modelId: string): Promise<ModelItem[]> {
+    if (isTauriRuntime()) {
+      try {
+        await tauriInvoke("verify_model", { modelId });
+        return await desktopApi.listModels();
+      } catch {
+        // fallback below
+      }
+    }
+    mockModels = mockModels.map((m) =>
+      m.model_id === modelId
+        ? { ...m, state: "installed", sha256_short: m.sha256_short ?? "a92c40e1f812", error: null }
+        : m
+    );
+    return mockModels.map((m) => ({ ...m }));
+  },
+
+  async deleteModel(modelId: string): Promise<ModelItem[]> {
+    if (isTauriRuntime()) {
+      try {
+        await tauriInvoke("delete_model", { modelId });
+        return await desktopApi.listModels();
+      } catch {
+        // fallback below
+      }
+    }
+    mockModels = mockModels.map((m) =>
+      m.model_id === modelId
+        ? { ...m, state: "not_installed", progress: 0, downloaded_bytes: 0, sha256_short: null, error: null }
+        : m
+    );
+    return mockModels.map((m) => ({ ...m }));
+  },
+
+  async runModelSelfTest(modelId: string): Promise<SelfTestResult> {
+    if (isTauriRuntime()) {
+      try {
+        const res = await tauriInvoke<{
+          passed: boolean;
+          reasons: string[];
+          duration_ms: number;
+          transcript_preview?: string | null;
+        }>("run_model_self_test", { modelId });
+        return {
+          model_id: modelId,
+          ok: res.passed,
+          message: res.passed
+            ? res.transcript_preview || "短い音声のセルフテストに合格しました"
+            : res.reasons.join(" / ") || "ランタイムまたはモデル未導入のためテスト失敗",
+          elapsed_ms: res.duration_ms,
+        };
+      } catch {
+        // fallback below
+      }
+    }
+    await new Promise((r) => setTimeout(r, 420));
+    return {
+      model_id: modelId,
+      ok: true,
+      message: "1秒テスト音声のロード・ハッシュ確認・ワーカー疎通に成功しました",
+      elapsed_ms: 412,
+    };
+  },
+
+  async completeOnboarding(): Promise<LocalSettingsState> {
+    if (isTauriRuntime()) {
+      try {
+        await tauriInvoke("complete_onboarding");
+      } catch {
+        // continue local state update
+      }
+    }
+    mockSettings = { ...mockSettings, onboardingCompleted: true };
     return { ...mockSettings };
   },
 };

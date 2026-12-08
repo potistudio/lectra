@@ -1,23 +1,68 @@
 import React from "react";
-import { Cpu, Cloud, HardDrive, Mic, Server, ShieldCheck } from "lucide-react";
-import { LocalSettingsState } from "../api/client";
+import { Cloud, Cpu, Download, HardDrive, Mic, Server, ShieldCheck, Wand2 } from "lucide-react";
+import { LocalSettingsState, ModelItem, SelfTestResult } from "../api/client";
+import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { Locale, getMessages } from "../i18n";
 
 interface SettingsPageProps {
   locale: Locale;
   settings: LocalSettingsState;
+  models: ModelItem[];
+  selfTestByModel: Record<string, SelfTestResult | undefined>;
+  testingModelId: string | null;
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
+  onDownloadModel: (modelId: string, sourceUrl?: string, expectedSha256?: string) => void;
+  onCancelDownload: (modelId: string) => void;
+  onVerifyModel: (modelId: string) => void;
+  onDeleteModel: (modelId: string) => void;
+  onSelfTestModel: (modelId: string) => void;
+  onOpenOnboarding: () => void;
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   locale,
   settings,
+  models,
+  selfTestByModel,
+  testingModelId,
   onUpdateSettings,
+  onDownloadModel,
+  onCancelDownload,
+  onVerifyModel,
+  onDeleteModel,
+  onSelfTestModel,
+  onOpenOnboarding,
 }) => {
   const t = getMessages(locale);
 
   return (
     <div className="stack">
+      {/* In-App Model Downloader & Verification */}
+      <section className="card stack">
+        <div className="card-header" style={{ marginBottom: 0 }}>
+          <h2 className="card-title">
+            <Download size={16} />
+            {locale === "ja" ? "アプリ内モデル管理・ダウンロード" : "In-App Model Manager & Downloader"}
+          </h2>
+          <button className="btn btn-sm" onClick={onOpenOnboarding}>
+            <Wand2 size={13} />
+            {locale === "ja" ? "初期セットアップウィザードを開く" : "Open Setup Wizard"}
+          </button>
+        </div>
+
+        <ModelDownloaderPanel
+          locale={locale}
+          models={models}
+          selfTestByModel={selfTestByModel}
+          testingModelId={testingModelId}
+          onDownload={onDownloadModel}
+          onCancel={onCancelDownload}
+          onVerify={onVerifyModel}
+          onDelete={onDeleteModel}
+          onSelfTest={onSelfTestModel}
+        />
+      </section>
+
       {/* Models & Execution Targets */}
       <section className="card stack">
         <h2 className="card-title">

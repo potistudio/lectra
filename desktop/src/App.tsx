@@ -21,21 +21,30 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Wand2,
 } from "lucide-react";
-import { LocalSettingsState, desktopApi } from "./api/client";
+import {
+  EnvironmentPrecheck,
+  LocalSettingsState,
+  ModelItem,
+  SelfTestResult,
+  desktopApi,
+} from "./api/client";
 import { Locale, getMessages } from "./i18n";
 import { ChatPage } from "./pages/ChatPage";
 import { ExportPage } from "./pages/ExportPage";
 import { HomePage } from "./pages/HomePage";
 import { JobsPage } from "./pages/JobsPage";
 import { LibraryPage } from "./pages/LibraryPage";
+import { OnboardingPage } from "./pages/OnboardingPage";
 import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
-type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "settings";
+type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "setup" | "settings";
 
 export const App: React.FC = () => {
-  const [page, setPage] = useState<PageId>("home");
+  const [settings, setSettings] = useState<LocalSettingsState>(() => desktopApi.getSettings());
+  const [page, setPage] = useState<PageId>(() => (desktopApi.getSettings().onboardingCompleted ? "home" : "setup"));
   const [locale, setLocale] = useState<Locale>("ja");
   const [theme, setTheme] = useState<"light" | "dark">("light");
 
@@ -50,9 +59,22 @@ export const App: React.FC = () => {
   const [meterLevels, setMeterLevels] = useState<number[]>([0.2, 0.35, 0.25, 0.4, 0.3, 0.2, 0.35, 0.25]);
   const [seekMs, setSeekMs] = useState(0);
 
+  const [models, setModels] = useState<ModelItem[]>([]);
+  const [precheck, setPrecheck] = useState<EnvironmentPrecheck>({
+    platform_label: "Checking...",
+    recommended_tier_hint: "",
+    models_dir: "",
+    disk_free_gb: 0,
+    audio_permission_ok: false,
+    audio_permission_label: "Checking...",
+    zoom_sdk_ready: false,
+    worker_available: false,
+  });
+  const [selfTestByModel, setSelfTestByModel] = useState<Record<string, SelfTestResult | undefined>>({});
+  const [testingModelId, setTestingModelId] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
-  const [settings, setSettings] = useState<LocalSettingsState>(() => desktopApi.getSettings());
 
   const t = getMessages(locale);
 
@@ -61,16 +83,20 @@ export const App: React.FC = () => {
   }, [theme]);
 
   const refreshCore = useCallback(async () => {
-    const [c, s, j, r] = await Promise.all([
+    const [c, s, j, r, m, p] = await Promise.all([
       desktopApi.listCourses(),
       desktopApi.listSessions(),
       desktopApi.listJobs(),
       desktopApi.getRecordingState(),
+      desktopApi.listModels(),
+      desktopApi.getEnvironmentPrecheck(),
     ]);
     setCourses(c);
     setSessions(s);
     setJobs(j);
     setRecordingState(r);
+    setModels(m);
+    setPrecheck(p);
     setSelectedSessionId((prev) => prev ?? s[0]?.session_id ?? null);
   }, []);
 
@@ -96,7 +122,6 @@ export const App: React.FC = () => {
     void loadSessionDetail(selectedSessionId);
   }, [selectedSessionId, loadSessionDetail]);
 
-  // Live timer + audio level visualizer while recording
   useEffect(() => {
     if (recordingState !== "recording") return;
     const timer = window.setInterval(() => {
@@ -121,13 +146,36 @@ export const App: React.FC = () => {
     setPage("detail");
   };
 
+  const handleDownloadModel = (modelId: string, sourceUrl?: string, expectedSha256?: string) => {
+    desktopApi.startModelDownload(modelId, (updated) => setModels(updated), sourceUrl, expectedSha256);
+  };
+
+  const handleDownloadPreset = (modelIds: string[]) => {
+    for (const id of modelIds) {
+      const target = models.find((m) => m.model_id === id);
+      if (target && target.state !== "installed" && target.state !== "downloading") {
+        desktopApi.startModelDownload(id, (updated) => setModels(updated));
+      }
+    }
+  };
+
+  const handleSelfTestModel = async (modelId: string) => {
+    setTestingModelId(modelId);
+    try {
+      const res = await desktopApi.runModelSelfTest(modelId);
+      setSelfTestByModel((prev) => ({ ...prev, [modelId]: res }));
+    } finally {
+      setTestingModelId(null);
+    }
+  };
+
   const selectedSession = sessions.find((s) => s.session_id === selectedSessionId) ?? null;
   const activeRevision =
     revisions.find((r) => r.revision_id === selectedSession?.current_revision_id) ??
     revisions[revisions.length - 1] ??
     null;
 
-  const navItems: { id: PageId; label: string; icon: React.ReactNode; badge?: number }[] = [
+  const navItems: { id: PageId; label: string; icon: React.ReactNode; badge?: number | string }[] = [
     { id: "home", label: t.nav.home, icon: <Home size={16} /> },
     { id: "library", label: t.nav.library, icon: <BookOpen size={16} />, badge: sessions.length },
     { id: "detail", label: t.nav.detail, icon: <FileAudio size={16} /> },
@@ -138,6 +186,12 @@ export const App: React.FC = () => {
       label: t.nav.jobs,
       icon: <Activity size={16} />,
       badge: jobs.filter((j) => j.status === "queued" || j.status === "running").length || undefined,
+    },
+    {
+      id: "setup",
+      label: t.nav.setup,
+      icon: <Wand2 size={16} />,
+      badge: settings.onboardingCompleted ? undefined : "NEW",
     },
     { id: "settings", label: t.nav.settings, icon: <Settings size={16} /> },
   ];
@@ -211,6 +265,32 @@ export const App: React.FC = () => {
         </header>
 
         <main className="content-scroll">
+          {page === "setup" && (
+            <OnboardingPage
+              locale={locale}
+              theme={theme}
+              precheck={precheck}
+              models={models}
+              settings={settings}
+              selfTestByModel={selfTestByModel}
+              testingModelId={testingModelId}
+              onChangeLocale={setLocale}
+              onChangeTheme={setTheme}
+              onRefreshPrecheck={async () => setPrecheck(await desktopApi.getEnvironmentPrecheck())}
+              onDownloadModel={handleDownloadModel}
+              onDownloadPreset={handleDownloadPreset}
+              onCancelDownload={async (id) => setModels(await desktopApi.cancelModelDownload(id))}
+              onVerifyModel={async (id) => setModels(await desktopApi.verifyModel(id))}
+              onDeleteModel={async (id) => setModels(await desktopApi.deleteModel(id))}
+              onSelfTestModel={(id) => void handleSelfTestModel(id)}
+              onUpdateSettings={(patch) => setSettings(desktopApi.updateSettings(patch))}
+              onComplete={async () => {
+                setSettings(await desktopApi.completeOnboarding());
+                setPage("home");
+              }}
+            />
+          )}
+
           {page === "home" && (
             <HomePage
               locale={locale}
@@ -324,7 +404,16 @@ export const App: React.FC = () => {
             <SettingsPage
               locale={locale}
               settings={settings}
+              models={models}
+              selfTestByModel={selfTestByModel}
+              testingModelId={testingModelId}
               onUpdateSettings={(patch) => setSettings(desktopApi.updateSettings(patch))}
+              onDownloadModel={handleDownloadModel}
+              onCancelDownload={async (id) => setModels(await desktopApi.cancelModelDownload(id))}
+              onVerifyModel={async (id) => setModels(await desktopApi.verifyModel(id))}
+              onDeleteModel={async (id) => setModels(await desktopApi.deleteModel(id))}
+              onSelfTestModel={(id) => void handleSelfTestModel(id)}
+              onOpenOnboarding={() => setPage("setup")}
             />
           )}
         </main>

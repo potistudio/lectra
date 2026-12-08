@@ -13,6 +13,10 @@ use crate::exporter::{
     ExportWriteResult,
 };
 use crate::local_summary::extractive_summary;
+use crate::model_manager::{
+    self, EnvironmentPrecheck, HttpDownloader, ModelDownloader, ModelManager, ModelStatus, PrecheckInputs,
+    SelfTestReport,
+};
 use crate::models::{
     AppSettings, AudioChunk, Course, DeleteMode, DeletionReport, ExecutionTarget, Job, JobKind,
     JobStatus, RecordingState, RevisionInfo, SearchHit, SessionMetadata, SessionMetadataPatch,
@@ -25,13 +29,16 @@ use crate::sync_outbox::{self, OutboxEntry};
 use crate::worker_bridge::{TranscribeParams, WorkerBridge, WorkerConfig, WorkerHealth, WorkerStatus};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
 
 pub struct AppState {
     pub store: Mutex<LocalStore>,
     pub recorder: Mutex<RecordingController>,
     pub worker: Mutex<WorkerBridge>,
+    /// Model catalog/downloads. Independent of `recorder`/`store` locks: a stuck or failed
+    /// download can never block recording (SPEC-01 §4).
+    pub models: Arc<ModelManager>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,15 +73,25 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 
 impl AppState {
     pub fn new(store: LocalStore, worker: WorkerConfig) -> Self {
+        Self::new_with_downloader(store, worker, Arc::new(HttpDownloader::default()))
+    }
+
+    /// Same as `new` with a custom model download transport (tests, mirrors).
+    pub fn new_with_downloader(store: LocalStore, mut worker: WorkerConfig, downloader: Arc<dyn ModelDownloader>) -> Self {
         let mut recorder = RecordingController::default();
-        if let Ok(s) = settings::load_app_settings(&store) {
-            recorder.set_auto_record(s.auto_record_enabled);
-            recorder.set_reconnect_grace_ms(s.reconnect_grace_ms);
+        let loaded = settings::load_app_settings(&store).unwrap_or_default();
+        recorder.set_auto_record(loaded.auto_record_enabled);
+        recorder.set_reconnect_grace_ms(loaded.reconnect_grace_ms);
+        let models_dir = settings::effective_models_dir(&store, &loaded);
+        // The worker discovers installed weights through LECTRA_MODELS_DIR.
+        if !worker.env.iter().any(|(k, _)| k == "LECTRA_MODELS_DIR") {
+            worker.env.push(("LECTRA_MODELS_DIR".into(), models_dir.to_string_lossy().into_owned()));
         }
         Self {
             store: Mutex::new(store),
             recorder: Mutex::new(recorder),
             worker: Mutex::new(WorkerBridge::new(worker)),
+            models: ModelManager::new(models_dir, downloader),
         }
     }
 
@@ -409,6 +426,61 @@ impl AppState {
         w.reset();
         w.status()
     }
+
+    // ------------------------------------------------------------------ onboarding / models
+
+    fn data_dir(&self) -> PathBuf {
+        lock(&self.store).data_dir().to_path_buf()
+    }
+
+    pub fn environment_precheck(&self, check_ollama: bool) -> EnvironmentPrecheck {
+        let zoom_sdk_available = lock(&self.recorder).sdk_available();
+        let data_dir = self.data_dir();
+        let worker = lock(&self.worker).call("health", serde_json::json!({})).map_err(err);
+        model_manager::run_environment_precheck(PrecheckInputs {
+            data_dir: &data_dir,
+            models: &self.models,
+            worker,
+            zoom_sdk_available,
+            check_ollama,
+        })
+    }
+
+    pub fn list_models(&self) -> Vec<ModelStatus> {
+        self.models.list()
+    }
+
+    pub fn start_model_download(&self, model_id: &str, source_url: Option<&str>, expected_sha256: Option<&str>) -> Result<ModelStatus, String> {
+        self.models.start_download(model_id, source_url, expected_sha256).map_err(err)
+    }
+
+    pub fn model_status(&self, model_id: &str) -> Result<ModelStatus, String> {
+        self.models.status(model_id)
+    }
+
+    pub fn cancel_model_download(&self, model_id: &str) -> Result<ModelStatus, String> {
+        self.models.cancel(model_id)
+    }
+
+    pub fn verify_model(&self, model_id: &str) -> Result<ModelStatus, String> {
+        self.models.verify(model_id).map_err(err)
+    }
+
+    pub fn delete_model(&self, model_id: &str) -> Result<ModelStatus, String> {
+        self.models.delete(model_id).map_err(err)
+    }
+
+    /// Short synthetic-audio self-test in `<data_dir>/tmp`; never creates or modifies sessions.
+    pub fn run_model_self_test(&self, model_id: &str) -> Result<SelfTestReport, String> {
+        let status = self.models.status(model_id)?;
+        let scratch_root = self.data_dir().join("tmp");
+        let mut worker = lock(&self.worker);
+        Ok(model_manager::run_short_audio_self_test(&self.models, &status, &scratch_root, &mut worker))
+    }
+
+    pub fn complete_onboarding(&self) -> Result<AppSettings, String> {
+        settings::complete_onboarding(&lock(&self.store)).map_err(err)
+    }
 }
 
 // ====================================================================== Tauri commands
@@ -612,4 +684,52 @@ pub fn worker_health(state: State<'_, AppState>) -> Result<WorkerHealth, String>
 #[tauri::command]
 pub fn worker_reset(state: State<'_, AppState>) -> WorkerStatus {
     state.worker_reset()
+}
+
+// ---------------------------------------------------------------- onboarding / model manager
+// Potentially slow commands are `async` so they run off the main (UI) thread.
+
+#[tauri::command]
+pub async fn get_environment_precheck(state: State<'_, AppState>) -> Result<EnvironmentPrecheck, String> {
+    Ok(state.environment_precheck(true))
+}
+
+#[tauri::command]
+pub fn list_models(state: State<'_, AppState>) -> Vec<ModelStatus> {
+    state.list_models()
+}
+
+#[tauri::command]
+pub fn start_model_download(state: State<'_, AppState>, model_id: String, source_url: Option<String>, expected_sha256: Option<String>) -> Result<ModelStatus, String> {
+    state.start_model_download(&model_id, source_url.as_deref(), expected_sha256.as_deref())
+}
+
+#[tauri::command]
+pub fn get_model_download_status(state: State<'_, AppState>, model_id: String) -> Result<ModelStatus, String> {
+    state.model_status(&model_id)
+}
+
+#[tauri::command]
+pub async fn cancel_model_download(state: State<'_, AppState>, model_id: String) -> Result<ModelStatus, String> {
+    state.cancel_model_download(&model_id)
+}
+
+#[tauri::command]
+pub async fn verify_model(state: State<'_, AppState>, model_id: String) -> Result<ModelStatus, String> {
+    state.verify_model(&model_id)
+}
+
+#[tauri::command]
+pub async fn delete_model(state: State<'_, AppState>, model_id: String) -> Result<ModelStatus, String> {
+    state.delete_model(&model_id)
+}
+
+#[tauri::command]
+pub async fn run_model_self_test(state: State<'_, AppState>, model_id: String) -> Result<SelfTestReport, String> {
+    state.run_model_self_test(&model_id)
+}
+
+#[tauri::command]
+pub fn complete_onboarding(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    state.complete_onboarding()
 }

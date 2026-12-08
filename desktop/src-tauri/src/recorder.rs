@@ -73,6 +73,10 @@ impl RecordingController {
         self.auto_record_enabled = enabled;
     }
 
+    pub fn sdk_available(&self) -> bool {
+        self.sdk_available
+    }
+
     pub fn set_sdk_available(&mut self, available: bool) {
         self.sdk_available = available;
     }
