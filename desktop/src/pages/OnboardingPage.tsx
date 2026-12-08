@@ -39,7 +39,12 @@ interface OnboardingPageProps {
   onRefreshPrecheck: () => void;
   onRequestMicPermission: () => void;
   onOpenPrivacySettings: (kind: "microphone" | "audio_capture" | "screen_recording") => void;
-  onDownloadModel: (modelId: string, sourceUrl?: string, expectedSha256?: string) => void;
+  onDownloadModel: (
+    modelId: string,
+    quantization?: string,
+    sourceUrl?: string,
+    expectedSha256?: string
+  ) => void;
   onDownloadPreset: (modelIds: string[]) => void;
   onCancelDownload: (modelId: string) => void;
   onVerifyModel: (modelId: string) => void;
@@ -335,8 +340,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   title: isJa ? "標準（ローカル推奨）" : "Standard (Local Recommended)",
                   badge: "RAM 16GB+",
                   desc: isJa
-                    ? "Cohere Transcribe 2 + Qwen 3.5 9B + Qwen3 Embedding 0.6B（約 10.6 GB）"
-                    : "Cohere Transcribe 2 + Qwen 3.5 9B + Qwen3 Embedding 0.6B (~10.6 GB)",
+                    ? "Cohere Transcribe 2 (8-bit) + Qwen 3.5 9B (Q4) + Embedding（約 9.0 GB）"
+                    : "Cohere Transcribe 2 (8-bit) + Qwen 3.5 9B (Q4) + Embedding (~9.0 GB)",
                   icon: <Sparkles size={15} style={{ color: "var(--accent)" }} />,
                 },
                 {
@@ -344,8 +349,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   title: isJa ? "軽量（省メモリローカル）" : "Lightweight (Low RAM Local)",
                   badge: isJa ? "高速・省メモリ" : "Fast / Low RAM",
                   desc: isJa
-                    ? "Cohere Nano + Qwen 3.5 4B + Qwen3 Embedding 0.6B（約 4.3 GB）"
-                    : "Cohere Nano + Qwen 3.5 4B + Qwen3 Embedding 0.6B (~4.3 GB)",
+                    ? "Cohere Nano (8-bit) + Qwen 3.5 4B (Q4) + Embedding（約 3.9 GB）"
+                    : "Cohere Nano (8-bit) + Qwen 3.5 4B (Q4) + Embedding (~3.9 GB)",
                   icon: <Cpu size={15} style={{ color: "var(--success)" }} />,
                 },
                 {

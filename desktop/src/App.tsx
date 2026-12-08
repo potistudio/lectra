@@ -287,12 +287,18 @@ export const App: React.FC = () => {
     setPage("detail");
   };
 
-  const handleDownloadModel = (modelId: string, sourceUrl?: string, expectedSha256?: string) => {
+  const handleDownloadModel = (
+    modelId: string,
+    quantization?: string,
+    sourceUrl?: string,
+    expectedSha256?: string
+  ) => {
     setErrorMsg(null);
     desktopApi.startModelDownload(
       modelId,
       (updated) => setModels(updated),
       (msg) => setErrorMsg(msg),
+      quantization,
       sourceUrl,
       expectedSha256
     );

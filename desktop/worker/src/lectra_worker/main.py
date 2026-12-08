@@ -87,21 +87,21 @@ ASR_ADAPTER_SPECS: dict[str, ASRAdapterSpec] = {
         model_id="cohere-transcribe-2.0",
         family="cohere-transcribe",
         parameters="2B",
-        runtime_modules=("mlx_audio", "transformers"),
+        runtime_modules=("mlx_audio",),
         weights_dirname="cohere-transcribe-2.0",
-        binding_implemented=False,
+        binding_implemented=True,
         supports_word_timestamps=False,
-        notes="Default candidate (SPEC-01 §4). Runtime binding pending P0 verification on MLX Audio / Transformers.",
+        notes="Default candidate (SPEC-01 §4). MLX weights (mlx-community 8bit/6bit/bf16) run through the optional `mlx-audio` runtime on Apple Silicon.",
     ),
     "cohere-transcribe-2.0-nano": ASRAdapterSpec(
         model_id="cohere-transcribe-2.0-nano",
         family="cohere-transcribe",
         parameters="450M",
-        runtime_modules=("mlx_audio", "transformers"),
+        runtime_modules=("mlx_audio",),
         weights_dirname="cohere-transcribe-2.0-nano",
-        binding_implemented=False,
+        binding_implemented=True,
         supports_word_timestamps=False,
-        notes="Lightweight candidate for CPU / low-memory machines. Runtime binding pending P0 verification.",
+        notes="Lightweight candidate for low-memory machines. Runs through the optional `mlx-audio` runtime on Apple Silicon.",
     ),
     "faster-whisper-large-v3": ASRAdapterSpec(
         model_id="faster-whisper-large-v3",
@@ -245,6 +245,96 @@ class FasterWhisperASRAdapter(ASRAdapter):
         )
 
 
+def _field(obj: Any, name: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+class MlxAudioASRAdapter(ASRAdapter):
+    """Cohere Transcribe 2.0 (MLX weights) through ``mlx-audio``. Imported lazily.
+
+    Only selected when ``mlx_audio`` is importable and the desktop model manager installed the
+    weights + companion files (config/tokenizer) into ``<models_dir>/<model_dir>/``.
+    """
+
+    runtime_name = "mlx-audio"
+
+    def __init__(self, weights_path: Path) -> None:
+        self.weights_path = weights_path
+        self._model: Any = None
+
+    def _load(self) -> Any:
+        if self._model is None:
+            from mlx_audio.stt import load  # type: ignore[import-not-found]
+
+            self._model = load(str(self.weights_path))
+        return self._model
+
+    def _generate(self, model: Any, audio_path: Path, language: str | None) -> Any:
+        if language:
+            try:
+                return model.generate(str(audio_path), language=language)
+            except TypeError:  # model.generate without a language kwarg
+                pass
+        return model.generate(str(audio_path))
+
+    def transcribe(self, request: ASRRequest) -> TranscriptRevision:
+        model = self._load()
+        language = None if request.language == "auto" else request.language
+        output = self._generate(model, request.audio_path, language)
+        detected = language or _field(output, "language")
+        if isinstance(detected, (list, tuple)):
+            detected = detected[0] if detected else None
+        off = request.chunk_offset_ms
+        raw_segments = _field(output, "segments") or []
+        segments: list[Segment] = []
+        for seg in raw_segments:
+            text = str(_field(seg, "text", "") or "").strip()
+            if not text:
+                continue
+            start = float(_field(seg, "start", 0.0) or 0.0)
+            end = float(_field(seg, "end", start) or start)
+            segments.append(
+                Segment(
+                    segment_id=uuid4(),
+                    start_ms=off + int(round(start * 1000)),
+                    end_ms=off + int(round(max(end, start) * 1000)),
+                    speaker_kind="unknown",
+                    language=detected if isinstance(detected, str) else None,
+                    verbatim=text,
+                    words=[],
+                )
+            )
+        if not segments:
+            text = str(_field(output, "text", "") or "").strip()
+            if text:
+                duration_ms = int(inspect_wav(request.audio_path).get("duration_ms") or 0)
+                segments.append(
+                    Segment(
+                        segment_id=uuid4(),
+                        start_ms=off,
+                        end_ms=off + duration_ms,
+                        speaker_kind="unknown",
+                        language=detected if isinstance(detected, str) else None,
+                        verbatim=text,
+                        words=[],
+                    )
+                )
+        manifest = read_manifest(self.weights_path) or {}
+        return TranscriptRevision(
+            revision_id=uuid4(),
+            session_id=request.session_id,
+            created_at=datetime.now(timezone.utc),
+            origin="clean_asr" if request.mode == "clean" else "asr",
+            model_id=request.model_id,
+            model_revision=str(manifest.get("quantization") or self.weights_path.name),
+            runtime=self.runtime_name,
+            transcript_mode=request.mode,
+            segments=segments,
+        )
+
+
 class LocalInferenceWorker:
     def __init__(self, models_dir: Path | None = None) -> None:
         self.models_dir = models_dir or default_models_dir()
@@ -286,6 +376,8 @@ class LocalInferenceWorker:
                 "verification": manifest.get("verification"),
                 "sha256": manifest.get("sha256"),
                 "installed_at": manifest.get("installed_at"),
+                "quantization": manifest.get("quantization"),
+                "repo_id": manifest.get("repo_id"),
             }
             if manifest
             else None,
@@ -309,6 +401,7 @@ class LocalInferenceWorker:
                     "kind": m.get("kind"),
                     "install_method": m.get("install_method"),
                     "verification": m.get("verification"),
+                    "quantization": m.get("quantization"),
                     "dir": d.name,
                     "file_present": bool(file_name) and (d / str(file_name)).is_file()
                     if m.get("install_method") != "ollama"
@@ -325,8 +418,11 @@ class LocalInferenceWorker:
         if info["available"]:
             adapter = self._asr_cache.get(model_id)
             if adapter is None:
-                if ASR_ADAPTER_SPECS[model_id].family == "whisper":
+                family = ASR_ADAPTER_SPECS[model_id].family
+                if family == "whisper":
                     adapter = FasterWhisperASRAdapter(Path(info["weights_path"]))
+                elif family == "cohere-transcribe":
+                    adapter = MlxAudioASRAdapter(Path(info["weights_path"]))
                 else:  # pragma: no cover - guarded by binding_implemented
                     raise AdapterUnavailableError(f"no binding for {model_id}")
                 self._asr_cache[model_id] = adapter

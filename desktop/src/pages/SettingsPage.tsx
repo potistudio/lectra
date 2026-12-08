@@ -13,7 +13,12 @@ interface SettingsPageProps {
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
-  onDownloadModel: (modelId: string, sourceUrl?: string, expectedSha256?: string) => void;
+  onDownloadModel: (
+    modelId: string,
+    quantization?: string,
+    sourceUrl?: string,
+    expectedSha256?: string
+  ) => void;
   onCancelDownload: (modelId: string) => void;
   onVerifyModel: (modelId: string) => void;
   onDeleteModel: (modelId: string) => void;

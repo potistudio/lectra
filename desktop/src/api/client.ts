@@ -154,6 +154,13 @@ export type ModelInstallState =
   | "failed"
   | "cancelled";
 
+export interface QuantizationOption {
+  id: string;
+  label: string;
+  approx_bytes: number;
+  is_default: boolean;
+}
+
 export interface ModelItem {
   model_id: string;
   display_name: string;
@@ -166,6 +173,8 @@ export interface ModelItem {
   downloaded_bytes: number;
   progress: number;
   state: ModelInstallState;
+  selected_quantization: string;
+  available_quantizations: QuantizationOption[];
   sha256_short?: string | null;
   verification?: string;
   has_default_source?: boolean;
@@ -354,43 +363,60 @@ let demoModels: ModelItem[] = [
     model_id: "cohere-transcribe-2.0",
     display_name: "Cohere Transcribe 2.0 (2B)",
     category: "asr",
-    runtime: "Direct HTTPS",
+    runtime: "MLX Audio",
     description: "高精度なローカル文字起こしモデル（日本語・英語 Verbatim 対応）",
     recommended_profile: "RAM 16GB+",
     is_default_recommended: true,
-    total_bytes: 4_200_000_000,
+    total_bytes: 2_570_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    has_default_source: false,
+    selected_quantization: "8bit",
+    available_quantizations: [
+      { id: "8bit", label: "8-bit (推奨)", approx_bytes: 2_570_000_000, is_default: true },
+      { id: "6bit", label: "6-bit (省容量)", approx_bytes: 2_100_000_000, is_default: false },
+      { id: "bf16", label: "BF16 (非量子化)", approx_bytes: 4_340_000_000, is_default: false },
+    ],
+    has_default_source: true,
   },
   {
     model_id: "cohere-transcribe-2.0-nano",
     display_name: "Cohere Transcribe 2.0 Nano (450M)",
     category: "asr",
-    runtime: "Direct HTTPS",
+    runtime: "MLX Audio",
     description: "軽量・省メモリ向けのローカル文字起こしモデル",
-    recommended_profile: "CPU / 省メモリ",
+    recommended_profile: "省メモリ",
     is_default_recommended: false,
-    total_bytes: 950_000_000,
+    total_bytes: 570_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    has_default_source: false,
+    selected_quantization: "8bit",
+    available_quantizations: [
+      { id: "8bit", label: "8-bit (推奨)", approx_bytes: 570_000_000, is_default: true },
+      { id: "6bit", label: "6-bit (超軽量)", approx_bytes: 470_000_000, is_default: false },
+      { id: "bf16", label: "BF16 (非量子化)", approx_bytes: 940_000_000, is_default: false },
+    ],
+    has_default_source: true,
   },
   {
     model_id: "faster-whisper-large-v3",
-    display_name: "faster-whisper large-v3",
+    display_name: "faster-whisper",
     category: "asr",
     runtime: "CTranslate2",
     description: "プラグイン式ASR（モデル比較・再認識対応）",
     recommended_profile: "RAM 8GB+",
     is_default_recommended: false,
-    total_bytes: 3_100_000_000,
+    total_bytes: 1_620_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    has_default_source: false,
+    selected_quantization: "turbo",
+    available_quantizations: [
+      { id: "turbo", label: "large-v3-turbo (推奨)", approx_bytes: 1_620_000_000, is_default: true },
+      { id: "fp16", label: "large-v3 (標準)", approx_bytes: 3_090_000_000, is_default: false },
+    ],
+    has_default_source: true,
   },
   {
     model_id: "qwen3.5:9b",
@@ -404,6 +430,11 @@ let demoModels: ModelItem[] = [
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
+    selected_quantization: "q4_K_M",
+    available_quantizations: [
+      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 5_800_000_000, is_default: true },
+      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 10_200_000_000, is_default: false },
+    ],
     has_default_source: true,
   },
   {
@@ -418,6 +449,11 @@ let demoModels: ModelItem[] = [
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
+    selected_quantization: "q4_K_M",
+    available_quantizations: [
+      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 2_700_000_000, is_default: true },
+      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_500_000_000, is_default: false },
+    ],
     has_default_source: true,
   },
   {
@@ -432,6 +468,11 @@ let demoModels: ModelItem[] = [
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
+    selected_quantization: "q4_K_M",
+    available_quantizations: [
+      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 3_300_000_000, is_default: true },
+      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_900_000_000, is_default: false },
+    ],
     has_default_source: true,
   },
   {
@@ -446,6 +487,8 @@ let demoModels: ModelItem[] = [
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
+    selected_quantization: "default",
+    available_quantizations: [{ id: "default", label: "標準", approx_bytes: 640_000_000, is_default: true }],
     has_default_source: true,
   },
   {
@@ -460,6 +503,8 @@ let demoModels: ModelItem[] = [
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
+    selected_quantization: "default",
+    available_quantizations: [{ id: "default", label: "標準", approx_bytes: 1_200_000_000, is_default: true }],
     has_default_source: true,
   },
 ];
@@ -1120,6 +1165,8 @@ export const desktopApi = {
           downloaded_bytes: number;
           progress: number;
           state: ModelInstallState;
+          selected_quantization?: string;
+          available_quantizations?: QuantizationOption[];
           sha256?: string | null;
           verification?: string;
           has_default_source?: boolean;
@@ -1130,10 +1177,10 @@ export const desktopApi = {
         model_id: b.model_id,
         display_name: b.display_name,
         category: b.kind,
-        runtime: b.install_method === "ollama" ? "Ollama Local" : "Direct HTTPS",
+        runtime: b.install_method === "ollama" ? "Ollama" : "Hugging Face",
         description: b.notes,
         recommended_profile: b.low_memory
-          ? "CPU / 低メモリPC向け"
+          ? "省メモリ"
           : b.recommended_ram_gb
             ? `RAM ${b.recommended_ram_gb}GB+`
             : "標準",
@@ -1145,6 +1192,8 @@ export const desktopApi = {
         downloaded_bytes: b.downloaded_bytes,
         progress: b.progress,
         state: b.state,
+        selected_quantization: b.selected_quantization ?? "default",
+        available_quantizations: b.available_quantizations ?? [],
         sha256_short: b.sha256 ? b.sha256.slice(0, 12) : null,
         verification: b.verification,
         has_default_source: b.has_default_source,
@@ -1158,12 +1207,14 @@ export const desktopApi = {
     modelId: string,
     onProgress: (models: ModelItem[]) => void,
     onError: (msg: string) => void,
+    quantization?: string,
     sourceUrl?: string,
     expectedSha256?: string
   ): void {
     if (isTauriRuntime()) {
       void tauriInvoke("start_model_download", {
         modelId,
+        quantization: quantization || null,
         sourceUrl: sourceUrl || null,
         expectedSha256: expectedSha256 || null,
       })

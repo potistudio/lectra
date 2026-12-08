@@ -71,6 +71,7 @@ def test_manifest_only_dir_does_not_count_as_weights(tmp_path: Path) -> None:
             "kind": "asr",
             "install_method": "direct_download",
             "verification": "verified",
+            "quantization": None,
             "dir": "cohere-transcribe-2.0-nano",
             "file_present": False,
         }

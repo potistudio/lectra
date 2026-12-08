@@ -22,7 +22,12 @@ interface ModelDownloaderPanelProps {
   testingModelId: string | null;
   initialCategory?: ModelCategory;
   lockedCategory?: ModelCategory;
-  onDownload: (modelId: string, sourceUrl?: string, expectedSha256?: string) => void;
+  onDownload: (
+    modelId: string,
+    quantization?: string,
+    sourceUrl?: string,
+    expectedSha256?: string
+  ) => void;
   onCancel: (modelId: string) => void;
   onVerify: (modelId: string) => void;
   onDelete: (modelId: string) => void;
@@ -49,6 +54,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
   onSelfTest,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<ModelCategory>(initialCategory);
+  const [selectedQuant, setSelectedQuant] = useState<Record<string, string>>({});
   const [expandedSourceId, setExpandedSourceId] = useState<string | null>(null);
   const [sourceUrls, setSourceUrls] = useState<Record<string, string>>({});
   const [expectedHashes, setExpectedHashes] = useState<Record<string, string>>({});
@@ -107,6 +113,12 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
           const pct = Math.round(model.progress * 100);
           const testResult = selfTestByModel[model.model_id];
           const isBusy = model.state === "downloading" || model.state === "verifying";
+          const currentQuant = selectedQuant[model.model_id] ?? model.selected_quantization;
+          const activeVariant = model.available_quantizations.find((q) => q.id === currentQuant);
+          const displayBytes =
+            isBusy || model.state === "installed"
+              ? model.total_bytes
+              : (activeVariant?.approx_bytes ?? model.total_bytes);
 
           return (
             <div
@@ -133,7 +145,8 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                     {model.description}
                   </div>
                   <div className="muted mono" style={{ marginTop: 4 }}>
-                    {model.model_id} · {model.runtime} · {formatBytes(model.total_bytes)}
+                    {model.model_id} · {model.runtime} · {formatBytes(displayBytes)}
+                    {currentQuant && currentQuant !== "default" ? ` · ${currentQuant}` : ""}
                     {model.sha256_short ? ` · sha256:${model.sha256_short}…` : ""}
                   </div>
                 </div>
@@ -202,11 +215,29 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
               <div className="row" style={{ marginTop: 10 }}>
                 {model.state !== "installed" && !isBusy && (
                   <>
+                    {model.available_quantizations.length > 1 && (
+                      <select
+                        className="select"
+                        style={{ width: "auto", minWidth: 165, padding: "4px 8px", fontSize: 12 }}
+                        value={currentQuant}
+                        onChange={(e) =>
+                          setSelectedQuant((prev) => ({ ...prev, [model.model_id]: e.target.value }))
+                        }
+                        aria-label="Quantization"
+                      >
+                        {model.available_quantizations.map((q) => (
+                          <option key={q.id} value={q.id}>
+                            {q.label} · {formatBytes(q.approx_bytes)}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <button
                       className="btn btn-primary btn-sm"
                       onClick={() =>
                         onDownload(
                           model.model_id,
+                          currentQuant,
                           sourceUrls[model.model_id]?.trim() || undefined,
                           expectedHashes[model.model_id]?.trim() || undefined
                         )

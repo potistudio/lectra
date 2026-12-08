@@ -252,12 +252,13 @@ def test_adapter_selection_when_runtime_and_weights_present(models_dir: Path, mo
     assert isinstance(adapter, worker_main.FasterWhisperASRAdapter)
     assert selection == {"requested": "faster-whisper", "selected": "faster-whisper", "fallback": False, "reason": None}
 
-    # Cohere metadata is present but the binding is not implemented yet -> honest unavailability.
+    # Cohere runs through the optional mlx-audio binding once its runtime + weights exist.
     co = w.describe_adapter("cohere-transcribe-2.0")
-    assert co["runtime_module"] is not None and co["weights_present"] is True
-    assert co["available"] is False and "binding not implemented" in co["reason"]
-    _, sel = w.select_asr_adapter("cohere-transcribe-2.0", allow_fallback=True)
-    assert sel["fallback"] is True
+    assert co["runtime_module"] == "mlx_audio" and co["weights_present"] is True
+    assert co["available"] is True and co["reason"] is None
+    adapter, sel = w.select_asr_adapter("cohere-transcribe-2.0", allow_fallback=False)
+    assert isinstance(adapter, worker_main.MlxAudioASRAdapter)
+    assert sel["fallback"] is False
 
 
 def test_serve_stdio_in_process_streams() -> None:

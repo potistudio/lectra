@@ -613,8 +613,16 @@ impl AppState {
         self.models.list()
     }
 
-    pub fn start_model_download(&self, model_id: &str, source_url: Option<&str>, expected_sha256: Option<&str>) -> Result<ModelStatus, String> {
-        self.models.start_download(model_id, source_url, expected_sha256).map_err(err)
+    /// `quantization` = variant id from `ModelStatus::available_quantizations` (`None` = catalog
+    /// default). Without `source_url` the pinned Hugging Face / Ollama source is used.
+    pub fn start_model_download(
+        &self,
+        model_id: &str,
+        quantization: Option<&str>,
+        source_url: Option<&str>,
+        expected_sha256: Option<&str>,
+    ) -> Result<ModelStatus, String> {
+        self.models.start_download(model_id, quantization, source_url, expected_sha256).map_err(err)
     }
 
     pub fn model_status(&self, model_id: &str) -> Result<ModelStatus, String> {
@@ -949,8 +957,17 @@ pub async fn list_models(app: AppHandle) -> Result<Vec<ModelStatus>, String> {
 }
 
 #[tauri::command]
-pub async fn start_model_download(app: AppHandle, model_id: String, source_url: Option<String>, expected_sha256: Option<String>) -> Result<ModelStatus, String> {
-    blocking(app, move |s| s.start_model_download(&model_id, source_url.as_deref(), expected_sha256.as_deref())).await
+pub async fn start_model_download(
+    app: AppHandle,
+    model_id: String,
+    quantization: Option<String>,
+    source_url: Option<String>,
+    expected_sha256: Option<String>,
+) -> Result<ModelStatus, String> {
+    blocking(app, move |s| {
+        s.start_model_download(&model_id, quantization.as_deref(), source_url.as_deref(), expected_sha256.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]
