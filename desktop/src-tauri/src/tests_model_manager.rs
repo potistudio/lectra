@@ -195,8 +195,11 @@ fn catalog_lists_all_spec_models_not_installed() {
             "cohere-transcribe-2.0",
             "cohere-transcribe-2.0-nano",
             "faster-whisper-large-v3",
-            "qwen2.5:7b-instruct-q4",
-            "gemma3:4b-it-q4",
+            "qwen3:8b",
+            "qwen3:4b",
+            "gemma3:4b",
+            "qwen3:14b",
+            "qwen3-embedding:0.6b",
             "bge-m3"
         ]
     );
@@ -216,12 +219,37 @@ fn catalog_lists_all_spec_models_not_installed() {
     assert!(by(NANO).low_memory);
     assert_eq!(by(NANO).approx_bytes, 950_000_000);
     assert_eq!(by("faster-whisper-large-v3").approx_bytes, 3_100_000_000);
-    assert_eq!(by("qwen2.5:7b-instruct-q4").kind, ModelKind::Llm);
-    assert_eq!(by("qwen2.5:7b-instruct-q4").install_method, InstallMethod::Ollama);
-    assert!(by("gemma3:4b-it-q4").low_memory);
-    assert_eq!(by("bge-m3").kind, ModelKind::Embedding);
+    // 2026 local Japanese LLM / embedding line-up (all via Ollama, tag == id).
+    let llm = |id: &str, gb_x10: u64, ram: Option<u32>, low: bool| {
+        let s = by(id);
+        assert_eq!(s.kind, ModelKind::Llm, "{}", id);
+        assert_eq!(s.install_method, InstallMethod::Ollama, "{}", id);
+        assert_eq!(s.ollama_tag.as_deref(), Some(id));
+        assert_eq!(s.approx_bytes, gb_x10 * 100_000_000, "{}", id);
+        assert_eq!(s.recommended_ram_gb, ram, "{}", id);
+        assert_eq!(s.low_memory, low, "{}", id);
+    };
+    llm("qwen3:8b", 52, Some(16), false);
+    llm("qwen3:4b", 26, Some(8), true);
+    llm("gemma3:4b", 33, Some(8), true);
+    llm("qwen3:14b", 93, Some(24), false);
+    assert_eq!(by("qwen3:8b").display_name, "Qwen3 8B");
+    assert_eq!(by("gemma3:4b").display_name, "Gemma 3 4B");
+    assert_eq!(by("qwen3:14b").display_name, "Qwen3 14B");
+    for (id, bytes) in [("qwen3-embedding:0.6b", 640_000_000), ("bge-m3", 1_200_000_000)] {
+        let s = by(id);
+        assert_eq!(s.kind, ModelKind::Embedding);
+        assert!(s.low_memory);
+        assert_eq!(s.ollama_tag.as_deref(), Some(id));
+        assert_eq!(s.approx_bytes, bytes);
+    }
+    assert_eq!(by("qwen3-embedding:0.6b").display_name, "Qwen3 Embedding 0.6B");
+    assert_eq!(by("bge-m3").display_name, "BGE-M3");
+    // The settings default LLM is in the catalog.
+    assert!(list.iter().any(|s| s.model_id == crate::models::AppSettings::default().llm_model_id));
     // Windows-safe dir names for ids containing ':'
-    assert!(by("qwen2.5:7b-instruct-q4").local_dir.ends_with("qwen2.5_7b-instruct-q4"));
+    assert!(by("qwen3:8b").local_dir.ends_with("qwen3_8b"));
+    assert!(by("qwen3-embedding:0.6b").local_dir.ends_with("qwen3-embedding_0.6b"));
     assert!(m.status("nope").is_err());
 }
 
@@ -470,7 +498,7 @@ fn failed_redownload_keeps_previous_install_and_stale_part_is_cleaned() {
 fn ollama_pull_progress_and_reachability() {
     let (base, h) = mock_server(|line, body| {
         if line.starts_with("POST /api/pull") {
-            assert!(body.contains("gemma3:4b-it-q4_K_M"), "{}", body);
+            assert!(body.contains("gemma3:4b"), "{}", body);
             let lines = concat!(
                 "{\"status\":\"pulling manifest\"}\n",
                 "{\"status\":\"pulling abc\",\"digest\":\"sha256:abc\",\"total\":1000,\"completed\":500}\n",
@@ -486,7 +514,7 @@ fn ollama_pull_progress_and_reachability() {
             r.extend_from_slice(b"0\r\n\r\n");
             r
         } else if line.starts_with("GET /api/tags") {
-            http_ok(br#"{"models":[{"name":"gemma3:4b-it-q4_K_M"},{"name":"bge-m3:latest"}]}"#)
+            http_ok(br#"{"models":[{"name":"gemma3:4b"},{"name":"bge-m3:latest"}]}"#)
         } else {
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
         }
@@ -495,17 +523,17 @@ fn ollama_pull_progress_and_reachability() {
     let m = manager(dir.path(), FakeDownloader::new(b""));
     m.set_ollama_base_url(&base);
     assert!(m.ollama_reachable(Duration::from_secs(2)));
-    m.start_download("gemma3:4b-it-q4", None, None).unwrap();
-    let st = m.wait("gemma3:4b-it-q4", WAIT).unwrap();
+    m.start_download("gemma3:4b", None, None).unwrap();
+    let st = m.wait("gemma3:4b", WAIT).unwrap();
     assert_eq!(st.state, ModelState::Installed, "{:?}", st.error);
     assert_eq!(st.verification, VerificationStatus::DelegatedToRuntime);
     assert_eq!(st.downloaded_bytes, 1000);
-    assert!(m.model_dir("gemma3:4b-it-q4").join(MANIFEST_FILE).exists());
-    assert_eq!(m.verify("gemma3:4b-it-q4").unwrap().state, ModelState::Installed);
+    assert!(m.model_dir("gemma3:4b").join(MANIFEST_FILE).exists());
+    assert_eq!(m.verify("gemma3:4b").unwrap().state, ModelState::Installed);
     // bge-m3 pulled outside Lectra is discovered by verify.
     assert_eq!(m.verify("bge-m3").unwrap().state, ModelState::Installed);
     // Deleting only removes Lectra's record; user is told how to remove it from Ollama.
-    let del = m.delete("gemma3:4b-it-q4").unwrap();
+    let del = m.delete("gemma3:4b").unwrap();
     assert!(del.notice.unwrap().contains("ollama rm"));
     stop_server(&base, h);
 
@@ -514,8 +542,8 @@ fn ollama_pull_progress_and_reachability() {
     let m = manager(dir.path(), FakeDownloader::new(b""));
     m.set_ollama_base_url(&unused_port_base());
     assert!(!m.ollama_reachable(Duration::from_millis(300)));
-    m.start_download("qwen2.5:7b-instruct-q4", None, None).unwrap();
-    let st = m.wait("qwen2.5:7b-instruct-q4", WAIT).unwrap();
+    m.start_download("qwen3:8b", None, None).unwrap();
+    let st = m.wait("qwen3:8b", WAIT).unwrap();
     assert_eq!(st.state, ModelState::Failed);
     assert!(st.error.unwrap().contains("Ollama is not reachable"));
 }
@@ -628,7 +656,7 @@ fn self_test_without_worker_or_weights_fails_cleanly_and_touches_no_sessions() {
 
     // LLM self-test with Ollama down: clean failure.
     state.models.set_ollama_base_url(&unused_port_base());
-    let r = state.run_model_self_test("gemma3:4b-it-q4").unwrap();
+    let r = state.run_model_self_test("gemma3:4b").unwrap();
     assert!(!r.passed);
     assert_eq!(r.runtime_available, Some(false));
 }

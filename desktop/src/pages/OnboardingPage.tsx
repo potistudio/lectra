@@ -3,20 +3,23 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Cloud,
   Cpu,
-  Download,
+  ExternalLink,
   HardDrive,
   Mic,
   PlayCircle,
   RefreshCw,
   ShieldCheck,
+  Sliders,
   Sparkles,
-  AlertTriangle,
 } from "lucide-react";
 import {
+  AiProfile,
   EnvironmentPrecheck,
   LocalSettingsState,
   ModelItem,
+  PermissionActionResult,
   SelfTestResult,
 } from "../api/client";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
@@ -30,9 +33,12 @@ interface OnboardingPageProps {
   settings: LocalSettingsState;
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
+  permissionResult: PermissionActionResult | null;
   onChangeLocale: (locale: Locale) => void;
   onChangeTheme: (theme: "light" | "dark") => void;
   onRefreshPrecheck: () => void;
+  onRequestMicPermission: () => void;
+  onOpenPrivacySettings: (kind: "microphone" | "audio_capture" | "screen_recording") => void;
   onDownloadModel: (modelId: string, sourceUrl?: string, expectedSha256?: string) => void;
   onDownloadPreset: (modelIds: string[]) => void;
   onCancelDownload: (modelId: string) => void;
@@ -44,6 +50,9 @@ interface OnboardingPageProps {
   onCloseReopen?: () => void;
 }
 
+const STANDARD_BUNDLE = ["cohere-transcribe-2.0", "qwen3:8b", "qwen3-embedding:0.6b"];
+const LIGHT_BUNDLE = ["cohere-transcribe-2.0-nano", "qwen3:4b", "qwen3-embedding:0.6b"];
+
 export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   locale,
   theme,
@@ -52,9 +61,12 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   settings,
   selfTestByModel,
   testingModelId,
+  permissionResult,
   onChangeLocale,
   onChangeTheme,
   onRefreshPrecheck,
+  onRequestMicPermission,
+  onOpenPrivacySettings,
   onDownloadModel,
   onDownloadPreset,
   onCancelDownload,
@@ -65,146 +77,106 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   onComplete,
   onCloseReopen,
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [showCustomModels, setShowCustomModels] = useState(false);
   const isJa = locale === "ja";
 
+  const selectedProfile: AiProfile = settings.aiProfile;
   const installedCount = models.filter((m) => m.state === "installed").length;
 
   const steps = [
-    { id: 1 as const, label: isJa ? "1. 原則・表示" : "1. Principles" },
-    { id: 2 as const, label: isJa ? "2. 環境チェック" : "2. System Check" },
-    { id: 3 as const, label: isJa ? "3. モデル取得" : "3. Download Models" },
-    { id: 4 as const, label: isJa ? "4. 動作テスト・完了" : "4. Verify & Finish" },
+    { id: 1 as const, label: isJa ? "1. 環境・権限チェック" : "1. System & Permissions" },
+    { id: 2 as const, label: isJa ? "2. モデル・AI構成" : "2. Model & AI Setup" },
+    { id: 3 as const, label: isJa ? "3. 準備・録音ルール" : "3. Ready & Recording" },
   ];
 
+  const selectProfile = (profile: AiProfile) => {
+    if (profile === "local_standard") {
+      onUpdateSettings({
+        aiProfile: profile,
+        defaultAsrModel: "cohere-transcribe-2.0",
+        defaultLlmModel: "qwen3:8b",
+      });
+    } else if (profile === "local_light") {
+      onUpdateSettings({
+        aiProfile: profile,
+        defaultAsrModel: "cohere-transcribe-2.0-nano",
+        defaultLlmModel: "qwen3:4b",
+      });
+    } else {
+      onUpdateSettings({ aiProfile: profile });
+    }
+  };
+
+  const targetBundleIds =
+    selectedProfile === "local_standard"
+      ? STANDARD_BUNDLE
+      : selectedProfile === "local_light"
+        ? LIGHT_BUNDLE
+        : [];
+
   return (
-    <div className="stack" style={{ maxWidth: 960, margin: "0 auto" }}>
-      {/* Stepper Header */}
+    <div className="stack" style={{ maxWidth: 920, margin: "0 auto" }}>
+      {/* Stepper Header: only allow going BACK to completed steps, never skipping forward */}
       <section className="card">
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 18 }}>
-              {isJa ? "Lectra 初期セットアップ" : "Lectra Initial Setup"}
+              {isJa ? "Lectra 初期セットアップ" : "Lectra Setup"}
             </h2>
             <div className="muted" style={{ marginTop: 2 }}>
               {isJa
-                ? "モデル取得・権限確認・動作テストをアプリ内で完結できます。ダウンロードできなくても録音のみで開始可能です。"
-                : "Download models, verify permissions, and run a self-test in-app. You can also start in recording-only mode offline."}
+                ? "環境チェックと使用するAI構成を選んで開始します。"
+                : "Check permissions and choose your transcription & summary setup."}
             </div>
           </div>
-          <div className="row">
-            {onCloseReopen && (
-              <button className="btn btn-sm" onClick={onCloseReopen}>
-                {isJa ? "アプリに戻る" : "Back to App"}
-              </button>
-            )}
-            <button className="btn btn-sm btn-ghost" onClick={onComplete}>
-              {isJa ? "スキップして録音から始める" : "Skip & Start Recording"}
+          {onCloseReopen && (
+            <button className="btn btn-sm" onClick={onCloseReopen}>
+              {isJa ? "アプリに戻る" : "Back to App"}
             </button>
-          </div>
+          )}
         </div>
 
-        <div className="grid-2" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
-          {steps.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => setStep(s.id)}
-              className="btn btn-sm"
-              style={{
-                justifyContent: "flex-start",
-                borderColor: step === s.id ? "var(--accent)" : "var(--border)",
-                background: step === s.id ? "var(--accent-soft)" : "var(--bg-app)",
-                color: step === s.id ? "var(--accent-text)" : "var(--text-secondary)",
-                fontWeight: step === s.id ? 600 : 500,
-              }}
-            >
-              {step > s.id && <CheckCircle2 size={13} style={{ color: "var(--success)" }} />}
-              <span>{s.label}</span>
-            </button>
-          ))}
+        <div className="grid-3" style={{ gap: 8 }}>
+          {steps.map((s) => {
+            const isCurrent = step === s.id;
+            const isCompleted = step > s.id;
+            const canClick = isCompleted; // strictly disallow skipping ahead
+            return (
+              <button
+                key={s.id}
+                disabled={!canClick && !isCurrent}
+                onClick={() => canClick && setStep(s.id)}
+                className="btn btn-sm"
+                style={{
+                  justifyContent: "flex-start",
+                  borderColor: isCurrent ? "var(--accent)" : "var(--border)",
+                  background: isCurrent ? "var(--accent-soft)" : "var(--bg-app)",
+                  color: isCurrent
+                    ? "var(--accent-text)"
+                    : isCompleted
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                  fontWeight: isCurrent ? 600 : 500,
+                  cursor: canClick ? "pointer" : "default",
+                  opacity: !canClick && !isCurrent ? 0.6 : 1,
+                }}
+              >
+                {isCompleted && <CheckCircle2 size={13} style={{ color: "var(--success)" }} />}
+                <span>{s.label}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
-      {/* Step 1: Principles & Theme */}
+      {/* Step 1: Language/Theme + Environment & Native Permission Request */}
       {step === 1 && (
         <section className="card stack">
-          <h3 className="card-title">
-            <ShieldCheck size={16} />
-            {isJa ? "Lectra の動作原則（ローカルファースト）" : "Lectra Principles (Local-First)"}
-          </h3>
-          <div className="grid-3">
-            <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>
-              <strong>{isJa ? "単体完結・オフライン" : "Standalone & Offline"}</strong>
-              <p className="muted" style={{ marginBottom: 0 }}>
-                {isJa
-                  ? "サーバーPC・アカウント登録・クラウドは不要。モデル取得後はネット切断でも録音〜要約・検索・出力が可能です。"
-                  : "No server PC, account, or cloud required. Recording, ASR, summary, search, and export work fully offline."}
-              </p>
-            </div>
-            <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>
-              <strong>{isJa ? "原本不変（Verbatim）" : "Immutable Verbatim"}</strong>
-              <p className="muted" style={{ marginBottom: 0 }}>
-                {isJa
-                  ? "元音声と未編集の認識結果を原本として保護し、編集や要約は常に派生版として分離保存します。"
-                  : "Raw audio and unedited transcripts stay untouched; edits and summaries are stored as separate revisions."}
-              </p>
-            </div>
-            <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>
-              <strong>{isJa ? "すべて初期 OFF" : "Default-Deny Privacy"}</strong>
-              <p className="muted" style={{ marginBottom: 0 }}>
-                {isJa
-                  ? "Zoom自動録音・マイク録音・外部AI・サーバー同期は初期OFF。許可された会議と範囲のみ記録します。"
-                  : "Auto-recording, mic capture, cloud AI, and server sync default to OFF until explicitly permitted."}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid-2" style={{ marginTop: 6 }}>
-            <div>
-              <label className="muted">{isJa ? "表示言語" : "Language"}</label>
-              <div className="row" style={{ marginTop: 6 }}>
-                <button
-                  className={`btn btn-sm ${locale === "ja" ? "btn-primary" : ""}`}
-                  onClick={() => onChangeLocale("ja")}
-                >
-                  日本語
-                </button>
-                <button
-                  className={`btn btn-sm ${locale === "en" ? "btn-primary" : ""}`}
-                  onClick={() => onChangeLocale("en")}
-                >
-                  English
-                </button>
-              </div>
-            </div>
-            <div>
-              <label className="muted">{isJa ? "外観テーマ" : "Theme"}</label>
-              <div className="row" style={{ marginTop: 6 }}>
-                <button
-                  className={`btn btn-sm ${theme === "light" ? "btn-primary" : ""}`}
-                  onClick={() => onChangeTheme("light")}
-                >
-                  Light
-                </button>
-                <button
-                  className={`btn btn-sm ${theme === "dark" ? "btn-primary" : ""}`}
-                  onClick={() => onChangeTheme("dark")}
-                >
-                  Dark
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Step 2: Environment Precheck */}
-      {step === 2 && (
-        <section className="card stack">
-          <div className="card-header" style={{ marginBottom: 0 }}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
             <h3 className="card-title">
               <Cpu size={16} />
-              {isJa ? "システム・権限・保存容量の事前チェック" : "System, Permissions & Disk Pre-Check"}
+              {isJa ? "環境・権限チェック" : "System & Permissions"}
             </h3>
             <button className="btn btn-sm" onClick={onRefreshPrecheck}>
               <RefreshCw size={13} />
@@ -213,16 +185,78 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           </div>
 
           <div className="grid-2">
-            <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>
+            {/* Microphone Permission + Direct Request Button */}
+            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong>{isJa ? "プラットフォーム" : "Platform"}</strong>
-                <span className="status-pill local">{precheck.platform_label}</span>
+                <strong>
+                  <Mic size={14} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                  {isJa ? "マイク・音声権限" : "Microphone & Audio Permission"}
+                </strong>
+                <span
+                  className={`status-pill ${
+                    permissionResult?.status === "granted" || precheck.audio_permission_ok
+                      ? "local"
+                      : "warning"
+                  }`}
+                >
+                  {permissionResult?.status === "granted"
+                    ? isJa
+                      ? "許可済み"
+                      : "Granted"
+                    : precheck.audio_permission_label}
+                </span>
               </div>
-              <div className="muted mono" style={{ marginTop: 6 }}>
-                {precheck.recommended_tier_hint}
+              <div className="muted">
+                {permissionResult?.message ??
+                  (isJa
+                    ? "下のボタンから macOS の権限許可ダイアログを呼び出せます。"
+                    : "Trigger the OS permission prompt below before recording.")}
+              </div>
+              <div className="row">
+                <button className="btn btn-primary btn-sm" onClick={onRequestMicPermission}>
+                  <Mic size={13} />
+                  {isJa ? "マイク権限を許可する" : "Request Microphone Access"}
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => onOpenPrivacySettings("microphone")}
+                >
+                  <ExternalLink size={12} />
+                  {isJa ? "システム設定を開く" : "Open System Settings"}
+                </button>
               </div>
             </div>
 
+            {/* System Audio / Screen Recording for Zoom Capture & Window Titles */}
+            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <strong>{isJa ? "システム音声・Zoomウィンドウ検知" : "System Audio & Zoom Detection"}</strong>
+                <span className="status-pill">{precheck.platform_label}</span>
+              </div>
+              <div className="muted">
+                {isJa
+                  ? "Zoom の講義音声やウィンドウタイトル（授業名）の取得には、システム設定で音声収録・画面収録の許可が必要です。"
+                  : "System audio capture and Zoom window title reading use macOS Privacy settings."}
+              </div>
+              <div className="row">
+                <button
+                  className="btn btn-sm"
+                  onClick={() => onOpenPrivacySettings("audio_capture")}
+                >
+                  <ExternalLink size={12} />
+                  {isJa ? "音声収録の権限を開く" : "Audio Capture Settings"}
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => onOpenPrivacySettings("screen_recording")}
+                >
+                  <ExternalLink size={12} />
+                  {isJa ? "画面収録の権限を開く" : "Screen Recording"}
+                </button>
+              </div>
+            </div>
+
+            {/* Storage */}
             <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <strong>
@@ -238,139 +272,244 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               </div>
             </div>
 
+            {/* Display Preferences */}
             <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>
+              <strong style={{ display: "block", marginBottom: 8 }}>
+                {isJa ? "表示設定" : "Appearance"}
+              </strong>
               <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong>{isJa ? "OS 音声取得権限" : "OS Audio Capture Permission"}</strong>
-                <span className={`status-pill ${precheck.audio_permission_ok ? "local" : "warning"}`}>
-                  {precheck.audio_permission_label}
-                </span>
-              </div>
-              <div className="muted" style={{ marginTop: 6 }}>
-                {isJa
-                  ? "macOS Core Audio Process Tap / Windows WASAPI Process Loopback を使用します。"
-                  : "Uses macOS Core Audio Process Tap or Windows WASAPI Process Loopback."}
-              </div>
-            </div>
-
-            <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong>Zoom Plugin SDK / Worker</strong>
-                <span className={`status-pill ${precheck.zoom_sdk_ready ? "local" : "warning"}`}>
-                  {precheck.zoom_sdk_ready ? "SDK Ready" : isJa ? "手動モード待機" : "Manual Fallback"}
-                </span>
-              </div>
-              <div className="muted" style={{ marginTop: 6 }}>
-                {precheck.worker_available
-                  ? isJa
-                    ? "ローカル推論ワーカー利用可能（プロセス分離済）"
-                    : "Isolated local inference worker ready"
-                  : isJa
-                    ? "ワーカー未接続：録音とファイル保存は利用可能です"
-                    : "Worker unavailable: recording & storage remain available"}
+                <div className="row">
+                  <button
+                    className={`btn btn-sm ${locale === "ja" ? "btn-primary" : ""}`}
+                    onClick={() => onChangeLocale("ja")}
+                  >
+                    日本語
+                  </button>
+                  <button
+                    className={`btn btn-sm ${locale === "en" ? "btn-primary" : ""}`}
+                    onClick={() => onChangeLocale("en")}
+                  >
+                    English
+                  </button>
+                </div>
+                <div className="row">
+                  <button
+                    className={`btn btn-sm ${theme === "light" ? "btn-primary" : ""}`}
+                    onClick={() => onChangeTheme("light")}
+                  >
+                    Light
+                  </button>
+                  <button
+                    className={`btn btn-sm ${theme === "dark" ? "btn-primary" : ""}`}
+                    onClick={() => onChangeTheme("dark")}
+                  >
+                    Dark
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         </section>
       )}
 
-      {/* Step 3: In-App Model Downloader */}
+      {/* Step 2: 4-Option Profile Selection + Expandable Custom Per-Purpose Model Selector */}
+      {step === 2 && (
+        <section className="card stack">
+          <div>
+            <h3 className="card-title">
+              <Sparkles size={16} />
+              {isJa ? "文字起こし・要約の方式を選択" : "Choose Transcription & Summary Setup"}
+            </h3>
+            <div className="muted" style={{ marginTop: 4 }}>
+              {isJa
+                ? "後から設定画面でいつでも変更できます。"
+                : "You can change this anytime in Settings."}
+            </div>
+          </div>
+
+          <div className="grid-2" style={{ gap: 12 }}>
+            {(
+              [
+                {
+                  id: "local_standard" as AiProfile,
+                  title: isJa ? "標準（ローカル推奨）" : "Standard (Local Recommended)",
+                  badge: "RAM 16GB+",
+                  desc: isJa
+                    ? "Cohere Transcribe 2 + Qwen3 8B + Qwen3 Embedding 0.6B（約 10 GB）"
+                    : "Cohere Transcribe 2 + Qwen3 8B + Qwen3 Embedding 0.6B (~10 GB)",
+                  icon: <Sparkles size={15} style={{ color: "var(--accent)" }} />,
+                },
+                {
+                  id: "local_light" as AiProfile,
+                  title: isJa ? "軽量（省メモリローカル）" : "Lightweight (Low RAM Local)",
+                  badge: isJa ? "高速・省メモリ" : "Fast / Low RAM",
+                  desc: isJa
+                    ? "Cohere Nano + Qwen3 4B + Qwen3 Embedding 0.6B（約 4.2 GB）"
+                    : "Cohere Nano + Qwen3 4B + Qwen3 Embedding 0.6B (~4.2 GB)",
+                  icon: <Cpu size={15} style={{ color: "var(--success)" }} />,
+                },
+                {
+                  id: "cloud_api" as AiProfile,
+                  title: isJa ? "クラウド API を使う" : "Use Cloud API",
+                  badge: isJa ? "モデルDL不要" : "No Model Download",
+                  desc: isJa
+                    ? "OpenAI / Anthropic / Gemini / OpenRouter 等の API 経由で要約・チャットを利用"
+                    : "Use OpenAI, Anthropic, Gemini, or OpenRouter API for summaries & chat",
+                  icon: <Cloud size={15} style={{ color: "var(--accent)" }} />,
+                },
+                {
+                  id: "recording_only" as AiProfile,
+                  title: isJa ? "録音のみ（後で設定）" : "Recording Only (Configure Later)",
+                  badge: isJa ? "すぐ開始" : "Quick Start",
+                  desc: isJa
+                    ? "まずは講義の録音とファイル保存だけ開始。モデルは後から追加できます。"
+                    : "Start with recording & audio archiving only. Add models later.",
+                  icon: <Mic size={15} style={{ color: "var(--text-muted)" }} />,
+                },
+              ] as const
+            ).map((card) => {
+              const active = selectedProfile === card.id;
+              return (
+                <button
+                  key={card.id}
+                  className="card"
+                  onClick={() => selectProfile(card.id)}
+                  style={{
+                    textAlign: "left",
+                    padding: 15,
+                    cursor: "pointer",
+                    borderColor: active ? "var(--accent)" : "var(--border)",
+                    background: active ? "var(--accent-soft)" : "var(--bg-app)",
+                  }}
+                >
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+                    <span className="row" style={{ fontWeight: 700, fontSize: 14 }}>
+                      {card.icon}
+                      {card.title}
+                    </span>
+                    <span className="tag">{card.badge}</span>
+                  </div>
+                  <div className="muted">{card.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedProfile === "cloud_api" && (
+            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14 }}>
+              <strong style={{ fontSize: 13 }}>
+                {isJa ? "クラウド API 設定（API キーは別途セキュア保管）" : "Cloud API Settings"}
+              </strong>
+              <div className="grid-2">
+                <div>
+                  <label className="muted">Provider</label>
+                  <select
+                    className="select"
+                    value={settings.cloudProvider}
+                    onChange={(e) => onUpdateSettings({ cloudProvider: e.target.value })}
+                  >
+                    <option value="openai">OpenAI API</option>
+                    <option value="anthropic">Anthropic API</option>
+                    <option value="gemini">Google Gemini API</option>
+                    <option value="openrouter">OpenRouter</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="muted">Model ID</label>
+                  <input
+                    className="input mono"
+                    value={settings.cloudModelId}
+                    onChange={(e) => onUpdateSettings({ cloudModelId: e.target.value })}
+                    placeholder="gpt-4.1-mini / claude-sonnet / gemini-2.5-flash"
+                  />
+                </div>
+              </div>
+              <div className="muted">
+                {isJa
+                  ? "※ セッションごとに外部送信の許可フラグを ON にした講義のみ API へ送信されます。"
+                  : "Data is sent only for sessions where cloud AI is explicitly enabled."}
+              </div>
+            </div>
+          )}
+
+          {/* Custom Model Picker Toggle at Bottom */}
+          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                setShowCustomModels((v) => !v);
+                if (!showCustomModels) onUpdateSettings({ aiProfile: "custom" });
+              }}
+            >
+              <Sliders size={13} />
+              {showCustomModels
+                ? isJa
+                  ? "カスタム一覧を閉じる"
+                  : "Hide Custom Models"
+                : isJa
+                  ? "カスタム（用途別にモデルを個別に選ぶ）"
+                  : "Custom (Pick Models by Purpose)"}
+            </button>
+          </div>
+
+          {showCustomModels && (
+            <div style={{ marginTop: 4 }}>
+              <ModelDownloaderPanel
+                locale={locale}
+                models={models}
+                selfTestByModel={selfTestByModel}
+                testingModelId={testingModelId}
+                initialCategory="asr"
+                onDownload={onDownloadModel}
+                onCancel={onCancelDownload}
+                onVerify={onVerifyModel}
+                onDelete={onDeleteModel}
+                onSelfTest={onSelfTestModel}
+              />
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Step 3: Download Selected Bundle + Zoom Auto-Title & Finish */}
       {step === 3 && (
         <section className="card stack">
-          <div className="card-header" style={{ marginBottom: 0 }}>
-            <h3 className="card-title">
-              <Download size={16} />
-              {isJa ? "モデルのアプリ内ダウンロード・ハッシュ検証" : "In-App Model Download & Verification"}
-            </h3>
-            <span className="tag accent">
-              {installedCount} / {models.length} {isJa ? "導入済" : "installed"}
-            </span>
-          </div>
-
-          {/* Quick Bundle Recommendations */}
-          <div className="grid-3">
-            <button
-              className="card"
-              style={{ textAlign: "left", padding: 12, cursor: "pointer", background: "var(--bg-app)" }}
-              onClick={() =>
-                onDownloadPreset(["cohere-transcribe-2.0", "qwen2.5:7b-instruct-q4", "bge-m3"])
-              }
-            >
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong style={{ fontSize: 13 }}>{isJa ? "標準おすすめセット" : "Standard Bundle"}</strong>
-                <Sparkles size={14} style={{ color: "var(--accent)" }} />
-              </div>
-              <div className="muted" style={{ marginTop: 4 }}>
-                {isJa
-                  ? "RAM 16GB+ 向け: Cohere 2B + Qwen 7B + BGE-M3 (~10.1 GB)"
-                  : "16GB+ RAM: Cohere 2B + Qwen 7B + BGE-M3 (~10.1 GB)"}
-              </div>
-            </button>
-
-            <button
-              className="card"
-              style={{ textAlign: "left", padding: 12, cursor: "pointer", background: "var(--bg-app)" }}
-              onClick={() =>
-                onDownloadPreset(["cohere-transcribe-2.0-nano", "gemma3:4b-it-q4", "bge-m3"])
-              }
-            >
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong style={{ fontSize: 13 }}>{isJa ? "軽量・省メモリセット" : "Lightweight Bundle"}</strong>
-                <Cpu size={14} style={{ color: "var(--success)" }} />
-              </div>
-              <div className="muted" style={{ marginTop: 4 }}>
-                {isJa
-                  ? "CPU / 低メモリ向け: Cohere Nano + Gemma 4B + BGE-M3 (~4.9 GB)"
-                  : "Low RAM / CPU: Cohere Nano + Gemma 4B + BGE-M3 (~4.9 GB)"}
-              </div>
-            </button>
-
-            <button
-              className="card"
-              style={{ textAlign: "left", padding: 12, cursor: "pointer", background: "var(--bg-app)" }}
-              onClick={() => setStep(4)}
-            >
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong style={{ fontSize: 13 }}>{isJa ? "後で取得（録音のみ）" : "Recording Only"}</strong>
-                <Mic size={14} style={{ color: "var(--text-muted)" }} />
-              </div>
-              <div className="muted" style={{ marginTop: 4 }}>
-                {isJa
-                  ? "今すぐダウンロードせず録音だけ開始。後から設定画面で追加可能。"
-                  : "Start recording right away without models. Download anytime in Settings."}
-              </div>
-            </button>
-          </div>
-
-          <ModelDownloaderPanel
-            locale={locale}
-            models={models}
-            selfTestByModel={selfTestByModel}
-            testingModelId={testingModelId}
-            onDownload={onDownloadModel}
-            onCancel={onCancelDownload}
-            onVerify={onVerifyModel}
-            onDelete={onDeleteModel}
-            onSelfTest={onSelfTestModel}
-          />
-        </section>
-      )}
-
-      {/* Step 4: Self-test & Initial Recording Rules */}
-      {step === 4 && (
-        <section className="card stack">
           <h3 className="card-title">
-            <PlayCircle size={16} />
-            {isJa ? "短い音声の動作テスト & 初期録音ルール" : "Short Audio Self-Test & Recording Rules"}
+            <CheckCircle2 size={16} />
+            {isJa ? "モデルの取得と録音ルールの確認" : "Download Models & Recording Rules"}
           </h3>
 
-          {installedCount === 0 ? (
-            <div className="status-pill warning" style={{ borderRadius: 8 }}>
-              <AlertTriangle size={14} />
-              {isJa
-                ? "モデルはまだ導入されていませんが、録音と原本保存はオフラインでそのまま開始できます。"
-                : "No models installed yet. You can still record and save audio offline and add models later."}
+          {targetBundleIds.length > 0 && (
+            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14 }}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <div>
+                  <strong>
+                    {selectedProfile === "local_standard"
+                      ? isJa
+                        ? "選択中：標準（ローカル推奨）"
+                        : "Selected: Standard Local"
+                      : isJa
+                        ? "選択中：軽量（省メモリローカル）"
+                        : "Selected: Lightweight Local"}
+                  </strong>
+                  <div className="muted mono">{targetBundleIds.join(" · ")}</div>
+                </div>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onDownloadPreset(targetBundleIds)}
+                >
+                  {isJa ? "選択セットを取得開始" : "Start Bundle Download"}
+                </button>
+              </div>
+              <div className="muted">
+                {isJa
+                  ? "※ Ollama モデル（Qwen3 / Embedding）はローカルの Ollama が起動していればそのまま取得されます。後回しにして開始することも可能です。"
+                  : "Ollama models pull directly when local Ollama is running. You can also finish now and download later."}
+              </div>
             </div>
-          ) : (
+          )}
+
+          {installedCount > 0 && (
             <div className="row">
               {models
                 .filter((m) => m.state === "installed")
@@ -401,29 +540,61 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             ) : null
           )}
 
-          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
             <label className="toggle-row" style={{ cursor: "pointer" }}>
               <div>
                 <div style={{ fontWeight: 500 }}>
-                  {isJa ? "Zoom 会議参加時の自動録音（既定 OFF）" : "Zoom Auto-Record on Permitted Meetings (Default OFF)"}
+                  {isJa
+                    ? "Zoom のウィンドウ名から授業名を自動入力する"
+                    : "Auto-fill lecture title from Zoom window title"}
                 </div>
                 <div className="muted">
-                  {isJa ? "録音が許可された会議のみ対象にします。" : "Only permitted meetings are recorded."}
+                  {isJa
+                    ? "会議ウィンドウのタイトルを整形し、登録済みの科目も自動で割り当てます。"
+                    : "Extracts meeting title and matches registered courses automatically."}
                 </div>
               </div>
               <input
                 type="checkbox"
-                checked={settings.autoRecordZoom}
-                onChange={() => onUpdateSettings({ autoRecordZoom: !settings.autoRecordZoom })}
+                checked={settings.zoomAutoFillTitle}
+                onChange={() => onUpdateSettings({ zoomAutoFillTitle: !settings.zoomAutoFillTitle })}
               />
             </label>
             <label className="toggle-row" style={{ cursor: "pointer" }}>
               <div>
                 <div style={{ fontWeight: 500 }}>
-                  {isJa ? "自分のマイクを別トラックで録音（既定 OFF）" : "Capture Own Mic on Separate Track (Default OFF)"}
+                  {isJa
+                    ? "Zoom 会議参加を検知したら自動で録音を開始（既定 OFF）"
+                    : "Auto-start recording when Zoom meeting joins (Default OFF)"}
                 </div>
                 <div className="muted">
-                  {isJa ? "二重録音防止のためヘッドセット利用時のみ推奨。" : "Headset recommended to avoid speaker echo."}
+                  {isJa
+                    ? "Zoom のホーム画面だけでは開始せず、会議ウィンドウを検知した時のみ動作します。"
+                    : "Never starts on the Zoom lobby window; only triggers on active meetings."}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.zoomAutoStart}
+                onChange={() =>
+                  onUpdateSettings({
+                    zoomAutoStart: !settings.zoomAutoStart,
+                    autoRecordZoom: !settings.zoomAutoStart,
+                  })
+                }
+              />
+            </label>
+            <label className="toggle-row" style={{ cursor: "pointer" }}>
+              <div>
+                <div style={{ fontWeight: 500 }}>
+                  {isJa
+                    ? "自分のマイクを別トラックで録音（既定 OFF）"
+                    : "Capture own microphone on separate track (Default OFF)"}
+                </div>
+                <div className="muted">
+                  {isJa
+                    ? "ヘッドセット利用時におすすめです。"
+                    : "Recommended when using a headset."}
                 </div>
               </div>
               <input
@@ -441,16 +612,16 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         <button
           className="btn"
           disabled={step === 1}
-          onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4)}
+          onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3)}
         >
           <ArrowLeft size={14} />
           {isJa ? "戻る" : "Back"}
         </button>
 
-        {step < 4 ? (
+        {step < 3 ? (
           <button
             className="btn btn-primary"
-            onClick={() => setStep((s) => Math.min(4, s + 1) as 1 | 2 | 3 | 4)}
+            onClick={() => setStep((s) => Math.min(3, s + 1) as 1 | 2 | 3)}
           >
             {isJa ? "次へ" : "Next"}
             <ArrowRight size={14} />
@@ -458,7 +629,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         ) : (
           <button className="btn btn-primary" onClick={onComplete}>
             <CheckCircle2 size={14} />
-            {isJa ? "セットアップを完了して Lectra を開く" : "Finish Setup & Open Lectra"}
+            {isJa ? "セットアップを完了して開始" : "Finish Setup"}
           </button>
         )}
       </div>

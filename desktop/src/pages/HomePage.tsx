@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Course,
   Job,
@@ -13,12 +13,13 @@ import {
   Mic,
   Pause,
   Play,
+  RefreshCw,
   Search,
-  ShieldCheck,
   Square,
   Upload,
+  Video,
 } from "lucide-react";
-import { isTauriRuntime } from "../api/client";
+import { ZoomWindowStatus, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 
 interface HomePageProps {
@@ -31,6 +32,9 @@ interface HomePageProps {
   meterLevels: number[];
   searchQuery: string;
   searchHits: SearchHit[];
+  zoomStatus: ZoomWindowStatus | null;
+  zoomAutoFillTitle: boolean;
+  onRefreshZoom: () => void;
   onSearchChange: (q: string) => void;
   onStartRecording: (title: string, courseId: string | null) => void;
   onPauseRecording: () => void;
@@ -51,6 +55,9 @@ export const HomePage: React.FC<HomePageProps> = ({
   meterLevels,
   searchQuery,
   searchHits,
+  zoomStatus,
+  zoomAutoFillTitle,
+  onRefreshZoom,
   onSearchChange,
   onStartRecording,
   onPauseRecording,
@@ -61,6 +68,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenSession,
 }) => {
   const t = getMessages(locale);
+  const isJa = locale === "ja";
   const [title, setTitle] = useState("");
   const [courseId, setCourseId] = useState<string>("");
   const isRecording = recordingState === "recording";
@@ -68,6 +76,17 @@ export const HomePage: React.FC<HomePageProps> = ({
   const isActive = isRecording || isPaused;
 
   const activeJobs = jobs.filter((j) => j.status === "queued" || j.status === "running");
+
+  // Auto-fill title & matched course when Zoom meeting window is detected
+  useEffect(() => {
+    if (!zoomAutoFillTitle || isActive || !zoomStatus?.in_meeting || !zoomStatus.suggested_title) {
+      return;
+    }
+    setTitle((prev) => (prev.trim() === "" ? zoomStatus.suggested_title ?? prev : prev));
+    if (zoomStatus.matched_course_id) {
+      setCourseId((prev) => (prev === "" ? zoomStatus.matched_course_id ?? prev : prev));
+    }
+  }, [zoomStatus, zoomAutoFillTitle, isActive]);
 
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -79,6 +98,58 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   return (
     <div className="stack">
+      {/* Zoom Meeting Detection Bar */}
+      {zoomStatus?.in_meeting && !isActive && (
+        <section
+          className="card row"
+          style={{
+            justifyContent: "space-between",
+            borderColor: "var(--accent)",
+            background: "var(--accent-soft)",
+            padding: "12px 16px",
+          }}
+        >
+          <div className="row" style={{ gap: 10 }}>
+            <Video size={16} style={{ color: "var(--accent-text)" }} />
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>
+                {isJa ? "Zoom 会議を検出:" : "Zoom Meeting Detected:"}{" "}
+                <span>{zoomStatus.suggested_title ?? zoomStatus.raw_window_title}</span>
+              </div>
+              {zoomStatus.matched_course_name && (
+                <div className="muted">
+                  {isJa ? `一致科目: ${zoomStatus.matched_course_name}` : `Matched course: ${zoomStatus.matched_course_name}`}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="row">
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                if (zoomStatus.suggested_title) setTitle(zoomStatus.suggested_title);
+                if (zoomStatus.matched_course_id) setCourseId(zoomStatus.matched_course_id);
+              }}
+            >
+              {isJa ? "タイトルに反映" : "Use Title"}
+            </button>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() =>
+                onStartRecording(
+                  zoomStatus.suggested_title ?? title,
+                  zoomStatus.matched_course_id ?? (courseId || null)
+                )
+              }
+            >
+              <Mic size={13} />
+              {isJa ? "この授業を録音開始" : "Record Meeting"}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Recording Control Card */}
       <section className="card recorder-card" aria-label={t.home.recorderTitle}>
         <div className="card-header">
           <h2 className="card-title">
@@ -86,13 +157,27 @@ export const HomePage: React.FC<HomePageProps> = ({
             {t.home.recorderTitle}
           </h2>
           <div className="row">
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={onRefreshZoom}
+              title={isJa ? "Zoom 会議ウィンドウを再確認" : "Check active Zoom window"}
+            >
+              <RefreshCw size={12} />
+              {zoomStatus?.in_meeting
+                ? isJa
+                  ? "Zoom 会議中"
+                  : "Zoom In Meeting"
+                : zoomStatus?.zoom_running
+                  ? isJa
+                    ? "Zoom 待機中"
+                    : "Zoom Idle"
+                  : isJa
+                    ? "Zoom 確認"
+                    : "Check Zoom"}
+            </button>
             <span className={`status-pill ${isRecording ? "recording" : isPaused ? "warning" : ""}`}>
               {isRecording && <span className="pulse-dot" />}
               {isRecording ? t.status.recording : isPaused ? t.status.paused : t.status.idle}
-            </span>
-            <span className="status-pill local">
-              <ShieldCheck size={13} />
-              {t.status.zoomAutoOff}
             </span>
           </div>
         </div>
@@ -184,7 +269,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             }}
           >
             <div>
-              <div className="muted">ELAPSED · 30s CHUNK SAFE</div>
+              <div className="muted">{isJa ? "録音時間" : "Elapsed"}</div>
               <div className="mono" style={{ fontSize: 24, fontWeight: 700 }}>
                 {formatMsShort(elapsedMs)}
               </div>
@@ -256,9 +341,9 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
           {sessions.length === 0 ? (
             <div className="empty-state">
-              {locale === "ja"
+              {isJa
                 ? "まだセッションがありません。上の「手動録音を開始」または「音声ファイル取り込み」から始められます。"
-                : "No sessions yet. Start a manual recording or import an audio file above."}
+                : "No sessions yet. Start a recording or import an audio file above."}
             </div>
           ) : (
             <div className="stack" style={{ gap: 10 }}>
@@ -289,9 +374,6 @@ export const HomePage: React.FC<HomePageProps> = ({
                     <div className="row" style={{ marginTop: 6 }}>
                       {course && <span className="tag accent">{course.name}</span>}
                       <span className="tag">{session.source.toUpperCase()}</span>
-                      <span className="tag">
-                        {session.policy.server_sync_allowed ? t.library.syncedBadge : t.library.localBadge}
-                      </span>
                       <span className="muted mono" style={{ marginLeft: "auto" }}>
                         {session.started_at.slice(0, 10)}
                       </span>

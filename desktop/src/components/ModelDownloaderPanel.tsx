@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  AlertCircle,
   CheckCircle2,
   Download,
   HardDrive,
@@ -8,16 +9,19 @@ import {
   ShieldCheck,
   Trash2,
   X,
-  AlertCircle,
 } from "lucide-react";
 import { ModelItem, SelfTestResult } from "../api/client";
 import { Locale } from "../i18n";
+
+export type ModelCategory = "asr" | "llm" | "embedding";
 
 interface ModelDownloaderPanelProps {
   locale: Locale;
   models: ModelItem[];
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
+  initialCategory?: ModelCategory;
+  lockedCategory?: ModelCategory;
   onDownload: (modelId: string, sourceUrl?: string, expectedSha256?: string) => void;
   onCancel: (modelId: string) => void;
   onVerify: (modelId: string) => void;
@@ -36,28 +40,31 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
   models,
   selfTestByModel,
   testingModelId,
+  initialCategory = "asr",
+  lockedCategory,
   onDownload,
   onCancel,
   onVerify,
   onDelete,
   onSelfTest,
 }) => {
-  const [category, setCategory] = useState<"all" | "asr" | "llm" | "embedding">("all");
+  const [selectedCategory, setSelectedCategory] = useState<ModelCategory>(initialCategory);
   const [expandedSourceId, setExpandedSourceId] = useState<string | null>(null);
   const [sourceUrls, setSourceUrls] = useState<Record<string, string>>({});
   const [expectedHashes, setExpectedHashes] = useState<Record<string, string>>({});
   const isJa = locale === "ja";
 
-  const filtered = models.filter((m) => category === "all" || m.category === category);
+  const activeCategory = lockedCategory ?? selectedCategory;
+  const filtered = models.filter((m) => m.category === activeCategory);
 
   const statusLabel = (state: ModelItem["state"]) => {
     switch (state) {
       case "installed":
-        return isJa ? "導入済み・検証済" : "Installed & Verified";
+        return isJa ? "導入済" : "Installed";
       case "downloading":
         return isJa ? "ダウンロード中" : "Downloading";
       case "verifying":
-        return isJa ? "SHA-256 検証中" : "Verifying SHA-256";
+        return isJa ? "検証中" : "Verifying";
       case "failed":
         return isJa ? "失敗" : "Failed";
       case "cancelled":
@@ -69,30 +76,31 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
 
   return (
     <div className="stack" style={{ gap: 12 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <div className="row">
-          {(
-            [
-              ["all", isJa ? "すべて" : "All"],
-              ["asr", isJa ? "文字起こし (ASR)" : "Speech (ASR)"],
-              ["llm", isJa ? "ローカル要約 (LLM)" : "Summary (LLM)"],
-              ["embedding", isJa ? "意味検索 (Embedding)" : "Search (Embedding)"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              className={`btn btn-sm ${category === id ? "btn-primary" : ""}`}
-              onClick={() => setCategory(id)}
-            >
-              {label}
-            </button>
-          ))}
+      {!lockedCategory && (
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <div className="row">
+            {(
+              [
+                ["asr", isJa ? "文字起こし (ASR)" : "Transcription (ASR)"],
+                ["llm", isJa ? "要約 (LLM)" : "Summary (LLM)"],
+                ["embedding", isJa ? "検索 (Embedding)" : "Search (Embedding)"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                className={`btn btn-sm ${activeCategory === id ? "btn-primary" : ""}`}
+                onClick={() => setSelectedCategory(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="muted">
+            <HardDrive size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+            {isJa ? "本体と分離保存" : "Stored separately"}
+          </span>
         </div>
-        <span className="muted">
-          <HardDrive size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-          {isJa ? "モデルはアプリ本体と分離保存 (<data>/models/)" : "Stored separately in <data>/models/"}
-        </span>
-      </div>
+      )}
 
       <div className="stack" style={{ gap: 10 }}>
         {filtered.map((model) => {
@@ -114,7 +122,6 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                 <div>
                   <div className="row" style={{ gap: 6 }}>
                     <strong style={{ fontSize: 14 }}>{model.display_name}</strong>
-                    <span className="tag accent">{model.category.toUpperCase()}</span>
                     <span className="tag">{model.recommended_profile}</span>
                     {model.is_default_recommended && (
                       <span className="status-pill local" style={{ padding: "1px 7px", fontSize: 11 }}>
@@ -206,7 +213,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                       }
                     >
                       <Download size={13} />
-                      {isJa ? "アプリ内でダウンロード" : "Download in App"}
+                      {isJa ? "ダウンロード" : "Download"}
                     </button>
                     <button
                       className="btn btn-sm btn-ghost"
@@ -220,10 +227,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                 )}
 
                 {isBusy && (
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => onCancel(model.model_id)}
-                  >
+                  <button className="btn btn-sm" onClick={() => onCancel(model.model_id)}>
                     <X size={13} />
                     {isJa ? "キャンセル" : "Cancel"}
                   </button>
@@ -239,15 +243,15 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                       <PlayCircle size={13} />
                       {testingModelId === model.model_id
                         ? isJa
-                          ? "テスト実行中..."
+                          ? "テスト中..."
                           : "Testing..."
                         : isJa
-                          ? "短い音声で動作テスト"
-                          : "Run Audio Self-Test"}
+                          ? "動作テスト"
+                          : "Self-Test"}
                     </button>
                     <button className="btn btn-sm" onClick={() => onVerify(model.model_id)}>
                       <RefreshCw size={13} />
-                      {isJa ? "ハッシュ検証" : "Verify Hash"}
+                      {isJa ? "ハッシュ検証" : "Verify"}
                     </button>
                     <button
                       className="btn btn-sm btn-ghost"

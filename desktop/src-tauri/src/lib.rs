@@ -5,6 +5,7 @@ pub mod exporter;
 pub mod local_summary;
 pub mod model_manager;
 pub mod models;
+pub mod permissions;
 pub mod policy;
 pub mod recorder;
 pub mod session_audio;
@@ -12,6 +13,7 @@ pub mod settings;
 pub mod storage;
 pub mod sync_outbox;
 pub mod worker_bridge;
+pub mod zoom_window;
 
 #[cfg(test)]
 mod tests_backend;
@@ -162,6 +164,9 @@ pub fn run() {
             commands::delete_model,
             commands::run_model_self_test,
             commands::complete_onboarding,
+            commands::request_microphone_permission,
+            commands::open_privacy_settings,
+            commands::detect_zoom_meeting,
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

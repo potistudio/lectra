@@ -105,11 +105,18 @@ export const EXPORT_PRESETS: ExportPreset[] = [
   },
 ];
 
+export type AiProfile = "local_standard" | "local_light" | "cloud_api" | "recording_only" | "custom";
+
 export interface LocalSettingsState {
   onboardingCompleted: boolean;
   language: "ja" | "en";
   theme: "light" | "dark";
+  aiProfile: AiProfile;
+  cloudProvider: string;
+  cloudModelId: string;
   autoRecordZoom: boolean;
+  zoomAutoFillTitle: boolean;
+  zoomAutoStart: boolean;
   zoomGraceSeconds: number;
   captureMic: boolean;
   defaultAsrModel: string;
@@ -121,6 +128,22 @@ export interface LocalSettingsState {
   serverUrl: string;
   retentionDays: number;
   rawBackend?: Record<string, unknown>;
+}
+
+export interface PermissionActionResult {
+  status: "granted" | "prompted" | "denied" | "unavailable";
+  message: string;
+}
+
+export interface ZoomWindowStatus {
+  zoom_running: boolean;
+  in_meeting: boolean;
+  raw_window_title: string | null;
+  suggested_title: string | null;
+  matched_course_id: string | null;
+  matched_course_name: string | null;
+  detection_method: string;
+  note: string | null;
 }
 
 export type ModelInstallState =
@@ -308,11 +331,16 @@ let demoSettings: LocalSettingsState = {
   onboardingCompleted: false,
   language: "ja",
   theme: "light",
+  aiProfile: "local_standard",
+  cloudProvider: "openai",
+  cloudModelId: "gpt-4.1-mini",
   autoRecordZoom: false,
+  zoomAutoFillTitle: true,
+  zoomAutoStart: false,
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
-  defaultLlmModel: "qwen2.5:7b-instruct-q4",
+  defaultLlmModel: "qwen3:8b",
   asrTarget: "local",
   summaryTarget: "local",
   googleConnected: false,
@@ -324,10 +352,10 @@ let demoSettings: LocalSettingsState = {
 let demoModels: ModelItem[] = [
   {
     model_id: "cohere-transcribe-2.0",
-    display_name: "Cohere Transcribe 2.0",
+    display_name: "Cohere Transcribe 2.0 (2B)",
     category: "asr",
     runtime: "Direct HTTPS",
-    description: "既定の高精度ASR候補（P0実機検証対象）",
+    description: "高精度なローカル文字起こしモデル（日本語・英語 Verbatim 対応）",
     recommended_profile: "RAM 16GB+",
     is_default_recommended: true,
     total_bytes: 4_200_000_000,
@@ -338,11 +366,11 @@ let demoModels: ModelItem[] = [
   },
   {
     model_id: "cohere-transcribe-2.0-nano",
-    display_name: "Cohere Transcribe 2.0 Nano",
+    display_name: "Cohere Transcribe 2.0 Nano (450M)",
     category: "asr",
     runtime: "Direct HTTPS",
-    description: "軽量・省メモリ向けASR候補",
-    recommended_profile: "CPU / 低メモリPC向け",
+    description: "軽量・省メモリ向けのローカル文字起こしモデル",
+    recommended_profile: "CPU / 省メモリ",
     is_default_recommended: false,
     total_bytes: 950_000_000,
     downloaded_bytes: 0,
@@ -352,10 +380,10 @@ let demoModels: ModelItem[] = [
   },
   {
     model_id: "faster-whisper-large-v3",
-    display_name: "faster-whisper large-v3 (plugin)",
+    display_name: "faster-whisper large-v3",
     category: "asr",
     runtime: "CTranslate2",
-    description: "プラグイン式ASR",
+    description: "プラグイン式ASR（モデル比較・再認識対応）",
     recommended_profile: "RAM 8GB+",
     is_default_recommended: false,
     total_bytes: 3_100_000_000,
@@ -365,28 +393,70 @@ let demoModels: ModelItem[] = [
     has_default_source: false,
   },
   {
-    model_id: "qwen2.5:7b-instruct-q4",
-    display_name: "Qwen2.5 7B Instruct (Q4)",
+    model_id: "qwen3:8b",
+    display_name: "Qwen3 8B",
     category: "llm",
-    runtime: "Ollama Local",
-    description: "日本語対応7BローカルLLM（Ollama経由で取得）",
+    runtime: "Ollama",
+    description: "日本語の講義要約・構造化・課題抽出に最適な標準モデル（16GB Mac 推奨）",
     recommended_profile: "RAM 16GB+",
     is_default_recommended: true,
-    total_bytes: 4_700_000_000,
+    total_bytes: 5_200_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
     has_default_source: true,
   },
   {
-    model_id: "gemma3:4b-it-q4",
-    display_name: "Gemma 3 4B IT (Q4)",
+    model_id: "qwen3:4b",
+    display_name: "Qwen3 4B",
     category: "llm",
-    runtime: "Ollama Local",
-    description: "低メモリ向け小型ローカルLLM（Ollama経由）",
-    recommended_profile: "CPU / 低メモリPC向け",
+    runtime: "Ollama",
+    description: "省メモリ・高速に動く軽量ローカル要約モデル",
+    recommended_profile: "省メモリ / 高速",
     is_default_recommended: false,
-    total_bytes: 2_800_000_000,
+    total_bytes: 2_600_000_000,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    has_default_source: true,
+  },
+  {
+    model_id: "gemma3:4b",
+    display_name: "Gemma 3 4B",
+    category: "llm",
+    runtime: "Ollama",
+    description: "自然で読みやすい日本語要約に強い軽量モデル",
+    recommended_profile: "省メモリ / 自然な日本語",
+    is_default_recommended: false,
+    total_bytes: 3_300_000_000,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    has_default_source: true,
+  },
+  {
+    model_id: "qwen3:14b",
+    display_name: "Qwen3 14B",
+    category: "llm",
+    runtime: "Ollama",
+    description: "専門性の高い長文講義向けの高精度モデル（RAM 24GB+ 推奨）",
+    recommended_profile: "RAM 24GB+",
+    is_default_recommended: false,
+    total_bytes: 9_300_000_000,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    has_default_source: true,
+  },
+  {
+    model_id: "qwen3-embedding:0.6b",
+    display_name: "Qwen3 Embedding 0.6B",
+    category: "embedding",
+    runtime: "Ollama",
+    description: "超軽量・高速な多言語/日本語向け意味検索モデル（推奨）",
+    recommended_profile: "全環境推奨",
+    is_default_recommended: true,
+    total_bytes: 640_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
@@ -394,12 +464,12 @@ let demoModels: ModelItem[] = [
   },
   {
     model_id: "bge-m3",
-    display_name: "BGE-M3 (embedding)",
+    display_name: "BGE-M3",
     category: "embedding",
-    runtime: "Ollama Local",
-    description: "ローカル多言語埋め込みモデル（Ollama経由）",
-    recommended_profile: "全環境推奨",
-    is_default_recommended: true,
+    runtime: "Ollama",
+    description: "日英混在テキスト向けの高精度ローカル埋め込みモデル",
+    recommended_profile: "標準",
+    is_default_recommended: false,
     total_bytes: 1_200_000_000,
     downloaded_bytes: 0,
     progress: 0,
@@ -415,11 +485,16 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     onboardingCompleted: Boolean(raw.onboarding_completed),
     language: raw.language === "en" ? "en" : "ja",
     theme: raw.theme === "dark" ? "dark" : "light",
+    aiProfile: (raw.ai_profile as AiProfile) ?? "local_standard",
+    cloudProvider: String(raw.cloud_provider ?? "openai"),
+    cloudModelId: String(raw.cloud_model_id ?? "gpt-4.1-mini"),
     autoRecordZoom: Boolean(raw.auto_record_enabled),
+    zoomAutoFillTitle: raw.zoom_auto_fill_title !== undefined ? Boolean(raw.zoom_auto_fill_title) : true,
+    zoomAutoStart: Boolean(raw.zoom_auto_start ?? false),
     zoomGraceSeconds: Math.max(5, Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000)),
     captureMic: Boolean(raw.capture_mic ?? false),
     defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
-    defaultLlmModel: String(raw.llm_model_id ?? "qwen2.5:7b-instruct-q4"),
+    defaultLlmModel: String(raw.llm_model_id ?? "qwen3:8b"),
     asrTarget: (raw.asr_execution_target as LocalSettingsState["asrTarget"]) ?? "local",
     summaryTarget: (raw.summary_execution_target as LocalSettingsState["summaryTarget"]) ?? "local",
     googleConnected: false,
@@ -436,7 +511,12 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     onboarding_completed: s.onboardingCompleted,
     language: s.language,
     theme: s.theme,
+    ai_profile: s.aiProfile,
+    cloud_provider: s.aiProfile === "cloud_api" ? s.cloudProvider : null,
+    cloud_model_id: s.aiProfile === "cloud_api" ? s.cloudModelId : null,
     auto_record_enabled: s.autoRecordZoom,
+    zoom_auto_fill_title: s.zoomAutoFillTitle,
+    zoom_auto_start: s.zoomAutoStart,
     reconnect_grace_ms: s.zoomGraceSeconds * 1000,
     asr_model_id: s.defaultAsrModel,
     llm_model_id: s.defaultLlmModel,
@@ -1071,7 +1151,10 @@ export const desktopApi = {
           : b.recommended_ram_gb
             ? `RAM ${b.recommended_ram_gb}GB+`
             : "標準",
-        is_default_recommended: b.model_id === "cohere-transcribe-2.0" || b.model_id === "qwen2.5:7b-instruct-q4" || b.model_id === "bge-m3",
+        is_default_recommended:
+          b.model_id === "cohere-transcribe-2.0" ||
+          b.model_id === "qwen3:8b" ||
+          b.model_id === "qwen3-embedding:0.6b",
         total_bytes: b.total_bytes ?? b.approx_bytes,
         downloaded_bytes: b.downloaded_bytes,
         progress: b.progress,
@@ -1219,8 +1302,40 @@ export const desktopApi = {
     return {
       model_id: modelId,
       ok: true,
-      message: "ブラウザデモ: 実機セルフテストは .app 起動時に実行されます",
+      message: "ブラウザデモ: 実機セルフテストはデスクトップアプリで実行されます",
       elapsed_ms: 120,
+    };
+  },
+
+  async requestMicrophonePermission(): Promise<PermissionActionResult> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<PermissionActionResult>("request_microphone_permission");
+    }
+    return {
+      status: "granted",
+      message: "ブラウザデモ: 実機では macOS のマイク許可ダイアログが表示されます",
+    };
+  },
+
+  async openPrivacySettings(kind: "microphone" | "audio_capture" | "screen_recording"): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("open_privacy_settings", { kind });
+    }
+  },
+
+  async detectZoomMeeting(): Promise<ZoomWindowStatus> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<ZoomWindowStatus>("detect_zoom_meeting");
+    }
+    return {
+      zoom_running: true,
+      in_meeting: true,
+      raw_window_title: "科学技術社会論 第12回 - Zoom",
+      suggested_title: "科学技術社会論 第12回",
+      matched_course_id: COURSE_STS,
+      matched_course_name: "科学技術社会論",
+      detection_method: "browser-demo",
+      note: null,
     };
   },
 };

@@ -21,7 +21,6 @@ import {
   MessageSquare,
   Moon,
   Settings,
-  ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
@@ -29,7 +28,9 @@ import {
   EnvironmentPrecheck,
   LocalSettingsState,
   ModelItem,
+  PermissionActionResult,
   SelfTestResult,
+  ZoomWindowStatus,
   desktopApi,
 } from "./api/client";
 import { Locale, getMessages } from "./i18n";
@@ -48,11 +49,16 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   onboardingCompleted: false,
   language: "ja",
   theme: "light",
+  aiProfile: "local_standard",
+  cloudProvider: "openai",
+  cloudModelId: "gpt-4.1-mini",
   autoRecordZoom: false,
+  zoomAutoFillTitle: true,
+  zoomAutoStart: false,
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
-  defaultLlmModel: "qwen2.5:7b-instruct-q4",
+  defaultLlmModel: "qwen3:8b",
   asrTarget: "local",
   summaryTarget: "local",
   googleConnected: false,
@@ -100,6 +106,8 @@ export const App: React.FC = () => {
     recording_ready: true,
     transcription_ready: false,
   });
+  const [permissionResult, setPermissionResult] = useState<PermissionActionResult | null>(null);
+  const [zoomStatus, setZoomStatus] = useState<ZoomWindowStatus | null>(null);
   const [selfTestByModel, setSelfTestByModel] = useState<Record<string, SelfTestResult | undefined>>({});
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
 
@@ -125,6 +133,14 @@ export const App: React.FC = () => {
     }
   }, [showError]);
 
+  const refreshZoom = useCallback(async () => {
+    try {
+      setZoomStatus(await desktopApi.detectZoomMeeting());
+    } catch {
+      // Non-fatal if Zoom is unavailable or automation permission not granted yet
+    }
+  }, []);
+
   const refreshCore = useCallback(async () => {
     try {
       const [c, s, j, r, m] = await Promise.all([
@@ -147,7 +163,7 @@ export const App: React.FC = () => {
     }
   }, [showError]);
 
-  // Load persisted settings before rendering main UI so first-run onboarding gates cleanly
+  // Load persisted settings before rendering main UI
   useEffect(() => {
     void (async () => {
       try {
@@ -162,8 +178,18 @@ export const App: React.FC = () => {
       }
       await refreshCore();
       void refreshPrecheck();
+      void refreshZoom();
     })();
-  }, [refreshCore, refreshPrecheck, showError]);
+  }, [refreshCore, refreshPrecheck, refreshZoom, showError]);
+
+  // Periodically check Zoom window title while idle on Home
+  useEffect(() => {
+    if (!settings.onboardingCompleted || page !== "home" || recordingState !== "idle") return;
+    const timer = window.setInterval(() => {
+      void refreshZoom();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [settings.onboardingCompleted, page, recordingState, refreshZoom]);
 
   const loadSessionDetail = useCallback(
     async (sessionId: string | null) => {
@@ -224,6 +250,24 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleRequestMicPermission = async () => {
+    try {
+      const res = await desktopApi.requestMicrophonePermission();
+      setPermissionResult(res);
+      await refreshPrecheck();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleOpenPrivacySettings = async (kind: "microphone" | "audio_capture" | "screen_recording") => {
+    try {
+      await desktopApi.openPrivacySettings(kind);
+    } catch (err) {
+      showError(err);
+    }
+  };
+
   const handleSearch = async (q: string) => {
     setSearchQuery(q);
     if (!q.trim()) {
@@ -276,7 +320,7 @@ export const App: React.FC = () => {
     }
   };
 
-  // 1. Minimal boot splash while checking onboarding status (no flash of main UI)
+  // 1. Minimal boot splash
   if (!settingsReady) {
     return (
       <div className="boot-splash">
@@ -290,23 +334,16 @@ export const App: React.FC = () => {
     );
   }
 
-  // 2. Full-screen dedicated first-run onboarding BEFORE showing the main workspace UI
+  // 2. Dedicated full-screen onboarding BEFORE main UI
   if (!settings.onboardingCompleted || reopenedOnboarding) {
     return (
       <div className="onboarding-shell">
         <header className="onboarding-header">
           <div className="brand" style={{ padding: 0 }}>
             <div className="brand-mark">L</div>
-            <div>
-              <div className="brand-title">Lectra</div>
-              <div className="brand-sub">{t.appTagline}</div>
-            </div>
+            <div className="brand-title">Lectra</div>
           </div>
           <div className="row">
-            <span className="status-pill local">
-              <ShieldCheck size={13} />
-              {t.status.localOnly}
-            </span>
             <button
               className="btn btn-sm"
               onClick={() => void persistSettings({ language: locale === "ja" ? "en" : "ja" })}
@@ -331,7 +368,7 @@ export const App: React.FC = () => {
               style={{
                 borderRadius: 8,
                 marginBottom: 14,
-                maxWidth: 960,
+                maxWidth: 920,
                 marginInline: "auto",
                 width: "100%",
                 justifyContent: "space-between",
@@ -355,9 +392,12 @@ export const App: React.FC = () => {
             settings={settings}
             selfTestByModel={selfTestByModel}
             testingModelId={testingModelId}
+            permissionResult={permissionResult}
             onChangeLocale={(l) => void persistSettings({ language: l })}
             onChangeTheme={(th) => void persistSettings({ theme: th })}
             onRefreshPrecheck={() => void refreshPrecheck()}
+            onRequestMicPermission={() => void handleRequestMicPermission()}
+            onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}
             onDownloadModel={handleDownloadModel}
             onDownloadPreset={handleDownloadPreset}
             onCancelDownload={async (id) => {
@@ -400,7 +440,7 @@ export const App: React.FC = () => {
     );
   }
 
-  // 3. Main 7-screen Lectra Desktop workspace (only shown after onboarding completes)
+  // 3. Main 7-screen workspace
   const selectedSession = sessions.find((s) => s.session_id === selectedSessionId) ?? null;
   const activeRevision =
     revisions.find((r) => r.revision_id === selectedSession?.current_revision_id) ??
@@ -429,7 +469,6 @@ export const App: React.FC = () => {
           <div className="brand-mark">L</div>
           <div className="brand-text">
             <div className="brand-title">Lectra</div>
-            <div className="brand-sub">{t.appTagline}</div>
           </div>
         </div>
 
@@ -448,15 +487,13 @@ export const App: React.FC = () => {
           ))}
         </nav>
 
-        <div className="sidebar-footer">
-          <div className="status-pill local">
-            <ShieldCheck size={13} />
-            <span className="sidebar-footer-text">{t.status.localOnly}</span>
+        {settings.serverUrl && (
+          <div className="sidebar-footer">
+            <div className="muted sidebar-footer-text mono" style={{ paddingLeft: 4 }}>
+              {settings.serverUrl}
+            </div>
           </div>
-          <div className="muted sidebar-footer-text" style={{ paddingLeft: 4 }}>
-            {settings.serverUrl ? settings.serverUrl : t.status.serverUnlinked}
-          </div>
-        </div>
+        )}
       </aside>
 
       <div className="main-column">
@@ -532,6 +569,9 @@ export const App: React.FC = () => {
               meterLevels={meterLevels}
               searchQuery={searchQuery}
               searchHits={searchHits}
+              zoomStatus={zoomStatus}
+              zoomAutoFillTitle={settings.zoomAutoFillTitle}
+              onRefreshZoom={() => void refreshZoom()}
               onSearchChange={(q) => void handleSearch(q)}
               onStartRecording={async (title, courseId) => {
                 setErrorMsg(null);
@@ -758,6 +798,8 @@ export const App: React.FC = () => {
                 }
               }}
               onSelfTestModel={(id) => void handleSelfTestModel(id)}
+              onRequestMicPermission={() => void handleRequestMicPermission()}
+              onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}
               onOpenOnboarding={() => setReopenedOnboarding(true)}
             />
           )}

@@ -323,6 +323,18 @@ pub struct AppSettings {
     pub onboarding_completed: bool,
     /// Absolute directory for model weights; `None` = `<data_dir>/models`. Applied at startup.
     pub models_dir_override: Option<String>,
+    /// Local LLM (Ollama tag / catalog id) used for summaries and assignment extraction.
+    pub llm_model_id: String,
+    /// `local_standard` | `local_light` | `cloud_api` | `recording_only` | `custom`.
+    pub ai_profile: String,
+    /// `openai` | `anthropic` | `gemini` | `openrouter`. The API key itself lives in the OS
+    /// secure store, never here.
+    pub cloud_provider: Option<String>,
+    pub cloud_model_id: Option<String>,
+    /// Fill the session title from the detected Zoom meeting window title.
+    pub zoom_auto_fill_title: bool,
+    /// Start recording automatically when a Zoom meeting is detected (off by default).
+    pub zoom_auto_start: bool,
 }
 
 impl Default for AppSettings {
@@ -342,6 +354,12 @@ impl Default for AppSettings {
             server_url: None, // SPEC-01 §10 接続なしが既定
             onboarding_completed: false,
             models_dir_override: None,
+            llm_model_id: "qwen3:8b".into(),
+            ai_profile: "local_standard".into(),
+            cloud_provider: None,
+            cloud_model_id: None,
+            zoom_auto_fill_title: true,
+            zoom_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF
         }
     }
 }

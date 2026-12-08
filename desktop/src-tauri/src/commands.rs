@@ -1016,3 +1016,35 @@ pub async fn pick_export_path(default_name: String) -> Result<Option<String>, St
     let picked = dialog.save_file().await;
     Ok(picked.map(|f| f.path().to_string_lossy().into_owned()))
 }
+
+// ====================================================================== permissions / Zoom
+
+/// Trigger the macOS microphone dialog if the user has not decided yet and report the status
+/// (`granted` / `prompted` / `denied` / `unavailable`). Takes no app lock.
+#[tauri::command]
+pub async fn request_microphone_permission() -> Result<crate::permissions::PermissionActionResult, String> {
+    tauri::async_runtime::spawn_blocking(crate::permissions::request_microphone_permission)
+        .await
+        .map_err(|e| format!("background task failed: {}", e))
+}
+
+/// Open System Settings at an allowlisted privacy pane: `microphone`, `audio_capture` or
+/// `screen_recording`. Any other value is rejected (never opens caller-supplied URLs).
+#[tauri::command]
+pub async fn open_privacy_settings(kind: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::permissions::open_privacy_settings(&kind))
+        .await
+        .map_err(|e| format!("background task failed: {}", e))?
+}
+
+/// Detect an active Zoom meeting from window titles and suggest a title / course. Read-only:
+/// never starts recording by itself.
+#[tauri::command]
+pub async fn detect_zoom_meeting(app: AppHandle) -> Result<crate::zoom_window::ZoomWindowStatus, String> {
+    blocking(app, |s| {
+        // Course lookup failure must not break detection; match against nothing instead.
+        let courses = lock(&s.store).list_courses().unwrap_or_default();
+        Ok(crate::zoom_window::detect_zoom_meeting(&courses))
+    })
+    .await
+}

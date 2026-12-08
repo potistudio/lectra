@@ -113,6 +113,38 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
             return Err(reject_secret());
         }
     }
+    if !AI_PROFILES.contains(&settings.ai_profile.as_str()) {
+        return Err(StorageError::Invalid(format!("ai_profile must be one of {}", AI_PROFILES.join(", "))));
+    }
+    if let Some(p) = &settings.cloud_provider {
+        if !CLOUD_PROVIDERS.contains(&p.as_str()) {
+            return Err(StorageError::Invalid(format!("cloud_provider must be one of {}", CLOUD_PROVIDERS.join(", "))));
+        }
+    }
+    validate_model_id("llm_model_id", Some(&settings.llm_model_id), false)?;
+    validate_model_id("cloud_model_id", settings.cloud_model_id.as_ref(), true)?;
+    Ok(())
+}
+
+pub const AI_PROFILES: &[&str] = &["local_standard", "local_light", "cloud_api", "recording_only", "custom"];
+pub const CLOUD_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "openrouter"];
+
+/// Model ids are short identifiers (Ollama tags, provider model names), never secrets.
+fn validate_model_id(field: &str, value: Option<&String>, optional: bool) -> StorageResult<()> {
+    let Some(v) = value else {
+        return Ok(());
+    };
+    let t = v.trim();
+    if t.is_empty() {
+        return if optional { Ok(()) } else { Err(StorageError::Invalid(format!("{} must not be empty", field))) };
+    }
+    let ok_chars = t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '-' | '_' | '/' | '@'));
+    if t.len() > 128 || !ok_chars {
+        return Err(StorageError::Invalid(format!("{} must be a model identifier (max 128 chars of [A-Za-z0-9:._/@-])", field)));
+    }
+    if looks_like_secret(t) {
+        return Err(reject_secret());
+    }
     Ok(())
 }
 
@@ -158,4 +190,92 @@ pub fn save_app_settings(store: &LocalStore, settings: &AppSettings) -> StorageR
     }
     store.set_setting_raw(APP_SETTINGS_KEY, &value)?;
     Ok(settings.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn defaults_for_new_ai_and_zoom_fields() {
+        let s = AppSettings::default();
+        assert_eq!(s.llm_model_id, "qwen3:8b");
+        assert_eq!(s.ai_profile, "local_standard");
+        assert_eq!(s.cloud_provider, None);
+        assert_eq!(s.cloud_model_id, None);
+        assert!(s.zoom_auto_fill_title);
+        assert!(!s.zoom_auto_start, "auto start must be off by default (SPEC-01 §3.1)");
+    }
+
+    #[test]
+    fn legacy_settings_json_deserializes_with_defaults() {
+        // Settings saved by an older build (no llm/ai/zoom fields).
+        let legacy = serde_json::json!({
+            "language": "en",
+            "theme": "dark",
+            "auto_record_enabled": false,
+            "microphone_enabled": true,
+            "reconnect_grace_ms": 30000,
+            "chunk_duration_ms": 30000,
+            "asr_execution_target": "local",
+            "summarize_execution_target": "local",
+            "embed_execution_target": "local",
+            "cloud_asr_fallback_enabled": false,
+            "asr_model_id": "cohere-transcribe-2.0",
+            "server_url": null,
+            "onboarding_completed": true
+        });
+        let s: AppSettings = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(s.language, "en");
+        assert!(s.onboarding_completed);
+        assert_eq!(s.llm_model_id, "qwen3:8b");
+        assert_eq!(s.ai_profile, "local_standard");
+        assert!(s.zoom_auto_fill_title && !s.zoom_auto_start);
+
+        // Same through the store (load merges onto defaults).
+        let dir = tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+        store.set_setting_raw(APP_SETTINGS_KEY, &legacy).unwrap();
+        let loaded = load_app_settings(&store).unwrap();
+        assert_eq!(loaded.theme, "dark");
+        assert_eq!(loaded.llm_model_id, "qwen3:8b");
+        assert_eq!(loaded.ai_profile, "local_standard");
+    }
+
+    #[test]
+    fn new_fields_roundtrip_and_validate() {
+        let dir = tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+        let s = AppSettings {
+            llm_model_id: "qwen3:14b".into(),
+            ai_profile: "cloud_api".into(),
+            cloud_provider: Some("anthropic".into()),
+            cloud_model_id: Some("claude-sonnet-5-5".into()),
+            zoom_auto_fill_title: false,
+            zoom_auto_start: true,
+            ..AppSettings::default()
+        };
+        save_app_settings(&store, &s).unwrap();
+        assert_eq!(load_app_settings(&store).unwrap(), s);
+
+        for profile in AI_PROFILES {
+            let ok = AppSettings { ai_profile: (*profile).into(), ..AppSettings::default() };
+            assert!(save_app_settings(&store, &ok).is_ok(), "{}", profile);
+        }
+        let bad = |f: &dyn Fn(&mut AppSettings)| {
+            let mut x = AppSettings::default();
+            f(&mut x);
+            save_app_settings(&store, &x).is_err()
+        };
+        assert!(bad(&|x| x.ai_profile = "turbo".into()));
+        assert!(bad(&|x| x.cloud_provider = Some("evilcorp".into())));
+        assert!(bad(&|x| x.llm_model_id = "".into()));
+        assert!(bad(&|x| x.llm_model_id = "qwen3 8b; rm -rf".into()));
+        // An API key pasted into the model field is rejected, never stored.
+        assert!(bad(&|x| x.cloud_model_id = Some("sk-abcdefghijklmnopqrstuvwxyz123456".into())));
+        assert!(bad(&|x| x.cloud_model_id = Some("x".repeat(200))));
+        assert!(!bad(&|x| x.cloud_model_id = Some("".into())));
+        assert!(!bad(&|x| x.cloud_model_id = Some("openai/gpt-5.1".into())));
+    }
 }
