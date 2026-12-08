@@ -23,7 +23,6 @@ import {
   Settings,
   ShieldCheck,
   Sun,
-  Wand2,
   X,
 } from "lucide-react";
 import {
@@ -43,7 +42,7 @@ import { OnboardingPage } from "./pages/OnboardingPage";
 import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
-type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "setup" | "settings";
+type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "settings";
 
 const DEFAULT_SETTINGS: LocalSettingsState = {
   onboardingCompleted: false,
@@ -63,7 +62,9 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
 };
 
 export const App: React.FC = () => {
+  const [settingsReady, setSettingsReady] = useState(false);
   const [settings, setSettings] = useState<LocalSettingsState>(DEFAULT_SETTINGS);
+  const [reopenedOnboarding, setReopenedOnboarding] = useState(false);
   const [page, setPage] = useState<PageId>("home");
   const [locale, setLocale] = useState<Locale>("ja");
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -146,7 +147,7 @@ export const App: React.FC = () => {
     }
   }, [showError]);
 
-  // Initial load: restore persisted settings first so onboarding state survives restarts
+  // Load persisted settings before rendering main UI so first-run onboarding gates cleanly
   useEffect(() => {
     void (async () => {
       try {
@@ -154,16 +155,16 @@ export const App: React.FC = () => {
         setSettings(loaded);
         setLocale(loaded.language);
         setTheme(loaded.theme);
-        setPage(loaded.onboardingCompleted ? "home" : "setup");
       } catch (err) {
         showError(err);
+      } finally {
+        setSettingsReady(true);
       }
       await refreshCore();
       void refreshPrecheck();
     })();
   }, [refreshCore, refreshPrecheck, showError]);
 
-  // Race-safe session detail loader
   const loadSessionDetail = useCallback(
     async (sessionId: string | null) => {
       const reqId = ++detailReqId.current;
@@ -201,7 +202,6 @@ export const App: React.FC = () => {
     void loadSessionDetail(selectedSessionId);
   }, [selectedSessionId, loadSessionDetail]);
 
-  // Real audio level meter & timer while recording
   useEffect(() => {
     if (recordingState !== "recording") return;
     const timer = window.setInterval(() => {
@@ -276,13 +276,138 @@ export const App: React.FC = () => {
     }
   };
 
+  // 1. Minimal boot splash while checking onboarding status (no flash of main UI)
+  if (!settingsReady) {
+    return (
+      <div className="boot-splash">
+        <div className="stack" style={{ alignItems: "center", gap: 10 }}>
+          <div className="brand-mark" style={{ width: 42, height: 42, fontSize: 20 }}>
+            L
+          </div>
+          <div style={{ fontWeight: 700, fontSize: 16 }}>Lectra</div>
+        </div>
+      </div>
+    );
+  }
+
+  // 2. Full-screen dedicated first-run onboarding BEFORE showing the main workspace UI
+  if (!settings.onboardingCompleted || reopenedOnboarding) {
+    return (
+      <div className="onboarding-shell">
+        <header className="onboarding-header">
+          <div className="brand" style={{ padding: 0 }}>
+            <div className="brand-mark">L</div>
+            <div>
+              <div className="brand-title">Lectra</div>
+              <div className="brand-sub">{t.appTagline}</div>
+            </div>
+          </div>
+          <div className="row">
+            <span className="status-pill local">
+              <ShieldCheck size={13} />
+              {t.status.localOnly}
+            </span>
+            <button
+              className="btn btn-sm"
+              onClick={() => void persistSettings({ language: locale === "ja" ? "en" : "ja" })}
+            >
+              <Globe size={13} />
+              {locale === "ja" ? "EN" : "日本語"}
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => void persistSettings({ theme: theme === "light" ? "dark" : "light" })}
+            >
+              {theme === "light" ? <Moon size={13} /> : <Sun size={13} />}
+              {theme === "light" ? "Dark" : "Light"}
+            </button>
+          </div>
+        </header>
+
+        <main className="onboarding-body">
+          {errorMsg && (
+            <div
+              className="status-pill recording"
+              style={{
+                borderRadius: 8,
+                marginBottom: 14,
+                maxWidth: 960,
+                marginInline: "auto",
+                width: "100%",
+                justifyContent: "space-between",
+              }}
+            >
+              <span className="row">
+                <AlertCircle size={14} />
+                {errorMsg}
+              </span>
+              <button className="btn btn-ghost btn-sm" onClick={() => setErrorMsg(null)}>
+                <X size={13} />
+              </button>
+            </div>
+          )}
+
+          <OnboardingPage
+            locale={locale}
+            theme={theme}
+            precheck={precheck}
+            models={models}
+            settings={settings}
+            selfTestByModel={selfTestByModel}
+            testingModelId={testingModelId}
+            onChangeLocale={(l) => void persistSettings({ language: l })}
+            onChangeTheme={(th) => void persistSettings({ theme: th })}
+            onRefreshPrecheck={() => void refreshPrecheck()}
+            onDownloadModel={handleDownloadModel}
+            onDownloadPreset={handleDownloadPreset}
+            onCancelDownload={async (id) => {
+              try {
+                setModels(await desktopApi.cancelModelDownload(id));
+              } catch (err) {
+                showError(err);
+              }
+            }}
+            onVerifyModel={async (id) => {
+              try {
+                setModels(await desktopApi.verifyModel(id));
+              } catch (err) {
+                showError(err);
+              }
+            }}
+            onDeleteModel={async (id) => {
+              try {
+                setModels(await desktopApi.deleteModel(id));
+              } catch (err) {
+                showError(err);
+              }
+            }}
+            onSelfTestModel={(id) => void handleSelfTestModel(id)}
+            onUpdateSettings={(patch) => void persistSettings(patch)}
+            onCloseReopen={settings.onboardingCompleted ? () => setReopenedOnboarding(false) : undefined}
+            onComplete={async () => {
+              try {
+                const saved = await desktopApi.completeOnboarding();
+                setSettings(saved);
+                setReopenedOnboarding(false);
+                setPage("home");
+              } catch (err) {
+                showError(err);
+              }
+            }}
+          />
+        </main>
+      </div>
+    );
+  }
+
+  // 3. Main 7-screen Lectra Desktop workspace (only shown after onboarding completes)
   const selectedSession = sessions.find((s) => s.session_id === selectedSessionId) ?? null;
   const activeRevision =
     revisions.find((r) => r.revision_id === selectedSession?.current_revision_id) ??
     revisions[revisions.length - 1] ??
     null;
 
-  const navItems: { id: PageId; label: string; icon: React.ReactNode; badge?: number | string }[] = [
+  const navItems: { id: PageId; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: "home", label: t.nav.home, icon: <Home size={16} /> },
     { id: "library", label: t.nav.library, icon: <BookOpen size={16} />, badge: sessions.length },
     { id: "detail", label: t.nav.detail, icon: <FileAudio size={16} /> },
@@ -293,12 +418,6 @@ export const App: React.FC = () => {
       label: t.nav.jobs,
       icon: <Activity size={16} />,
       badge: jobs.filter((j) => j.status === "queued" || j.status === "running").length || undefined,
-    },
-    {
-      id: "setup",
-      label: t.nav.setup,
-      icon: <Wand2 size={16} />,
-      badge: settings.onboardingCompleted ? undefined : "NEW",
     },
     { id: "settings", label: t.nav.settings, icon: <Settings size={16} /> },
   ];
@@ -400,55 +519,6 @@ export const App: React.FC = () => {
                 <X size={13} />
               </button>
             </div>
-          )}
-
-          {page === "setup" && (
-            <OnboardingPage
-              locale={locale}
-              theme={theme}
-              precheck={precheck}
-              models={models}
-              settings={settings}
-              selfTestByModel={selfTestByModel}
-              testingModelId={testingModelId}
-              onChangeLocale={(l) => void persistSettings({ language: l })}
-              onChangeTheme={(th) => void persistSettings({ theme: th })}
-              onRefreshPrecheck={() => void refreshPrecheck()}
-              onDownloadModel={handleDownloadModel}
-              onDownloadPreset={handleDownloadPreset}
-              onCancelDownload={async (id) => {
-                try {
-                  setModels(await desktopApi.cancelModelDownload(id));
-                } catch (err) {
-                  showError(err);
-                }
-              }}
-              onVerifyModel={async (id) => {
-                try {
-                  setModels(await desktopApi.verifyModel(id));
-                } catch (err) {
-                  showError(err);
-                }
-              }}
-              onDeleteModel={async (id) => {
-                try {
-                  setModels(await desktopApi.deleteModel(id));
-                } catch (err) {
-                  showError(err);
-                }
-              }}
-              onSelfTestModel={(id) => void handleSelfTestModel(id)}
-              onUpdateSettings={(patch) => void persistSettings(patch)}
-              onComplete={async () => {
-                try {
-                  const saved = await desktopApi.completeOnboarding();
-                  setSettings(saved);
-                  setPage("home");
-                } catch (err) {
-                  showError(err);
-                }
-              }}
-            />
           )}
 
           {page === "home" && (
@@ -688,7 +758,7 @@ export const App: React.FC = () => {
                 }
               }}
               onSelfTestModel={(id) => void handleSelfTestModel(id)}
-              onOpenOnboarding={() => setPage("setup")}
+              onOpenOnboarding={() => setReopenedOnboarding(true)}
             />
           )}
         </main>

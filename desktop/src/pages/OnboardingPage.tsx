@@ -41,6 +41,7 @@ interface OnboardingPageProps {
   onSelfTestModel: (modelId: string) => void;
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
   onComplete: () => void;
+  onCloseReopen?: () => void;
 }
 
 export const OnboardingPage: React.FC<OnboardingPageProps> = ({
@@ -62,6 +63,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   onSelfTestModel,
   onUpdateSettings,
   onComplete,
+  onCloseReopen,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const isJa = locale === "ja";
@@ -90,9 +92,16 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 : "Download models, verify permissions, and run a self-test in-app. You can also start in recording-only mode offline."}
             </div>
           </div>
-          <button className="btn btn-sm btn-ghost" onClick={onComplete}>
-            {isJa ? "スキップして録音から始める" : "Skip & Start Recording"}
-          </button>
+          <div className="row">
+            {onCloseReopen && (
+              <button className="btn btn-sm" onClick={onCloseReopen}>
+                {isJa ? "アプリに戻る" : "Back to App"}
+              </button>
+            )}
+            <button className="btn btn-sm btn-ghost" onClick={onComplete}>
+              {isJa ? "スキップして録音から始める" : "Skip & Start Recording"}
+            </button>
+          </div>
         </div>
 
         <div className="grid-2" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
