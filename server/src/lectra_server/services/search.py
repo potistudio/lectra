@@ -1,6 +1,8 @@
+from bisect import bisect_left
 from datetime import datetime
 from heapq import nsmallest
 from typing import Literal
+from unicodedata import normalize
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -38,6 +40,20 @@ def transcript_scope(owner_id: str, *, mcp: bool = False):
     return visible_sessions(owner_id, mcp=mcp).where(
         ArchiveSession.policy_json["remote_transcript_allowed"].as_boolean().is_(True)
     )
+
+
+def excerpt_for(segment: SegmentRow, needle: str) -> str:
+    text = segment.text
+    position = segment.search_text.find(needle)
+    if position <= 0 or len(text) <= 300:
+        return text[:300]
+
+    # Decomposed lengths stay comparable even when a combining mark composes with the previous character.
+    offset = len(normalize("NFKD", segment.search_text[:position]))
+    match_start = bisect_left(range(len(text)), offset + 1,
+                              key=lambda index: len(normalize("NFKD", normalized(text[:index + 1]))))
+    begin = max(0, match_start - 70)
+    return text[begin:begin + 300]
 
 
 def search(db: Session, owner_id: str, params: SearchInput, *,
@@ -84,16 +100,14 @@ def search(db: Session, owner_id: str, params: SearchInput, *,
                 score = lexical + 0.5 * similarity
             if score <= 0:
                 continue
-            position = segment.search_text.find(needle)
-            begin = max(0, position - 70)
-            excerpt = segment.text[begin:begin + 300]
-            result = {**source(session, segment), "excerpt": excerpt, "score": score}
-            yield (-score, -session.started_at, segment.start_ms, result["id"]), result
+            result = {**source(session, segment), "score": score}
+            yield (-score, -session.started_at, segment.start_ms, result["id"]), result, segment
 
     if params.mode == "fulltext":
-        return [item for _, item in ranked()]
-    matches = nsmallest(offset + page_size, ranked(), key=lambda entry: entry[0])
-    return [item for _, item in matches[offset:]]
+        matches = ranked()
+    else:
+        matches = nsmallest(offset + page_size, ranked(), key=lambda entry: entry[0])[offset:]
+    return [{**item, "excerpt": excerpt_for(segment, needle)} for _, item, segment in matches]
 
 
 def fetch(db: Session, owner_id: str, reference: str, *, mcp: bool = False) -> dict:

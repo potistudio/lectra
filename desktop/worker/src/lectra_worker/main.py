@@ -3,6 +3,14 @@
 Runs out-of-process over JSON-lines stdio IPC so a worker crash never stops active recording.
 Requires no server PC, no account, and works fully offline once models are installed.
 
+IPC isolation: when run as a process, the original stdout file descriptor is reserved for the
+JSON-lines protocol and fd 1 / ``sys.stdout`` are redirected to stderr, so stray ``print()``
+calls or native-library output (CTranslate2, tqdm, ...) can never corrupt a response line.
+
+Provenance: responses record the adapter/model that actually ran (``meta.adapter``). When the
+offline stub or the extractive summarizer is used, the revision/summary says so instead of
+claiming the requested model (e.g. never ``qwen2.5`` for an extractive fallback summary).
+
 Protocol (one JSON object per line):
     request : {"id": "...", "method": "health|transcribe|summarize|embed|list_adapters|self_test", "params": {...}}
     response: {"id": "...", "ok": true, "result": {...}, "meta": {...}?}
@@ -375,6 +383,11 @@ class LocalInferenceWorker:
             chunk_offset_ms=int(params.get("chunk_offset_ms", 0)),
         )
         revision = adapter.transcribe(asr_req)
+        if selection["fallback"]:
+            # Honest provenance: the stub ran, not the requested model.
+            revision = revision.model_copy(
+                update={"model_id": selection["selected"], "runtime": getattr(adapter, "runtime_name", None)}
+            )
         return revision.model_dump(mode="json"), {"adapter": selection}
 
     def _self_test(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -430,22 +443,41 @@ class LocalInferenceWorker:
         result["passed"] = not selection["fallback"]
         return result
 
-    def _summarize(self, params: dict[str, Any]) -> dict[str, Any]:
+    def _summarize(self, params: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         self._guard_cloud(params)
         revision = TranscriptRevision.model_validate(params["revision"])
+        requested_model = params.get("model_id")
+        requested_provider = params.get("provider")
+        # Only the local extractive summarizer is bundled; record it as such (M9). A requested
+        # LLM (e.g. an Ollama tag) is reported in meta, never written as the summary's model.
+        actual_provider = self.llm.provider_name
+        actual_model = getattr(self.llm, "model_id", None) or actual_provider
         sum_req = SummaryRequest(
             session_id=UUID(params["session_id"]),
             revision=revision,
             template_id=params.get("template_id", "lecture_summary"),
-            provider=params.get("provider", "local"),
-            model_id=params.get("model_id", "qwen2.5:7b-instruct-q4"),
+            provider=actual_provider,
+            model_id=actual_model,
             is_cloud_provider=bool(params.get("is_cloud_provider", False)),
             policy=self._policy(params),
         )
         summary = self.llm.summarize(sum_req)
         # Defense in depth: every citation must map to a real segment of the input revision.
         validate_citations(revision, summary.citations)
-        return summary.model_dump(mode="json")
+        fallback = bool(requested_model and requested_model != actual_model) or bool(
+            requested_provider and requested_provider not in ("local", actual_provider)
+        )
+        meta = {
+            "adapter": {
+                "requested_provider": requested_provider,
+                "requested_model": requested_model,
+                "provider": actual_provider,
+                "model_id": actual_model,
+                "fallback": fallback,
+                "reason": "only the local extractive summarizer is available in this worker" if fallback else None,
+            }
+        }
+        return summary.model_dump(mode="json"), meta
 
     def _embed(self, params: dict[str, Any]) -> dict[str, Any]:
         self._guard_cloud(params)
@@ -475,7 +507,8 @@ class LocalInferenceWorker:
             if method == "self_test":
                 return {"id": req_id, "ok": True, "result": self._self_test(params)}
             if method == "summarize":
-                return {"id": req_id, "ok": True, "result": self._summarize(params)}
+                result, meta = self._summarize(params)
+                return {"id": req_id, "ok": True, "result": result, "meta": meta}
             if method == "embed":
                 return {"id": req_id, "ok": True, "result": self._embed(params)}
             return {
@@ -495,9 +528,27 @@ class LocalInferenceWorker:
             return {"id": req_id, "ok": False, "error": {"code": "WORKER_ERROR", "message": f"{type(exc).__name__}: {exc}"}}
 
 
+def isolate_ipc_stdout() -> Any:
+    """Reserve the real stdout for IPC and point fd 1 / ``sys.stdout`` at stderr.
+
+    Returns a text stream writing to a private duplicate of the original stdout. Anything else
+    that writes to stdout afterwards (``print``, C extensions writing to fd 1, progress bars)
+    lands on stderr, which the desktop app drains and redacts.
+    """
+    sys.stdout.flush()
+    ipc_fd = os.dup(1)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    return os.fdopen(ipc_fd, "w", encoding="utf-8", buffering=1, newline="\n")
+
+
 def serve_stdio(stdin: Any = None, stdout: Any = None) -> None:
     stdin = stdin or sys.stdin
-    stdout = stdout or sys.stdout
+    if stdout is None:
+        try:
+            stdout = isolate_ipc_stdout()
+        except (OSError, ValueError, AttributeError):  # pragma: no cover - exotic hosts
+            stdout = sys.stdout
     worker = LocalInferenceWorker()
     for line in stdin:
         stripped = line.strip()

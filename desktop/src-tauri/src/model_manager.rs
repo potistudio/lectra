@@ -429,6 +429,31 @@ pub trait DownloadBody: Read + Send {
     fn content_length(&self) -> Option<u64> {
         None
     }
+    /// Kill switch usable from another thread while `read` is blocked (stalled transfer).
+    /// `ModelManager::cancel` calls it so cancellation is immediate (M5).
+    fn abort_handle(&self) -> Option<AbortHandle> {
+        None
+    }
+}
+
+/// Thread-safe "abort this transfer now" callback.
+pub type AbortHandle = Arc<dyn Fn() + Send + Sync>;
+
+/// Absolute path of a system tool on macOS (GUI apps launched from Finder get a minimal
+/// `PATH`), falling back to a `PATH` lookup elsewhere (M6).
+pub fn system_tool(name: &str) -> String {
+    if cfg!(target_os = "macos") {
+        for dir in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+            let p = Path::new(dir).join(name);
+            if p.is_file() {
+                return p.to_string_lossy().into_owned();
+            }
+        }
+    }
+    if cfg!(windows) && !name.ends_with(".exe") {
+        return format!("{}.exe", name);
+    }
+    name.to_string()
 }
 
 /// Pluggable download transport. Implementations must not buffer the whole body in memory;
@@ -443,14 +468,23 @@ pub struct HttpDownloader {
     pub curl_program: String,
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
+    /// curl `--max-filesize` (refuse absurd responses before writing them to disk).
+    pub max_filesize_bytes: u64,
+    /// curl `--speed-limit` / `--speed-time`: abort when slower than this many bytes/s for
+    /// `stall_seconds` (a stalled CDN connection never hangs the wizard forever).
+    pub min_speed_bytes_per_sec: u64,
+    pub stall_seconds: u64,
 }
 
 impl Default for HttpDownloader {
     fn default() -> Self {
         Self {
-            curl_program: if cfg!(windows) { "curl.exe".into() } else { "curl".into() },
+            curl_program: system_tool("curl"),
             connect_timeout: Duration::from_secs(30),
             read_timeout: Duration::from_secs(120),
+            max_filesize_bytes: 64 * GIB,
+            min_speed_bytes_per_sec: 1024,
+            stall_seconds: 60,
         }
     }
 }
@@ -465,7 +499,7 @@ impl ModelDownloader for HttpDownloader {
             }
             return Ok(Box::new(resp));
         }
-        CurlBody::spawn(&self.curl_program, url, self.connect_timeout).map(|b| Box::new(b) as Box<dyn DownloadBody>)
+        CurlBody::spawn(self, url).map(|b| Box::new(b) as Box<dyn DownloadBody>)
     }
 }
 
@@ -600,16 +634,25 @@ impl<R: BufRead + Send> Read for ChunkedReader<R> {
 // ---------------------------------------------------------------- curl (HTTPS)
 
 struct CurlBody {
-    child: Child,
+    /// Shared with the abort handle so a blocked `read` can be interrupted by killing curl.
+    child: Arc<Mutex<Child>>,
     stdout: ChildStdout,
     stderr: Option<ChildStderr>,
     finished: bool,
 }
 
 impl CurlBody {
-    fn spawn(program: &str, url: &str, connect_timeout: Duration) -> Result<Self, String> {
+    fn spawn(cfg: &HttpDownloader, url: &str) -> Result<Self, String> {
+        let program = cfg.curl_program.as_str();
+        let connect_timeout = cfg.connect_timeout;
         let mut child = Command::new(program)
             .args([
+                "--speed-limit",
+                &cfg.min_speed_bytes_per_sec.max(1).to_string(),
+                "--speed-time",
+                &cfg.stall_seconds.max(1).to_string(),
+                "--max-filesize",
+                &cfg.max_filesize_bytes.max(1).to_string(),
                 "--silent",
                 "--show-error",
                 "--fail",
@@ -633,7 +676,7 @@ impl CurlBody {
             .map_err(|e| format!("HTTPS download needs `curl` ({}): {}", program, e))?;
         let stdout = child.stdout.take().ok_or("curl stdout unavailable")?;
         let stderr = child.stderr.take();
-        Ok(Self { child, stdout, stderr, finished: false })
+        Ok(Self { child: Arc::new(Mutex::new(child)), stdout, stderr, finished: false })
     }
 }
 
@@ -642,7 +685,7 @@ impl Read for CurlBody {
         let n = self.stdout.read(buf)?;
         if n == 0 && !self.finished {
             self.finished = true;
-            let status = self.child.wait()?;
+            let status = lock(&self.child).wait()?;
             if !status.success() {
                 let mut msg = String::new();
                 if let Some(mut e) = self.stderr.take() {
@@ -659,13 +702,21 @@ impl Read for CurlBody {
     }
 }
 
-impl DownloadBody for CurlBody {}
+impl DownloadBody for CurlBody {
+    fn abort_handle(&self) -> Option<AbortHandle> {
+        let child = Arc::clone(&self.child);
+        Some(Arc::new(move || {
+            let _ = lock(&child).kill();
+        }))
+    }
+}
 
 impl Drop for CurlBody {
     fn drop(&mut self) {
         if !self.finished {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            let mut c = lock(&self.child);
+            let _ = c.kill();
+            let _ = c.wait();
         }
     }
 }
@@ -758,6 +809,18 @@ impl Failure {
     }
 }
 
+/// Unregisters a transfer's abort handle when the download ends (any path).
+struct AbortGuard<'a> {
+    manager: &'a ModelManager,
+    model_id: String,
+}
+
+impl Drop for AbortGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.manager.aborts).remove(&self.model_id);
+    }
+}
+
 pub struct ModelManager {
     models_dir: PathBuf,
     downloader: Arc<dyn ModelDownloader>,
@@ -765,6 +828,8 @@ pub struct ModelManager {
     /// Space kept free on top of the download size (recording must keep working afterwards).
     disk_reserve_bytes: Mutex<u64>,
     slots: Mutex<HashMap<String, Slot>>,
+    /// Kill switches of in-flight transfers (M5: cancel interrupts a stalled read).
+    aborts: Mutex<HashMap<String, AbortHandle>>,
 }
 
 impl ModelManager {
@@ -784,6 +849,7 @@ impl ModelManager {
             ),
             disk_reserve_bytes: Mutex::new(512 * 1024 * 1024),
             slots: Mutex::new(slots),
+            aborts: Mutex::new(HashMap::new()),
         })
     }
 
@@ -997,6 +1063,7 @@ impl ModelManager {
             cleanup(&part_path);
             Failure::failed(format!("download failed: {}", e))
         })?;
+        let _abort_guard = self.register_abort(id, body.abort_handle());
         if cancel.load(Ordering::SeqCst) {
             cleanup(&part_path);
             return Err(Failure::cancelled());
@@ -1026,10 +1093,13 @@ impl ModelManager {
             let n = match body.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted && !cancel.load(Ordering::SeqCst) => continue,
                 Err(e) => {
                     drop(file);
                     cleanup(&part_path);
+                    if cancel.load(Ordering::SeqCst) {
+                        return Err(Failure::cancelled());
+                    }
                     return Err(Failure::failed(format!("download interrupted: {}", e)));
                 }
             };
@@ -1053,6 +1123,12 @@ impl ModelManager {
                     s.progress = if total > 0 { (written as f64 / total as f64).min(1.0) } else { 0.0 };
                 });
             }
+        }
+        if cancel.load(Ordering::SeqCst) {
+            drop(body);
+            drop(file);
+            cleanup(&part_path);
+            return Err(Failure::cancelled());
         }
         if let Err(e) = file.sync_all() {
             drop(file);
@@ -1275,7 +1351,19 @@ impl ModelManager {
         if let Some(slot) = lock(&self.slots).get(model_id) {
             slot.cancel.store(true, Ordering::SeqCst);
         }
+        // Kill a transfer that is blocked in `read` (stalled network) right away.
+        let abort = lock(&self.aborts).get(model_id).cloned();
+        if let Some(abort) = abort {
+            abort();
+        }
         self.wait(model_id, Duration::from_secs(15))
+    }
+
+    fn register_abort(&self, model_id: &str, handle: Option<AbortHandle>) -> AbortGuard<'_> {
+        if let Some(h) = handle {
+            lock(&self.aborts).insert(model_id.to_string(), h);
+        }
+        AbortGuard { manager: self, model_id: model_id.to_string() }
     }
 
     /// Remove local weights and manifest. Ollama-managed weights are left in Ollama (removing
@@ -1453,7 +1541,7 @@ pub const RECOMMENDED_FREE_FOR_MODELS: u64 = 12 * GIB;
 
 fn os_version() -> Option<String> {
     if cfg!(target_os = "macos") {
-        let out = Command::new("sw_vers").arg("-productVersion").output().ok()?;
+        let out = Command::new(system_tool("sw_vers")).arg("-productVersion").output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
         None

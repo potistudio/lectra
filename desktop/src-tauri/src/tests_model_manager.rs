@@ -741,3 +741,66 @@ fn recording_works_offline_when_every_model_download_fails() {
     // Onboarding can still be completed in recording-only mode.
     assert!(state.complete_onboarding().unwrap().onboarding_completed);
 }
+
+// ---------------------------------------------------------------- M5: stalled transfer cancel
+
+/// A body whose `read` blocks forever (stalled network) until its abort handle fires.
+struct StalledBody {
+    aborted: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl Read for StalledBody {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        let (m, cv) = &*self.aborted;
+        let mut g = m.lock().unwrap();
+        while !*g {
+            g = cv.wait(g).unwrap();
+        }
+        Err(io::Error::new(io::ErrorKind::BrokenPipe, "transfer killed"))
+    }
+}
+
+impl DownloadBody for StalledBody {
+    fn abort_handle(&self) -> Option<AbortHandle> {
+        let a = Arc::clone(&self.aborted);
+        Some(Arc::new(move || {
+            let (m, cv) = &*a;
+            *m.lock().unwrap() = true;
+            cv.notify_all();
+        }))
+    }
+}
+
+struct StalledDownloader;
+
+impl ModelDownloader for StalledDownloader {
+    fn open(&self, _url: &str) -> Result<Box<dyn DownloadBody>, String> {
+        Ok(Box::new(StalledBody { aborted: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())) }))
+    }
+}
+
+#[test]
+fn cancel_kills_a_stalled_transfer_immediately() {
+    let dir = tempdir().unwrap();
+    let m = ModelManager::new(dir.path().join("models"), Arc::new(StalledDownloader));
+    m.set_disk_reserve_bytes(0);
+    m.start_download(NANO, Some("https://example.invalid/m"), None).unwrap();
+    thread::sleep(Duration::from_millis(100)); // let the worker block inside read()
+    let t0 = std::time::Instant::now();
+    let st = m.cancel(NANO).unwrap();
+    assert_eq!(st.state, ModelState::Cancelled, "{:?}", st);
+    assert!(t0.elapsed() < Duration::from_secs(5), "cancel took {:?}", t0.elapsed());
+    assert!(files_in(&m.model_dir(NANO)).iter().all(|f| !f.ends_with(".part")));
+}
+
+#[test]
+fn curl_transport_uses_absolute_system_path_and_stall_limits() {
+    let d = HttpDownloader::default();
+    if cfg!(target_os = "macos") {
+        assert_eq!(d.curl_program, "/usr/bin/curl");
+        assert_eq!(system_tool("sw_vers"), "/usr/bin/sw_vers");
+    }
+    assert_eq!(d.min_speed_bytes_per_sec, 1024);
+    assert_eq!(d.stall_seconds, 60);
+    assert!(d.max_filesize_bytes > 0);
+}

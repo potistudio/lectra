@@ -2,16 +2,25 @@
 //! without a Tauri runtime; each `#[tauri::command]` is a thin wrapper.
 //!
 //! Lock discipline (deadlock + crash isolation):
-//! - order is always `recorder` -> `store`; the `worker` lock is never held together with
-//!   `recorder`, and the store lock is released before any (potentially slow) worker call.
+//! - order is always `recorder` -> `capture` -> `store`; the `worker` lock is never held
+//!   together with `recorder`, and the store lock is released before any (potentially slow)
+//!   worker call. The worker lock is taken per request only (never across non-worker work).
+//! - the audio capture thread persists chunks by taking only the `store` lock, so a command
+//!   that waits for a capture flush must not hold `store`.
 //! - poisoned mutexes are recovered instead of propagating panics, so a failure in one
 //!   command never bricks recording.
+//!
+//! Threading (Audit B3): every command that touches a lock, the disk, the worker or a native
+//! dialog is `async` and runs its blocking body on `tauri::async_runtime::spawn_blocking`, so
+//! the WebView/UI thread never waits on SQLite, file IO, the Python worker or a slow flush.
 
+use crate::audio_capture::{AudioLevelReport, CaptureHandle, CaptureSource, ChunkSink, PcmChunk};
 use crate::audio_import::{self, ImportOptions, ImportResult};
 use crate::exporter::{
-    default_export_filename, render_export, write_export, ExportOptions, ExportPreview,
-    ExportWriteResult,
+    render_export, suggested_export_filename, write_export, ExportGuard, ExportOptions,
+    ExportPreview, ExportWriteResult,
 };
+use crate::session_audio::{self, SessionAudio};
 use crate::local_summary::extractive_summary;
 use crate::model_manager::{
     self, EnvironmentPrecheck, HttpDownloader, ModelDownloader, ModelManager, ModelStatus, PrecheckInputs,
@@ -27,18 +36,40 @@ use crate::settings;
 use crate::storage::LocalStore;
 use crate::sync_outbox::{self, OutboxEntry};
 use crate::worker_bridge::{TranscribeParams, WorkerBridge, WorkerConfig, WorkerHealth, WorkerStatus};
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
+
+/// Track id used for live microphone chunks.
+pub const MIC_TRACK_ID: &str = "mic";
 
 pub struct AppState {
-    pub store: Mutex<LocalStore>,
+    /// Shared with the audio capture thread, which persists chunks while recording.
+    pub store: Arc<Mutex<LocalStore>>,
     pub recorder: Mutex<RecordingController>,
     pub worker: Mutex<WorkerBridge>,
     /// Model catalog/downloads. Independent of `recorder`/`store` locks: a stuck or failed
     /// download can never block recording (SPEC-01 §4).
     pub models: Arc<ModelManager>,
+    /// Live microphone capture of the active recording (None when idle or capture disabled).
+    pub capture: Mutex<Option<CaptureHandle>>,
+    /// Sessions with a `transcribe_session` in progress (duplicate-run guard).
+    pub(crate) transcribing: Mutex<HashSet<String>>,
+}
+
+/// Removes the session from the in-progress set when the transcription ends (any path).
+struct TranscribeGuard<'a> {
+    set: &'a Mutex<HashSet<String>>,
+    session_id: String,
+}
+
+impl Drop for TranscribeGuard<'_> {
+    fn drop(&mut self) {
+        lock(self.set).remove(&self.session_id);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,31 +119,97 @@ impl AppState {
             worker.env.push(("LECTRA_MODELS_DIR".into(), models_dir.to_string_lossy().into_owned()));
         }
         Self {
-            store: Mutex::new(store),
+            store: Arc::new(Mutex::new(store)),
             recorder: Mutex::new(recorder),
             worker: Mutex::new(WorkerBridge::new(worker)),
             models: ModelManager::new(models_dir, downloader),
+            capture: Mutex::new(None),
+            transcribing: Mutex::new(HashSet::new()),
         }
     }
 
     // ------------------------------------------------------------------ recording
 
+    /// Start a session WITHOUT live audio capture (chunks arrive through
+    /// `append_recording_chunk`). Used by headless tests and `capture_audio: false`.
     pub fn start_manual_recording(
         &self,
         title: &str,
         course_id: Option<String>,
         tags: Vec<String>,
     ) -> Result<SessionMetadata, String> {
+        self.start_recording(title, course_id, tags, None)
+    }
+
+    /// Start a manual recording. With `capture = Some(source)` live audio is captured and
+    /// persisted as 30 s 16 kHz mono WAV chunks. If capture cannot start (no input device,
+    /// microphone permission denied) the half-created session is removed and a clear error is
+    /// returned: the app never pretends to record without audio.
+    pub fn start_recording(
+        &self,
+        title: &str,
+        course_id: Option<String>,
+        tags: Vec<String>,
+        capture: Option<CaptureSource>,
+    ) -> Result<SessionMetadata, String> {
         let mut rec = lock(&self.recorder);
         if *rec.state() != RecordingState::Idle {
             return Err(format!("cannot start: recorder is {:?}", rec.state()));
         }
-        let store = lock(&self.store);
-        let session = store
+        let session = lock(&self.store)
             .create_session(title, SessionSource::Manual, course_id, tags, RecordingState::Recording)
             .map_err(err)?;
-        rec.start_manual(session.session_id.clone()).map_err(err)?;
+        if let Some(source) = capture {
+            let sink = self.chunk_sink(session.session_id.clone());
+            match CaptureHandle::start(source, sink) {
+                Ok(handle) => *lock(&self.capture) = Some(handle),
+                Err(e) => {
+                    let _ = lock(&self.store).delete_session(&session.session_id, DeleteMode::Hard);
+                    return Err(format!("録音を開始できませんでした / could not start audio capture: {}", err(e)));
+                }
+            }
+        }
+        if let Err(e) = rec.start_manual(session.session_id.clone()) {
+            if let Some(mut h) = lock(&self.capture).take() {
+                let _ = h.stop();
+            }
+            return Err(err(e));
+        }
         Ok(session)
+    }
+
+    /// Persist captured chunks into the active session (runs on the capture thread).
+    fn chunk_sink(&self, session_id: String) -> ChunkSink {
+        let store = Arc::clone(&self.store);
+        Arc::new(move |c: PcmChunk| {
+            lock(&store)
+                .persist_audio_chunk(
+                    &session_id,
+                    MIC_TRACK_ID,
+                    c.start_ms,
+                    c.end_ms,
+                    c.sample_rate as i32,
+                    c.channels as i32,
+                    c.gap_before_ms,
+                    "audio/wav",
+                    "wav",
+                    &c.wav_bytes,
+                )
+                .map(|_| ())
+                .map_err(err)
+        })
+    }
+
+    /// Feed samples into an active capture (synthetic source in tests; harmless otherwise).
+    pub fn push_capture_samples(&self, interleaved: &[f32], sample_rate: u32, channels: u16) -> Result<(), String> {
+        match lock(&self.capture).as_ref() {
+            Some(c) => c.push_samples(interleaved, sample_rate, channels),
+            None => Err("no live capture is running".into()),
+        }
+    }
+
+    pub fn audio_level(&self) -> AudioLevelReport {
+        lock(&self.capture).as_ref().map(CaptureHandle::level).unwrap_or_default()
     }
 
     fn active_session(rec: &RecordingController) -> Result<String, String> {
@@ -121,10 +218,15 @@ impl AppState {
             .ok_or_else(|| "no active recording session".to_string())
     }
 
+    /// recording -> paused. Buffered audio is flushed to disk first (never lost on pause).
+    /// A flush failure is surfaced through `get_audio_level().error` and `stop_recording`.
     pub fn pause_recording(&self) -> Result<RecordingState, String> {
         let mut rec = lock(&self.recorder);
         let sid = Self::active_session(&rec)?;
         rec.pause().map_err(err)?;
+        if let Some(c) = lock(&self.capture).as_ref() {
+            let _ = c.pause(); // store lock is NOT held here (capture thread needs it)
+        }
         let store = lock(&self.store);
         store.set_recording_state(&sid, RecordingState::Paused).map_err(err)?;
         Ok(rec.state().clone())
@@ -134,6 +236,9 @@ impl AppState {
         let mut rec = lock(&self.recorder);
         let sid = Self::active_session(&rec)?;
         rec.resume().map_err(err)?;
+        if let Some(c) = lock(&self.capture).as_ref() {
+            c.resume()?;
+        }
         let store = lock(&self.store);
         store.set_recording_state(&sid, RecordingState::Recording).map_err(err)?;
         Ok(rec.state().clone())
@@ -168,15 +273,28 @@ impl AppState {
             .map_err(err)
     }
 
+    /// Stop: the live capture is flushed (the last partial chunk is ALWAYS persisted and
+    /// `duration_ms` updated) before the session is finalized.
     pub fn stop_recording(&self) -> Result<RecordingState, String> {
         let mut rec = lock(&self.recorder);
         let sid = rec.active_session_id().map(str::to_string);
+        if !matches!(rec.state(), RecordingState::Recording | RecordingState::Paused) {
+            return Err(format!("cannot stop: recorder is {:?}", rec.state()));
+        }
+        let capture_result = lock(&self.capture).take().map(|mut c| c.stop());
         rec.finalize().map_err(err)?;
         if let Some(sid) = sid {
             let store = lock(&self.store);
             store.set_recording_state(&sid, RecordingState::Finalized).map_err(err)?;
         }
-        Ok(rec.state().clone())
+        match capture_result {
+            Some(Err(e)) => Err(format!("recording stopped, but the final audio could not be saved: {}", err(e))),
+            Some(Ok(stats)) if stats.last_error.is_some() => Err(format!(
+                "recording stopped; some audio chunks could not be saved: {}",
+                err(stats.last_error.unwrap_or_default())
+            )),
+            _ => Ok(rec.state().clone()),
+        }
     }
 
     pub fn recording_state(&self) -> RecordingState {
@@ -200,6 +318,21 @@ impl AppState {
 
     pub fn update_session_metadata(&self, session_id: &str, patch: &SessionMetadataPatch) -> Result<SessionMetadata, String> {
         lock(&self.store).update_session_metadata(session_id, patch).map_err(err)
+    }
+
+    /// Playable audio for a session (assembled WAV for recordings, original/converted file for
+    /// imports). File IO happens without holding the store lock.
+    pub fn read_session_audio(&self, session_id: &str) -> Result<SessionAudio, String> {
+        let (chunks, session_dir, tmp_dir) = {
+            let store = lock(&self.store);
+            store.get_session(session_id).map_err(err)?;
+            (
+                store.list_audio_chunks(session_id).map_err(err)?,
+                store.session_dir(session_id),
+                store.data_dir().join("tmp"),
+            )
+        };
+        session_audio::assemble(&chunks, &session_dir, &tmp_dir).map_err(err)
     }
 
     pub fn delete_session(&self, session_id: &str, mode: DeleteMode) -> Result<DeletionReport, String> {
@@ -240,6 +373,11 @@ impl AppState {
         language: &str,
         allow_fallback: bool,
     ) -> Result<TranscribeOutcome, String> {
+        // Duplicate concurrent runs for the same session would race on the same job row.
+        if !lock(&self.transcribing).insert(session_id.to_string()) {
+            return Err("transcription is already running for this session".into());
+        }
+        let _guard = TranscribeGuard { set: &self.transcribing, session_id: session_id.to_string() };
         let (chunks, session_dir, job, has_current) = {
             let store = lock(&self.store);
             let session = store.get_session(session_id).map_err(err)?;
@@ -263,9 +401,9 @@ impl AppState {
         let mut adapter = serde_json::Value::Null;
         let mut runtime = None;
         let mut model_revision = None;
+        let mut reported_model_id: Option<String> = None;
         let mut failure: Option<String> = None;
         {
-            let mut worker = lock(&self.worker);
             for chunk in &chunks {
                 let params = TranscribeParams {
                     session_id: session_id.to_string(),
@@ -276,10 +414,13 @@ impl AppState {
                     chunk_offset_ms: chunk.start_ms,
                     allow_fallback,
                 };
-                match worker.transcribe(&params) {
+                // The worker lock is held per request only.
+                let result = lock(&self.worker).transcribe(&params);
+                match result {
                     Ok(out) => {
                         runtime = out.revision.runtime.clone();
                         model_revision = out.revision.model_revision.clone();
+                        reported_model_id = out.revision.model_id.clone();
                         adapter = out.adapter;
                         segments.extend(out.revision.segments);
                     }
@@ -297,13 +438,26 @@ impl AppState {
             return Ok(TranscribeOutcome { job, revision: None, set_as_current: false, adapter });
         }
         segments.sort_by_key(|s| s.start_ms);
+        // Honest provenance (M9): record the model that actually ran. When the worker fell back
+        // to its stub adapter, the adapter metadata names it.
+        let used_fallback = adapter.get("fallback").and_then(serde_json::Value::as_bool) == Some(true);
+        let actual_model_id = if used_fallback {
+            adapter
+                .get("selected")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .or(runtime.clone())
+                .unwrap_or_else(|| "local-fallback".into())
+        } else {
+            reported_model_id.unwrap_or_else(|| model_id.to_string())
+        };
         let revision = TranscriptRevision {
             revision_id: uuid::Uuid::new_v4().to_string(),
             session_id: session_id.to_string(),
             parent_revision_id: None,
             created_at: chrono::Utc::now().to_rfc3339(),
             origin: TranscriptOrigin::Asr,
-            model_id: Some(model_id.to_string()),
+            model_id: Some(actual_model_id),
             model_revision,
             runtime,
             transcript_mode: TranscriptMode::Verbatim,
@@ -386,14 +540,20 @@ impl AppState {
         dest_path: Option<&str>,
         allow_overwrite: bool,
     ) -> Result<ExportWriteResult, String> {
-        let store = lock(&self.store);
-        let (session, preview) = Self::render_for_session(&store, session_id, options)?;
+        let (session, preview, data_dir) = {
+            let store = lock(&self.store);
+            let (session, preview) = Self::render_for_session(&store, session_id, options)?;
+            (session, preview, store.data_dir().to_path_buf())
+        };
+        let exports_dir = data_dir.join("exports");
         let dest = match dest_path {
             Some(p) if !p.trim().is_empty() => PathBuf::from(p),
-            _ => store.data_dir().join("exports").join(default_export_filename(&session, &options.format)),
+            _ => exports_dir.join(suggested_export_filename(&session, options)),
         };
-        let protected = store.data_dir().join("recordings");
-        write_export(&preview, &dest, allow_overwrite, Some(&protected)).map_err(err)
+        // M4: the whole data dir (DB, recordings, models, settings) is protected; only
+        // `<data_dir>/exports/` may receive exports.
+        let guard = ExportGuard { protected_root: &data_dir, allowed_subdir: Some(&exports_dir) };
+        write_export(&preview, &dest, allow_overwrite, Some(&guard)).map_err(err)
     }
 
     // ------------------------------------------------------------------ settings
@@ -436,7 +596,10 @@ impl AppState {
     pub fn environment_precheck(&self, check_ollama: bool) -> EnvironmentPrecheck {
         let zoom_sdk_available = lock(&self.recorder).sdk_available();
         let data_dir = self.data_dir();
-        let worker = lock(&self.worker).call("health", serde_json::json!({})).map_err(err);
+        let worker = {
+            let mut w = lock(&self.worker);
+            w.call("health", serde_json::json!({})).map_err(err)
+        };
         model_manager::run_environment_precheck(PrecheckInputs {
             data_dir: &data_dir,
             models: &self.models,
@@ -484,41 +647,69 @@ impl AppState {
 }
 
 // ====================================================================== Tauri commands
+//
+// Every command that can block (locks, SQLite, disk, worker IPC, dialogs) is `async` and runs
+// its body through `blocking`, i.e. on `tauri::async_runtime::spawn_blocking` (Audit B3).
 
-#[tauri::command]
-pub fn list_sessions(state: State<'_, AppState>) -> Result<Vec<SessionMetadata>, String> {
-    lock(&state.store).list_sessions().map_err(err)
+/// Run `f(&AppState)` on the blocking thread pool, never on the UI thread.
+async fn blocking<T, F>(app: AppHandle, f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&AppState) -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        f(&state)
+    })
+    .await
+    .map_err(|e| format!("background task failed: {}", e))?
 }
 
 #[tauri::command]
-pub fn list_courses(state: State<'_, AppState>) -> Result<Vec<Course>, String> {
-    lock(&state.store).list_courses().map_err(err)
+pub async fn list_sessions(app: AppHandle) -> Result<Vec<SessionMetadata>, String> {
+    blocking(app, |s| lock(&s.store).list_sessions().map_err(err)).await
 }
 
 #[tauri::command]
-pub fn create_course(state: State<'_, AppState>, name: String, code: Option<String>, tags: Vec<String>) -> Result<Course, String> {
-    lock(&state.store).create_course(&name, code.as_deref(), tags).map_err(err)
+pub async fn list_courses(app: AppHandle) -> Result<Vec<Course>, String> {
+    blocking(app, |s| lock(&s.store).list_courses().map_err(err)).await
 }
 
 #[tauri::command]
-pub fn start_manual_recording(state: State<'_, AppState>, title: String, course_id: Option<String>, tags: Vec<String>) -> Result<SessionMetadata, String> {
-    state.start_manual_recording(&title, course_id, tags)
+pub async fn create_course(app: AppHandle, name: String, code: Option<String>, tags: Option<Vec<String>>) -> Result<Course, String> {
+    blocking(app, move |s| lock(&s.store).create_course(&name, code.as_deref(), tags.unwrap_or_default()).map_err(err)).await
+}
+
+/// `capture_audio` defaults to `true`: the default input device is opened and live audio is
+/// recorded. If no input device is available or microphone permission is denied, an error is
+/// returned and no session is left behind. Pass `capture_audio: false` to create a session that
+/// only receives chunks through `append_recording_chunk`.
+#[tauri::command]
+pub async fn start_manual_recording(
+    app: AppHandle,
+    title: String,
+    course_id: Option<String>,
+    tags: Option<Vec<String>>,
+    capture_audio: Option<bool>,
+) -> Result<SessionMetadata, String> {
+    let capture = if capture_audio == Some(false) { None } else { Some(CaptureSource::DefaultInput) };
+    blocking(app, move |s| s.start_recording(&title, course_id, tags.unwrap_or_default(), capture)).await
 }
 
 #[tauri::command]
-pub fn pause_recording(state: State<'_, AppState>) -> Result<RecordingState, String> {
-    state.pause_recording()
+pub async fn pause_recording(app: AppHandle) -> Result<RecordingState, String> {
+    blocking(app, |s| s.pause_recording()).await
 }
 
 #[tauri::command]
-pub fn resume_recording(state: State<'_, AppState>) -> Result<RecordingState, String> {
-    state.resume_recording()
+pub async fn resume_recording(app: AppHandle) -> Result<RecordingState, String> {
+    blocking(app, |s| s.resume_recording()).await
 }
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn append_recording_chunk(
-    state: State<'_, AppState>,
+pub async fn append_recording_chunk(
+    app: AppHandle,
     track_id: String,
     start_ms: i64,
     end_ms: i64,
@@ -529,140 +720,199 @@ pub fn append_recording_chunk(
     ext: Option<String>,
     bytes: Vec<u8>,
 ) -> Result<AudioChunk, String> {
-    state.append_recording_chunk(
-        &track_id,
-        start_ms,
-        end_ms,
-        sample_rate,
-        channels,
-        gap_before_ms.unwrap_or(0),
-        mime_type.as_deref().unwrap_or("audio/wav"),
-        ext.as_deref().unwrap_or("wav"),
-        &bytes,
-    )
+    blocking(app, move |s| {
+        s.append_recording_chunk(
+            &track_id,
+            start_ms,
+            end_ms,
+            sample_rate,
+            channels,
+            gap_before_ms.unwrap_or(0),
+            mime_type.as_deref().unwrap_or("audio/wav"),
+            ext.as_deref().unwrap_or("wav"),
+            &bytes,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn stop_recording(state: State<'_, AppState>) -> Result<RecordingState, String> {
-    state.stop_recording()
+pub async fn stop_recording(app: AppHandle) -> Result<RecordingState, String> {
+    blocking(app, |s| s.stop_recording()).await
 }
 
 #[tauri::command]
-pub fn get_recording_state(state: State<'_, AppState>) -> Result<RecordingState, String> {
-    Ok(state.recording_state())
+pub async fn get_recording_state(app: AppHandle) -> Result<RecordingState, String> {
+    blocking(app, |s| Ok(s.recording_state())).await
+}
+
+/// Live input level history for the meter: 8 values in 0.0..=1.0 (oldest first, dB-scaled
+/// RMS of ~50 ms windows). All zeros when not capturing or paused.
+#[tauri::command]
+pub async fn get_audio_level(app: AppHandle) -> Result<Vec<f32>, String> {
+    blocking(app, |s| Ok(s.audio_level().history.to_vec())).await
+}
+
+/// Full meter report (level, history, paused, device name, capture error).
+#[tauri::command]
+pub async fn get_audio_level_report(app: AppHandle) -> Result<AudioLevelReport, String> {
+    blocking(app, |s| Ok(s.audio_level())).await
+}
+
+/// Base64 of a playable WAV for the session: recorded chunks are concatenated into one 16 kHz
+/// mono PCM WAV (gaps filled with silence so transcript timestamps line up); imported files
+/// are converted to WAV with macOS `afconvert` when needed, otherwise returned as-is.
+#[tauri::command]
+pub async fn read_session_audio_wav(app: AppHandle, session_id: String) -> Result<String, String> {
+    blocking(app, move |s| {
+        let audio = s.read_session_audio(&session_id)?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(&audio.bytes))
+    })
+    .await
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionAudioPayload {
+    pub mime_type: String,
+    pub base64: String,
+    pub bytes: usize,
+    pub duration_ms: Option<i64>,
+    pub converted: bool,
+}
+
+/// Same as `read_session_audio_wav` but also reports the real MIME type.
+#[tauri::command]
+pub async fn read_session_audio(app: AppHandle, session_id: String) -> Result<SessionAudioPayload, String> {
+    blocking(app, move |s| {
+        let audio = s.read_session_audio(&session_id)?;
+        Ok(SessionAudioPayload {
+            mime_type: audio.mime_type.clone(),
+            bytes: audio.bytes.len(),
+            duration_ms: audio.duration_ms,
+            converted: audio.converted,
+            base64: base64::engine::general_purpose::STANDARD.encode(&audio.bytes),
+        })
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn import_audio_file(state: State<'_, AppState>, path: String, options: Option<ImportOptions>) -> Result<ImportResult, String> {
-    state.import_audio_file(&path, &options.unwrap_or_default())
+pub async fn import_audio_file(app: AppHandle, path: String, options: Option<ImportOptions>) -> Result<ImportResult, String> {
+    blocking(app, move |s| s.import_audio_file(&path, &options.unwrap_or_default())).await
 }
 
 #[tauri::command]
-pub fn update_session_policy(state: State<'_, AppState>, session_id: String, policy: SessionPolicy) -> Result<SessionMetadata, String> {
-    state.update_session_policy(&session_id, policy)
+pub async fn update_session_policy(app: AppHandle, session_id: String, policy: SessionPolicy) -> Result<SessionMetadata, String> {
+    blocking(app, move |s| s.update_session_policy(&session_id, policy)).await
 }
 
 #[tauri::command]
-pub fn update_session_metadata(state: State<'_, AppState>, session_id: String, patch: SessionMetadataPatch) -> Result<SessionMetadata, String> {
-    state.update_session_metadata(&session_id, &patch)
+pub async fn update_session_metadata(app: AppHandle, session_id: String, patch: SessionMetadataPatch) -> Result<SessionMetadata, String> {
+    blocking(app, move |s| s.update_session_metadata(&session_id, &patch)).await
 }
 
 #[tauri::command]
-pub fn delete_session(state: State<'_, AppState>, session_id: String, mode: DeleteMode) -> Result<DeletionReport, String> {
-    state.delete_session(&session_id, mode)
+pub async fn delete_session(app: AppHandle, session_id: String, mode: DeleteMode) -> Result<DeletionReport, String> {
+    blocking(app, move |s| s.delete_session(&session_id, mode)).await
 }
 
 #[tauri::command]
-pub fn get_transcript_revision(state: State<'_, AppState>, revision_id: String) -> Result<TranscriptRevision, String> {
-    lock(&state.store).get_transcript_revision(&revision_id).map_err(err)
+pub async fn get_transcript_revision(app: AppHandle, revision_id: String) -> Result<TranscriptRevision, String> {
+    blocking(app, move |s| lock(&s.store).get_transcript_revision(&revision_id).map_err(err)).await
 }
 
 #[tauri::command]
-pub fn list_revisions(state: State<'_, AppState>, session_id: String) -> Result<Vec<RevisionInfo>, String> {
-    state.list_revisions(&session_id)
+pub async fn list_revisions(app: AppHandle, session_id: String) -> Result<Vec<RevisionInfo>, String> {
+    blocking(app, move |s| s.list_revisions(&session_id)).await
 }
 
 #[tauri::command]
-pub fn save_manual_edit(state: State<'_, AppState>, session_id: String, base_revision_id: Option<String>, edits: Vec<SegmentEdit>) -> Result<TranscriptRevision, String> {
-    state.save_manual_edit(&session_id, base_revision_id.as_deref(), &edits)
+pub async fn save_manual_edit(app: AppHandle, session_id: String, base_revision_id: Option<String>, edits: Vec<SegmentEdit>) -> Result<TranscriptRevision, String> {
+    blocking(app, move |s| s.save_manual_edit(&session_id, base_revision_id.as_deref(), &edits)).await
 }
 
 #[tauri::command]
-pub fn restore_transcript_revision(state: State<'_, AppState>, session_id: String, revision_id: String) -> Result<(), String> {
-    state.restore_transcript_revision(&session_id, &revision_id)
+pub async fn restore_transcript_revision(app: AppHandle, session_id: String, revision_id: String) -> Result<(), String> {
+    blocking(app, move |s| s.restore_transcript_revision(&session_id, &revision_id)).await
 }
 
 #[tauri::command]
-pub fn transcribe_session(state: State<'_, AppState>, session_id: String, model_id: Option<String>, language: Option<String>, allow_fallback: Option<bool>) -> Result<TranscribeOutcome, String> {
-    let default_model = state.get_app_settings().map(|s| s.asr_model_id).unwrap_or_else(|_| "cohere-transcribe-2.0".into());
-    state.transcribe_session(
-        &session_id,
-        model_id.as_deref().unwrap_or(&default_model),
-        language.as_deref().unwrap_or("auto"),
-        allow_fallback.unwrap_or(false),
-    )
+pub async fn transcribe_session(app: AppHandle, session_id: String, model_id: Option<String>, language: Option<String>, allow_fallback: Option<bool>) -> Result<TranscribeOutcome, String> {
+    blocking(app, move |s| {
+        let default_model = s.get_app_settings().map(|st| st.asr_model_id).unwrap_or_else(|_| "cohere-transcribe-2.0".into());
+        s.transcribe_session(
+            &session_id,
+            model_id.as_deref().unwrap_or(&default_model),
+            language.as_deref().unwrap_or("auto"),
+            allow_fallback.unwrap_or(false),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_summaries(state: State<'_, AppState>, session_id: String) -> Result<Vec<Summary>, String> {
-    lock(&state.store).list_summaries(&session_id).map_err(err)
+pub async fn list_summaries(app: AppHandle, session_id: String) -> Result<Vec<Summary>, String> {
+    blocking(app, move |s| lock(&s.store).list_summaries(&session_id).map_err(err)).await
 }
 
 #[tauri::command]
-pub fn create_local_summary(state: State<'_, AppState>, session_id: String, template_id: Option<String>, use_worker: Option<bool>) -> Result<SummaryOutcome, String> {
-    state.create_local_summary(&session_id, template_id.as_deref().unwrap_or("lecture_summary"), use_worker.unwrap_or(true))
+pub async fn create_local_summary(app: AppHandle, session_id: String, template_id: Option<String>, use_worker: Option<bool>) -> Result<SummaryOutcome, String> {
+    blocking(app, move |s| s.create_local_summary(&session_id, template_id.as_deref().unwrap_or("lecture_summary"), use_worker.unwrap_or(true))).await
 }
 
 #[tauri::command]
-pub fn search_fulltext(state: State<'_, AppState>, query: String, limit: Option<usize>) -> Result<Vec<SearchHit>, String> {
-    lock(&state.store).search_fulltext(&query, limit.unwrap_or(20)).map_err(err)
+pub async fn search_fulltext(app: AppHandle, query: String, limit: Option<usize>) -> Result<Vec<SearchHit>, String> {
+    blocking(app, move |s| lock(&s.store).search_fulltext(&query, limit.unwrap_or(20).min(500)).map_err(err)).await
 }
 
 #[tauri::command]
-pub fn list_jobs(state: State<'_, AppState>) -> Result<Vec<Job>, String> {
-    lock(&state.store).list_jobs().map_err(err)
+pub async fn list_jobs(app: AppHandle) -> Result<Vec<Job>, String> {
+    blocking(app, |s| lock(&s.store).list_jobs().map_err(err)).await
 }
 
 #[tauri::command]
-pub fn enqueue_local_job(state: State<'_, AppState>, idempotency_key: String, session_id: String, kind: JobKind, input_revision_id: Option<String>) -> Result<Job, String> {
-    lock(&state.store)
-        .enqueue_job(&idempotency_key, &session_id, kind, input_revision_id, ExecutionTarget::Local)
-        .map_err(err)
+pub async fn enqueue_local_job(app: AppHandle, idempotency_key: String, session_id: String, kind: JobKind, input_revision_id: Option<String>) -> Result<Job, String> {
+    blocking(app, move |s| {
+        lock(&s.store)
+            .enqueue_job(&idempotency_key, &session_id, kind, input_revision_id, ExecutionTarget::Local)
+            .map_err(err)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn preview_export(state: State<'_, AppState>, session_id: String, options: ExportOptions) -> Result<ExportPreview, String> {
-    state.preview_export(&session_id, &options)
+pub async fn preview_export(app: AppHandle, session_id: String, options: ExportOptions) -> Result<ExportPreview, String> {
+    blocking(app, move |s| s.preview_export(&session_id, &options)).await
 }
 
 #[tauri::command]
-pub fn write_export_file(state: State<'_, AppState>, session_id: String, options: ExportOptions, dest_path: Option<String>, allow_overwrite: Option<bool>) -> Result<ExportWriteResult, String> {
-    state.write_export_file(&session_id, &options, dest_path.as_deref(), allow_overwrite.unwrap_or(false))
+pub async fn write_export_file(app: AppHandle, session_id: String, options: ExportOptions, dest_path: Option<String>, allow_overwrite: Option<bool>) -> Result<ExportWriteResult, String> {
+    blocking(app, move |s| s.write_export_file(&session_id, &options, dest_path.as_deref(), allow_overwrite.unwrap_or(false))).await
 }
 
 #[tauri::command]
-pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
-    state.get_app_settings()
+pub async fn get_app_settings(app: AppHandle) -> Result<AppSettings, String> {
+    blocking(app, |s| s.get_app_settings()).await
 }
 
 #[tauri::command]
-pub fn save_app_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<AppSettings, String> {
-    state.save_app_settings(&settings)
+pub async fn save_app_settings(app: AppHandle, settings: AppSettings) -> Result<AppSettings, String> {
+    blocking(app, move |s| s.save_app_settings(&settings)).await
 }
 
 #[tauri::command]
-pub fn list_sync_outbox(state: State<'_, AppState>, session_id: Option<String>) -> Result<Vec<OutboxEntry>, String> {
-    sync_outbox::list_entries(&lock(&state.store), session_id.as_deref()).map_err(err)
+pub async fn list_sync_outbox(app: AppHandle, session_id: Option<String>) -> Result<Vec<OutboxEntry>, String> {
+    blocking(app, move |s| sync_outbox::list_entries(&lock(&s.store), session_id.as_deref()).map_err(err)).await
 }
 
 #[tauri::command]
-pub fn resolve_sync_conflict(state: State<'_, AppState>, outbox_id: String, resolution: sync_outbox::ConflictResolution) -> Result<OutboxEntry, String> {
-    sync_outbox::resolve_conflict(&lock(&state.store), &outbox_id, resolution).map_err(err)
+pub async fn resolve_sync_conflict(app: AppHandle, outbox_id: String, resolution: sync_outbox::ConflictResolution) -> Result<OutboxEntry, String> {
+    blocking(app, move |s| sync_outbox::resolve_conflict(&lock(&s.store), &outbox_id, resolution).map_err(err)).await
 }
 
 #[tauri::command]
-pub fn switch_sync_owner(state: State<'_, AppState>, binding_id: String, owner: sync_outbox::SyncOwner) -> Result<sync_outbox::OwnerSwitchReport, String> {
-    sync_outbox::switch_sync_owner(&lock(&state.store), &binding_id, owner).map_err(err)
+pub async fn switch_sync_owner(app: AppHandle, binding_id: String, owner: sync_outbox::SyncOwner) -> Result<sync_outbox::OwnerSwitchReport, String> {
+    blocking(app, move |s| sync_outbox::switch_sync_owner(&lock(&s.store), &binding_id, owner).map_err(err)).await
 }
 
 #[tauri::command]
@@ -672,64 +922,97 @@ pub fn evaluate_server_capabilities(capabilities: sync_outbox::ServerCapabilitie
 }
 
 #[tauri::command]
-pub fn worker_status(state: State<'_, AppState>) -> WorkerStatus {
-    state.worker_status()
+pub async fn worker_status(app: AppHandle) -> Result<WorkerStatus, String> {
+    blocking(app, |s| Ok(s.worker_status())).await
 }
 
 #[tauri::command]
-pub fn worker_health(state: State<'_, AppState>) -> Result<WorkerHealth, String> {
-    state.worker_health()
+pub async fn worker_health(app: AppHandle) -> Result<WorkerHealth, String> {
+    blocking(app, |s| s.worker_health()).await
 }
 
 #[tauri::command]
-pub fn worker_reset(state: State<'_, AppState>) -> WorkerStatus {
-    state.worker_reset()
+pub async fn worker_reset(app: AppHandle) -> Result<WorkerStatus, String> {
+    blocking(app, |s| Ok(s.worker_reset())).await
 }
 
 // ---------------------------------------------------------------- onboarding / model manager
-// Potentially slow commands are `async` so they run off the main (UI) thread.
 
 #[tauri::command]
-pub async fn get_environment_precheck(state: State<'_, AppState>) -> Result<EnvironmentPrecheck, String> {
-    Ok(state.environment_precheck(true))
+pub async fn get_environment_precheck(app: AppHandle) -> Result<EnvironmentPrecheck, String> {
+    blocking(app, |s| Ok(s.environment_precheck(true))).await
 }
 
 #[tauri::command]
-pub fn list_models(state: State<'_, AppState>) -> Vec<ModelStatus> {
-    state.list_models()
+pub async fn list_models(app: AppHandle) -> Result<Vec<ModelStatus>, String> {
+    blocking(app, |s| Ok(s.list_models())).await
 }
 
 #[tauri::command]
-pub fn start_model_download(state: State<'_, AppState>, model_id: String, source_url: Option<String>, expected_sha256: Option<String>) -> Result<ModelStatus, String> {
-    state.start_model_download(&model_id, source_url.as_deref(), expected_sha256.as_deref())
+pub async fn start_model_download(app: AppHandle, model_id: String, source_url: Option<String>, expected_sha256: Option<String>) -> Result<ModelStatus, String> {
+    blocking(app, move |s| s.start_model_download(&model_id, source_url.as_deref(), expected_sha256.as_deref())).await
 }
 
 #[tauri::command]
 pub fn get_model_download_status(state: State<'_, AppState>, model_id: String) -> Result<ModelStatus, String> {
+    // Only touches the model manager's own short-lived lock (polled frequently).
     state.model_status(&model_id)
 }
 
 #[tauri::command]
-pub async fn cancel_model_download(state: State<'_, AppState>, model_id: String) -> Result<ModelStatus, String> {
-    state.cancel_model_download(&model_id)
+pub async fn cancel_model_download(app: AppHandle, model_id: String) -> Result<ModelStatus, String> {
+    blocking(app, move |s| s.cancel_model_download(&model_id)).await
 }
 
 #[tauri::command]
-pub async fn verify_model(state: State<'_, AppState>, model_id: String) -> Result<ModelStatus, String> {
-    state.verify_model(&model_id)
+pub async fn verify_model(app: AppHandle, model_id: String) -> Result<ModelStatus, String> {
+    blocking(app, move |s| s.verify_model(&model_id)).await
 }
 
 #[tauri::command]
-pub async fn delete_model(state: State<'_, AppState>, model_id: String) -> Result<ModelStatus, String> {
-    state.delete_model(&model_id)
+pub async fn delete_model(app: AppHandle, model_id: String) -> Result<ModelStatus, String> {
+    blocking(app, move |s| s.delete_model(&model_id)).await
 }
 
 #[tauri::command]
-pub async fn run_model_self_test(state: State<'_, AppState>, model_id: String) -> Result<SelfTestReport, String> {
-    state.run_model_self_test(&model_id)
+pub async fn run_model_self_test(app: AppHandle, model_id: String) -> Result<SelfTestReport, String> {
+    blocking(app, move |s| s.run_model_self_test(&model_id)).await
 }
 
 #[tauri::command]
-pub fn complete_onboarding(state: State<'_, AppState>) -> Result<AppSettings, String> {
-    state.complete_onboarding()
+pub async fn complete_onboarding(app: AppHandle) -> Result<AppSettings, String> {
+    blocking(app, |s| s.complete_onboarding()).await
+}
+
+// ---------------------------------------------------------------- native file dialogs (rfd)
+
+/// Native "open audio file" dialog (wav/flac/mp3/m4a). `None` when the user cancels.
+#[tauri::command]
+pub async fn pick_audio_file() -> Result<Option<String>, String> {
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("音声ファイルを選択 / Choose an audio file")
+        .add_filter("Audio (wav, flac, mp3, m4a)", &["wav", "wave", "flac", "mp3", "m4a", "mp4", "aac"])
+        .pick_file()
+        .await;
+    Ok(picked.map(|f| f.path().to_string_lossy().into_owned()))
+}
+
+/// Native "save export as" dialog pre-filled with `default_name`. `None` when cancelled.
+#[tauri::command]
+pub async fn pick_export_path(default_name: String) -> Result<Option<String>, String> {
+    let name = crate::exporter::sanitize_file_name(&default_name);
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .set_title("書き出し先を選択 / Export to")
+        .set_file_name(&name);
+    if let Some(ext) = std::path::Path::new(&name).extension().and_then(|e| e.to_str()) {
+        dialog = dialog.add_filter(ext.to_ascii_uppercase(), &[ext]);
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let docs = PathBuf::from(home).join("Documents");
+        if docs.is_dir() {
+            dialog = dialog.set_directory(docs);
+        }
+    }
+    let picked = dialog.save_file().await;
+    Ok(picked.map(|f| f.path().to_string_lossy().into_owned()))
 }

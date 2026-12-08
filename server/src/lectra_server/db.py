@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import Request
-from sqlalchemy import Column, Integer, MetaData, Table, create_engine, event, select, text
+from sqlalchemy import Column, Integer, MetaData, Table, create_engine, event, inspect, select, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -58,8 +58,14 @@ def initial_schema(connection) -> None:
             ))
 
 
+def add_audit_outcome(connection) -> None:
+    # Fresh databases already have the column because the initial migration uses the current models.
+    if "outcome" not in {column["name"] for column in inspect(connection).get_columns("audit_logs")}:
+        connection.execute(text("ALTER TABLE audit_logs ADD COLUMN outcome VARCHAR(7)"))
+
+
 def migrate(engine: Engine) -> None:
-    migrations = (initial_schema,)
+    migrations = (initial_schema, add_audit_outcome)
     with engine.begin() as connection:
         if connection.dialect.name == "postgresql":
             connection.execute(text("SELECT pg_advisory_xact_lock(546329781)"))
@@ -83,7 +89,7 @@ def session_scope(factory: sessionmaker, *, write: bool = False) -> Iterator[Ses
 
 
 def database(request: Request) -> Iterator[Session]:
-    write = request.method in {"POST", "PUT", "DELETE"} and request.url.path not in {"/v1/search", "/v1/ask"}
+    write = request.method in {"POST", "PUT", "DELETE", "PATCH"} and request.url.path not in {"/v1/search", "/v1/ask"}
     with session_scope(request.app.state.sessions, write=write) as db:
         yield db
 

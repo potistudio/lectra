@@ -50,6 +50,7 @@ fn md_opts(format: &str) -> ExportOptions {
         timestamp_style: "start".into(),
         include_speaker: false,
         use_edited_if_available: true,
+        ..Default::default()
     }
 }
 
@@ -262,7 +263,11 @@ fn sync_outbox_policy_denial_and_no_bulk_send_on_connect() {
     store
         .update_session_policy(&sid, SessionPolicy { server_sync_allowed: true, remote_transcript_allowed: true, ..Default::default() })
         .unwrap();
-    let caps = ServerCapabilities { api_version: "1.2".into(), features: vec!["sync".into(), "remote_asr".into()], ..Default::default() };
+    let caps = ServerCapabilities {
+        api_version: "1.2".into(),
+        features: [("sync".to_string(), true), ("remote_asr".to_string(), true), ("mcp".to_string(), false)].into_iter().collect(),
+        ..Default::default()
+    };
     let conn = so::on_server_connected(&store, "https://lectra.example.ac.jp", &caps, &["sync", "mcp"]).unwrap();
     assert_eq!(conn.enqueued_on_connect, 0);
     assert_eq!(conn.capability_check.enabled_features, vec!["sync".to_string()]);
@@ -832,4 +837,275 @@ fn real_python_worker_schema_compatibility() {
     ));
     let emb = w.embed(&["技術".to_string(), "ガバナンス".to_string()]).unwrap();
     assert_eq!(emb.vectors.len(), 2);
+}
+
+// ---------------------------------------------------------------- B2: capabilities contract parity
+
+#[test]
+fn server_capabilities_contract_matches_server_response() {
+    // Exact shape produced by server/src/lectra_server/main.py `GET /v1/capabilities`.
+    let raw = serde_json::json!({
+        "api_version": "1.0",
+        "schema_version": "1.0.0",
+        "features": {"sync": true, "remote_asr": false, "remote_summarize": true, "search": true, "mcp": false, "drive_sync": false},
+        "models": {"asr": ["x"], "llm": [], "embedding": []},
+        "workers": [{"worker_id": "w1", "status": "online"}],
+        "limits": {"max_audio_chunk_bytes": 26214400u64}
+    });
+    let caps: ServerCapabilities = serde_json::from_value(raw).unwrap();
+    assert_eq!(caps.limits.max_audio_chunk_bytes, 26_214_400);
+    assert!(caps.feature_enabled("sync"));
+    assert!(!caps.feature_enabled("remote_asr"));
+    assert!(!caps.feature_enabled("unknown"));
+    let check = so::evaluate_capabilities(&caps, &["sync", "remote_asr", "search"]);
+    assert!(check.compatible);
+    assert_eq!(check.enabled_features, vec!["sync".to_string(), "search".to_string()]);
+    assert_eq!(check.missing_features, vec!["remote_asr".to_string()]);
+
+    // Round-trip keeps the server shape (map + limits).
+    let back = serde_json::to_value(&caps).unwrap();
+    assert_eq!(back["features"]["sync"], serde_json::json!(true));
+    assert_eq!(back["limits"]["max_audio_chunk_bytes"], serde_json::json!(26_214_400u64));
+
+    // Legacy list form is still accepted.
+    let legacy: ServerCapabilities = serde_json::from_value(serde_json::json!({"api_version": "1.0", "features": ["sync"]})).unwrap();
+    assert!(legacy.feature_enabled("sync"));
+    let minimal: ServerCapabilities = serde_json::from_value(serde_json::json!({"api_version": "1.0"})).unwrap();
+    assert_eq!(minimal.limits.max_audio_chunk_bytes, 0);
+}
+
+// ---------------------------------------------------------------- real-capture pipeline (headless)
+
+#[test]
+fn live_capture_persists_chunks_on_pause_and_stop_and_plays_back() {
+    use crate::audio_capture::{parse_pcm_wav, CaptureSource};
+    let dir = tempdir().unwrap();
+    let state = AppState::new(LocalStore::open(dir.path()).unwrap(), unavailable_worker());
+    let s = state.start_recording("mic", None, vec![], Some(CaptureSource::Synthetic)).unwrap();
+
+    let second = |rate: u32| -> Vec<f32> { (0..rate).map(|i| 0.3 * (i as f32 * 0.05).sin()).collect() };
+    for _ in 0..35 {
+        state.push_capture_samples(&second(48_000), 48_000, 1).unwrap();
+    }
+    assert_eq!(state.pause_recording().unwrap(), RecordingState::Paused);
+    {
+        let store = lock_store(&state);
+        let chunks = store.list_audio_chunks(&s.session_id).unwrap();
+        assert_eq!(chunks.len(), 2, "30 s chunk + flushed 5 s tail on pause");
+        assert!(chunks.iter().all(|c| c.track_id == "mic" && c.sample_rate == 16_000 && c.channels == 1));
+        assert!((store.get_session(&s.session_id).unwrap().duration_ms - 35_000).abs() <= 5);
+    }
+    // Discarded while paused.
+    let _ = state.push_capture_samples(&second(16_000), 16_000, 1);
+    state.resume_recording().unwrap();
+    state.push_capture_samples(&second(16_000), 16_000, 1).unwrap();
+    assert!(state.audio_level().history.iter().all(|l| (0.0..=1.0).contains(l)));
+    assert_eq!(state.stop_recording().unwrap(), RecordingState::Idle);
+
+    let store = lock_store(&state);
+    let session = store.get_session(&s.session_id).unwrap();
+    assert_eq!(session.recording_state, RecordingState::Finalized);
+    assert!((session.duration_ms - 36_000).abs() <= 10, "{}", session.duration_ms);
+    let chunks = store.list_audio_chunks(&s.session_id).unwrap();
+    assert_eq!(chunks.len(), 3);
+    assert!(chunks.iter().all(|c| store.verify_chunk(c).unwrap()));
+    assert_eq!(store.recover_chunks_from_manifest(&s.session_id).unwrap().len(), 3);
+    drop(store);
+
+    let audio = state.read_session_audio(&s.session_id).unwrap();
+    assert_eq!(audio.mime_type, "audio/wav");
+    let pcm = parse_pcm_wav(&audio.bytes).unwrap();
+    assert_eq!((pcm.sample_rate, pcm.channels), (16_000, 1));
+    assert!((audio.duration_ms.unwrap() - 36_000).abs() <= 10);
+    assert_eq!(state.audio_level().history, [0.0; 8], "no capture after stop");
+}
+
+#[test]
+#[ignore = "opens the real default input device (may trigger the macOS microphone prompt); run with --ignored"]
+fn capture_start_failure_leaves_no_session_and_no_fake_recording() {
+    let dir = tempdir().unwrap();
+    let state = AppState::new(LocalStore::open(dir.path()).unwrap(), unavailable_worker());
+    // Without a microphone in CI the default device either works (then we stop it) or fails
+    // with a clear error; in both cases nothing fake is left behind.
+    match state.start_recording("dev", None, vec![], Some(crate::audio_capture::CaptureSource::DefaultInput)) {
+        Ok(_) => {
+            let _ = state.stop_recording();
+        }
+        Err(e) => {
+            assert!(e.contains("could not start audio capture"), "{}", e);
+            assert!(lock_store(&state).list_sessions().unwrap().is_empty());
+            assert_eq!(state.recording_state(), RecordingState::Idle);
+        }
+    }
+}
+
+#[test]
+fn read_session_audio_returns_imported_original_or_wav() {
+    let dir = tempdir().unwrap();
+    let src = tempdir().unwrap();
+    let wav = crate::audio_capture::encode_wav_pcm16(&vec![0i16; 16_000], 16_000, 1);
+    let path = src.path().join("lecture.wav");
+    fs::write(&path, &wav).unwrap();
+    let state = AppState::new(LocalStore::open(dir.path()).unwrap(), unavailable_worker());
+    let imported = state.import_audio_file(&path.to_string_lossy(), &ImportOptions::default()).unwrap();
+    let audio = state.read_session_audio(&imported.session.session_id).unwrap();
+    assert_eq!(audio.bytes, wav);
+    assert_eq!(audio.duration_ms, Some(1_000));
+}
+
+// ---------------------------------------------------------------- M1 / M2
+
+#[test]
+fn chunk_paths_reject_traversal_and_unknown_extensions() {
+    let dir = tempdir().unwrap();
+    let store = LocalStore::open(dir.path()).unwrap();
+    let s = store.create_session("t", SessionSource::Manual, None, vec![], RecordingState::Recording).unwrap();
+    for bad_track in ["../../evil", "a/b", "", "x".repeat(33).as_str(), "trä"] {
+        assert!(store.persist_audio_chunk(&s.session_id, bad_track, 0, 1, 16_000, 1, 0, "audio/wav", "wav", b"x").is_err(), "{}", bad_track);
+    }
+    for bad_ext in ["sh", "wav/../../x", "", "exe"] {
+        assert!(store.persist_audio_chunk(&s.session_id, "mic", 0, 1, 16_000, 1, 0, "audio/wav", bad_ext, b"x").is_err(), "{}", bad_ext);
+    }
+    assert!(store.persist_audio_chunk("../../etc", "mic", 0, 1, 16_000, 1, 0, "audio/wav", "wav", b"x").is_err());
+    assert!(store.list_audio_chunks(&s.session_id).unwrap().is_empty());
+    let ok = store.persist_audio_chunk(&s.session_id, "mic_1-A", 0, 1, 16_000, 1, 0, "audio/wav", "WAV", b"x").unwrap();
+    assert!(ok.relative_path.starts_with("audio/mic_1-A/") && ok.relative_path.ends_with(".wav"));
+    // No stray temp files next to the chunk.
+    let track_dir = store.session_dir(&s.session_id).join("audio/mic_1-A");
+    assert_eq!(fs::read_dir(track_dir).unwrap().count(), 1);
+}
+
+#[test]
+fn transcript_revision_save_is_transactional() {
+    let dir = tempdir().unwrap();
+    let store = LocalStore::open(dir.path()).unwrap();
+    let s = store.create_session("t", SessionSource::Manual, None, vec![], RecordingState::Finalized).unwrap();
+    let chunk = store.persist_audio_chunk(&s.session_id, "remote", 0, 30_000, 16_000, 1, 0, "audio/wav", "wav", b"pcm").unwrap();
+    let mut rev = simulated_asr_revision(&s.session_id, &[chunk.clone(), chunk]);
+    // Duplicate segment id -> second INSERT fails mid-way.
+    rev.segments[1].segment_id = rev.segments[0].segment_id.clone();
+    assert!(store.save_transcript_revision(&rev, true).is_err());
+    assert!(store.list_revisions(&s.session_id).unwrap().is_empty(), "no partial revision row");
+    assert!(store.search_fulltext(&rev.segments[0].verbatim, 5).unwrap().is_empty(), "no orphan FTS rows");
+    assert!(store.get_session(&s.session_id).unwrap().current_revision_id.is_none());
+    let json = store.session_dir(&s.session_id).join("transcript").join(format!("{}.json", rev.revision_id));
+    assert!(!json.exists());
+}
+
+// ---------------------------------------------------------------- M4 + exporter parity
+
+#[test]
+fn exports_cannot_target_any_part_of_the_data_dir_except_exports() {
+    let dir = tempdir().unwrap();
+    let state = AppState::new(LocalStore::open(dir.path()).unwrap(), unavailable_worker());
+    let sid = {
+        let store = lock_store(&state);
+        let s = store.create_session("Lec", SessionSource::Manual, None, vec![], RecordingState::Finalized).unwrap();
+        s.session_id
+    };
+    let opts = md_opts("md");
+    for target in [
+        dir.path().join("archive.sqlite3"),
+        dir.path().join("models").join("x.md"),
+        dir.path().join("new-protected-dir").join("deep").join("x.md"),
+        dir.path().join("exports").join("..").join("archive.md"),
+    ] {
+        let e = state.write_export_file(&sid, &opts, Some(&target.to_string_lossy()), true).unwrap_err();
+        assert!(e.contains("protected"), "{} -> {}", target.display(), e);
+    }
+    assert!(!dir.path().join("new-protected-dir").exists(), "check must run before create_dir_all");
+    let ok = state
+        .write_export_file(&sid, &opts, Some(&dir.path().join("exports").join("sub").join("a.md").to_string_lossy()), false)
+        .unwrap();
+    assert_eq!(ok.bytes, ok.bytes_written);
+}
+
+#[test]
+fn csv_export_filler_and_repetition_removal_and_suggested_filename() {
+    use crate::exporter::{collapse_repetitions, render_export, strip_fillers};
+    assert_eq!(strip_fillers("えーと、今日は えー 技術の話です"), "今日は 技術の話です");
+    assert_eq!(strip_fillers("あのー、うーん そうですね"), "そうですね");
+    assert_eq!(strip_fillers("あの本は um, good"), "あの本は good");
+    assert_eq!(collapse_repetitions("これは、これは重要です"), "これは重要です");
+    assert_eq!(collapse_repetitions("the the point"), "the point");
+    assert_eq!(collapse_repetitions("いろいろ まだまだ"), "いろいろ まだまだ");
+    assert_eq!(collapse_repetitions("theme the"), "theme the");
+
+    let dir = tempdir().unwrap();
+    let store = LocalStore::open(dir.path()).unwrap();
+    let s = store.create_session("Lec: 1", SessionSource::Manual, None, vec![], RecordingState::Finalized).unwrap();
+    let chunk = store.persist_audio_chunk(&s.session_id, "remote", 0, 30_000, 16_000, 1, 0, "audio/wav", "wav", b"pcm").unwrap();
+    let mut rev = simulated_asr_revision(&s.session_id, &[chunk]);
+    rev.segments[0].verbatim = "えーと、=SUM(A1) \"quoted\"".into();
+    let opts = ExportOptions {
+        format: "csv".into(),
+        include_speaker: true,
+        remove_fillers: true,
+        filename_template: Some("{date}_{title}_notes".into()),
+        ..Default::default()
+    };
+    let p = render_export(&s, Some(&rev), &[], &opts);
+    assert!(p.content.starts_with("\u{feff}segment_id,start_ms,end_ms,start,end,speaker,text\r\n"));
+    assert!(p.content.contains("\"'=SUM(A1) \"\"quoted\"\"\""), "{}", p.content);
+    assert!(p.suggested_filename.ends_with("_Lec_ 1_notes.csv"), "{}", p.suggested_filename);
+    assert_eq!(crate::exporter::file_extension("csv"), "csv");
+}
+
+// ---------------------------------------------------------------- B3 / M9 / M7
+
+#[test]
+fn duplicate_transcription_of_same_session_is_rejected() {
+    let dir = tempdir().unwrap();
+    let state = AppState::new(LocalStore::open(dir.path()).unwrap(), unavailable_worker());
+    state.transcribing.lock().unwrap().insert("sess-1".into());
+    let e = state.transcribe_session("sess-1", "m", "auto", false).unwrap_err();
+    assert!(e.contains("already running"), "{}", e);
+}
+
+#[cfg(unix)]
+#[test]
+fn transcription_records_the_model_that_actually_ran() {
+    let dir = tempdir().unwrap();
+    let rev = serde_json::json!({
+        "revision_id": "r", "session_id": "s", "parent_revision_id": null, "created_at": "2026-12-08T00:00:00Z",
+        "origin": "asr", "model_id": "cohere-transcribe-2.0", "model_revision": "local-stub", "runtime": "local-deterministic-stub",
+        "transcript_mode": "verbatim",
+        "segments": [{"segment_id": "g1", "start_ms": 0, "end_ms": 1000, "speaker_id": null, "speaker_kind": "unknown",
+                      "language": "ja", "verbatim": "x", "clean": null, "edited": null, "words": []}]
+    });
+    let resp = serde_json::json!({"id": "req-1", "ok": true, "result": rev,
+        "meta": {"adapter": {"requested": "cohere-transcribe-2.0", "selected": "local-deterministic-stub", "fallback": true}}});
+    let script = format!("read line; echo '{}'; read line", resp);
+    let state = AppState::new(LocalStore::open(dir.path()).unwrap(), sh_worker(&script, 5_000, 0));
+    let sid = {
+        let store = lock_store(&state);
+        let s = store.create_session("t", SessionSource::Manual, None, vec![], RecordingState::Finalized).unwrap();
+        store.persist_audio_chunk(&s.session_id, "mic", 0, 1_000, 16_000, 1, 0, "audio/wav", "wav", b"pcm").unwrap();
+        s.session_id
+    };
+    let out = state.transcribe_session(&sid, "cohere-transcribe-2.0", "ja", true).unwrap();
+    let rev = out.revision.expect("revision");
+    assert_eq!(rev.model_id.as_deref(), Some("local-deterministic-stub"), "never claim the requested model ran");
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_timeout_kills_the_whole_process_group() {
+    let dir = tempdir().unwrap();
+    let pid_file = dir.path().join("grandchild.pid");
+    let script = format!("sleep 60 & echo $! > '{}'; read line; sleep 60", pid_file.display());
+    let mut w = crate::worker_bridge::WorkerBridge::new(sh_worker(&script, 400, 0));
+    assert!(w.call("health", serde_json::json!({})).is_err());
+    let pid: i32 = fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    let mut gone = false;
+    for _ in 0..100 {
+        // SAFETY: signal 0 only checks for existence.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        if !alive {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(gone, "grandchild {} survived the worker timeout", pid);
 }

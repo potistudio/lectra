@@ -37,7 +37,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   return (
     <div className="stack">
-      {/* In-App Model Downloader & Verification */}
       <section className="card stack">
         <div className="card-header" style={{ marginBottom: 0 }}>
           <h2 className="card-title">
@@ -63,7 +62,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         />
       </section>
 
-      {/* Models & Execution Targets */}
       <section className="card stack">
         <h2 className="card-title">
           <Cpu size={16} />
@@ -77,7 +75,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               value={settings.defaultAsrModel}
               onChange={(e) => onUpdateSettings({ defaultAsrModel: e.target.value })}
             >
-              <option value="cohere-transcribe-2.0">Cohere Transcribe 2 (2B · MLX/CUDA)</option>
+              <option value="cohere-transcribe-2.0">Cohere Transcribe 2 (2B · P0検証対象)</option>
               <option value="cohere-transcribe-2.0-nano">Cohere Transcribe 2 Nano (450M · Low RAM)</option>
               <option value="faster-whisper-large-v3">faster-whisper (Plugin)</option>
             </select>
@@ -129,7 +127,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </section>
 
-      {/* Recording & Zoom Rules */}
       <section className="card stack">
         <h2 className="card-title">
           <Mic size={16} />
@@ -176,7 +173,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </section>
 
-      {/* Optional Google Workspace & Optional Server */}
       <div className="grid-2">
         <section className="card stack">
           <h2 className="card-title">
@@ -187,14 +183,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             OAuth 2.0 PKCE + ループバック方式・最小スコープ <code>drive.file</code>。未連携でもローカル機能は完全に利用できます。
           </div>
           <div className="row">
-            <span className="status-pill">
-              {settings.googleConnected ? "連携済み" : "未連携（既定）"}
-            </span>
-            <button
-              className="btn btn-sm"
-              onClick={() => onUpdateSettings({ googleConnected: !settings.googleConnected })}
-            >
-              {settings.googleConnected ? "連携解除" : "Google OAuth を構成"}
+            <span className="status-pill">未連携（P3 外部OAuth連携で有効化予定）</span>
+            <button className="btn btn-sm" disabled>
+              Google OAuth を構成（準備中）
             </button>
           </div>
         </section>
@@ -205,7 +196,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {t.settings.serverTitle}
           </h2>
           <div className="muted">
-            接続しただけで既存データを自動送信しません。`GET /v1/capabilities` で互換性確認後にセッション単位で同期します。
+            URL はローカル設定に保存されます。接続しただけで既存データを自動送信することはありません。
           </div>
           <input
             className="input mono"
@@ -214,21 +205,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             placeholder="https://lectra.home.lan:8765"
           />
           <div className="row">
-            <span className="status-pill">
-              {settings.serverConnected ? "接続中" : "未接続（既定）"}
-            </span>
-            <button
-              className="btn btn-sm"
-              disabled={!settings.serverUrl.trim()}
-              onClick={() => onUpdateSettings({ serverConnected: !settings.serverConnected })}
-            >
-              {settings.serverConnected ? "切断" : "接続テスト"}
+            <span className="status-pill">未接続（P4 同期トランスポート実装待ち）</span>
+            <button className="btn btn-sm" disabled>
+              接続テスト（準備中）
             </button>
           </div>
         </section>
       </div>
 
-      {/* Privacy & Retention */}
       <section className="card stack">
         <h2 className="card-title">
           <HardDrive size={16} />
@@ -253,7 +237,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
         <div className="status-pill local" style={{ borderRadius: 8 }}>
           <ShieldCheck size={14} />
-          APIキー・トークンはOSセキュアストア（Keychain / Credential Manager）に保管され、診断ログに本文・音声・秘密情報は出力されません。
+          APIキー・トークンはローカルDBや診断ログに保存・出力されません。
         </div>
       </section>
     </div>

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Course, SessionMetadata, formatMsShort } from "@lectra/schema";
-import { Archive, CheckSquare, Filter, Lock, Radio, Search, Square } from "lucide-react";
+import { Filter, Lock, Plus, Radio, Search, Trash2 } from "lucide-react";
 import { Locale, getMessages } from "../i18n";
 
 interface LibraryPageProps {
@@ -8,6 +8,8 @@ interface LibraryPageProps {
   courses: Course[];
   sessions: SessionMetadata[];
   onOpenSession: (sessionId: string) => void;
+  onCreateCourse: (name: string, code: string | null) => void;
+  onDeleteSession: (sessionId: string, mode: "soft" | "hard") => void;
 }
 
 export const LibraryPage: React.FC<LibraryPageProps> = ({
@@ -15,13 +17,15 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   courses,
   sessions,
   onOpenSession,
+  onCreateCourse,
+  onDeleteSession,
 }) => {
   const t = getMessages(locale);
   const [courseFilter, setCourseFilter] = useState<string>("all");
   const [tagFilter, setTagFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [archivedIds, setArchivedIds] = useState<string[]>([]);
+  const [newCourseName, setNewCourseName] = useState("");
+  const [newCourseCode, setNewCourseCode] = useState("");
 
   const allTags = useMemo(
     () => Array.from(new Set(sessions.flatMap((s) => s.tags))).sort(),
@@ -31,7 +35,6 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sessions.filter((s) => {
-      if (archivedIds.includes(s.session_id)) return false;
       if (courseFilter !== "all" && s.course_id !== courseFilter) return false;
       if (tagFilter !== "all" && !s.tags.includes(tagFilter)) return false;
       if (q && !s.title.toLowerCase().includes(q) && !s.tags.some((tg) => tg.toLowerCase().includes(q))) {
@@ -39,15 +42,19 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       }
       return true;
     });
-  }, [sessions, archivedIds, courseFilter, tagFilter, query]);
+  }, [sessions, courseFilter, tagFilter, query]);
 
-  const toggleSelect = (id: string) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const handleAddCourse = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCourseName.trim()) return;
+    onCreateCourse(newCourseName.trim(), newCourseCode.trim() || null);
+    setNewCourseName("");
+    setNewCourseCode("");
   };
 
   return (
     <div className="stack">
-      <div className="card">
+      <div className="card stack" style={{ gap: 10 }}>
         <div className="row" style={{ gap: 10 }}>
           <div style={{ position: "relative", flex: 1, minWidth: 220 }}>
             <Search
@@ -97,37 +104,36 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               </option>
             ))}
           </select>
-
-          {selectedIds.length > 0 && (
-            <button
-              className="btn btn-sm"
-              onClick={() => {
-                setArchivedIds((prev) => [...prev, ...selectedIds]);
-                setSelectedIds([]);
-              }}
-            >
-              <Archive size={13} />
-              {selectedIds.length} {t.library.selectedCount} · {t.library.archiveSelected}
-            </button>
-          )}
         </div>
+
+        <form className="row" onSubmit={handleAddCourse} style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
+          <input
+            className="input"
+            style={{ maxWidth: 220 }}
+            value={newCourseName}
+            onChange={(e) => setNewCourseName(e.target.value)}
+            placeholder={locale === "ja" ? "新しい科目名（例：法学概論）" : "New course name"}
+          />
+          <input
+            className="input mono"
+            style={{ maxWidth: 120 }}
+            value={newCourseCode}
+            onChange={(e) => setNewCourseCode(e.target.value)}
+            placeholder="Code"
+          />
+          <button type="submit" className="btn btn-sm" disabled={!newCourseName.trim()}>
+            <Plus size={13} />
+            {locale === "ja" ? "科目を追加" : "Add Course"}
+          </button>
+        </form>
       </div>
 
       <div className="stack" style={{ gap: 10 }}>
         {filtered.map((session) => {
           const course = courses.find((c) => c.course_id === session.course_id);
-          const isSelected = selectedIds.includes(session.session_id);
           return (
             <div key={session.session_id} className="card" style={{ padding: 14 }}>
               <div className="row" style={{ alignItems: "flex-start" }}>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => toggleSelect(session.session_id)}
-                  aria-label="Select session"
-                  style={{ padding: 4 }}
-                >
-                  {isSelected ? <CheckSquare size={16} /> : <Square size={16} />}
-                </button>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="row" style={{ justifyContent: "space-between" }}>
                     <button
@@ -137,9 +143,27 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     >
                       {session.title}
                     </button>
-                    <span className="mono muted">
-                      {session.started_at.slice(0, 10)} · {formatMsShort(session.duration_ms)}
-                    </span>
+                    <div className="row">
+                      <span className="mono muted">
+                        {session.started_at.slice(0, 10)} · {formatMsShort(session.duration_ms)}
+                      </span>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        style={{ color: "var(--recording)" }}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `セッション「${session.title}」を削除しますか？（ローカル原本を削除します。同期先にコピーが残る場合は通知されます）`
+                            )
+                          ) {
+                            onDeleteSession(session.session_id, "soft");
+                          }
+                        }}
+                        aria-label="Delete session"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
                   </div>
                   <div className="row" style={{ marginTop: 8 }}>
                     {course && <span className="tag accent">{course.name}</span>}

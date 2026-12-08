@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { SearchHit, SessionMetadata, formatMsShort } from "@lectra/schema";
 import {
   Activity,
+  AlertCircle,
   Cpu,
   Database,
   FileText,
@@ -10,6 +11,7 @@ import {
   LayoutDashboard,
   Library,
   Lock,
+  LogOut,
   Moon,
   RefreshCw,
   Search,
@@ -19,7 +21,12 @@ import {
   Sun,
   Trash2,
 } from "lucide-react";
-import { ServerDashboardSnapshot, serverApi } from "./api/client";
+import {
+  ServerDashboardSnapshot,
+  getSavedToken,
+  saveToken,
+  serverApi,
+} from "./api/client";
 
 type ServerPage = "dashboard" | "library" | "detail" | "jobs" | "privacy" | "settings";
 
@@ -27,70 +34,106 @@ export const App: React.FC = () => {
   const [page, setPage] = useState<ServerPage>("dashboard");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [locale, setLocale] = useState<"ja" | "en">("ja");
-  const [snapshot, setSnapshot] = useState<ServerDashboardSnapshot | null>(null);
+  const [token, setToken] = useState<string>(() => getSavedToken());
+  const [tokenInput, setTokenInput] = useState<string>(() => getSavedToken());
+  const [snapshot, setSnapshot] = useState<ServerDashboardSnapshot>(() => serverApi.demoSnapshot());
   const [selectedSession, setSelectedSession] = useState<SessionMetadata | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [deviceFilter, setDeviceFilter] = useState("all");
-  const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [pairingInfo, setPairingInfo] = useState<{ code: string; expires_at: string } | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  const reload = async () => {
-    const snap = await serverApi.loadSnapshot();
-    setSnapshot(snap);
-    setSelectedSession((prev) => prev ?? snap.sessions[0] ?? null);
-  };
+  const reload = useCallback(async (overrideToken?: string) => {
+    const activeToken = overrideToken !== undefined ? overrideToken : token;
+    setErrorBanner(null);
+    try {
+      const snap = await serverApi.loadSnapshot(activeToken);
+      setSnapshot(snap);
+      setSelectedSession((prev) =>
+        prev
+          ? snap.sessions.find((s) => s.session_id === prev.session_id) ?? snap.sessions[0] ?? null
+          : snap.sessions[0] ?? null
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+      setSnapshot((prev) => ({ ...prev, live: false }));
+    }
+  }, [token]);
 
   useEffect(() => {
     void reload();
-  }, []);
+  }, [reload]);
 
-  if (!snapshot) {
-    return <div style={{ padding: 32 }}>Loading Lectra Server Console...</div>;
-  }
+  const handleConnectToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    saveToken(tokenInput);
+    setToken(tokenInput.trim());
+    await reload(tokenInput.trim());
+  };
+
+  const handleDisconnect = async () => {
+    saveToken("");
+    setToken("");
+    setTokenInput("");
+    setPairingInfo(null);
+    await reload("");
+  };
 
   const runSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSearchHits(await serverApi.search(searchQuery, snapshot.sessions));
+    setErrorBanner(null);
+    try {
+      setSearchHits(await serverApi.search(searchQuery, token, snapshot.live, snapshot.sessions));
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
   };
 
-  const generatePairingCode = () => {
-    const code = `LCT-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.random()
-      .toString(36)
-      .slice(2, 6)
-      .toUpperCase()}`;
-    setPairingCode(code);
+  const generatePairingCode = async () => {
+    setErrorBanner(null);
+    if (!snapshot.live) {
+      setErrorBanner("ライブサーバー未接続のためペアリングコードを発行できません。トークンで接続してください。");
+      return;
+    }
+    try {
+      setPairingInfo(await serverApi.createPairingCode(token));
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
   };
 
-  const revokeDevice = (deviceId: string) => {
-    setSnapshot((prev) =>
-      prev
-        ? {
-            ...prev,
-            devices: prev.devices.map((d) =>
-              d.device_id === deviceId ? { ...d, revoked_at: new Date().toISOString() } : d
-            ),
-          }
-        : prev
-    );
+  const revokeDevice = async (deviceId: string, name: string) => {
+    if (!window.confirm(`端末「${name}」の資格情報を失効しますか？この操作は取り消せません。`)) return;
+    setErrorBanner(null);
+    if (!snapshot.live) {
+      setErrorBanner("ライブサーバー未接続のため端末を失効できません。");
+      return;
+    }
+    try {
+      await serverApi.revokeDevice(token, deviceId);
+      await reload();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
   };
 
-  const toggleMcpAllowed = (sessionId: string) => {
-    setSnapshot((prev) =>
-      prev
-        ? {
-            ...prev,
-            sessions: prev.sessions.map((s) =>
-              s.session_id === sessionId
-                ? { ...s, policy: { ...s.policy, mcp_allowed: !s.policy.mcp_allowed } }
-                : s
-            ),
-          }
-        : prev
-    );
+  const toggleMcpAllowed = async (session: SessionMetadata) => {
+    setErrorBanner(null);
+    if (!snapshot.live) {
+      setErrorBanner("ライブサーバー未接続のため MCP 公開設定を変更できません。");
+      return;
+    }
+    try {
+      await serverApi.setSessionMcpAllowed(token, session.session_id, !session.policy.mcp_allowed);
+      await reload();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const navItems: { id: ServerPage; ja: string; en: string; icon: React.ReactNode }[] = [
@@ -134,7 +177,7 @@ export const App: React.FC = () => {
 
         <div className="stack" style={{ gap: 6, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
           <span className={`pill ${snapshot.live ? "ok" : "warn"}`}>
-            {snapshot.live ? "REST API v1 Connected" : "Preview Mode (API Offline)"}
+            {snapshot.live ? "REST API v1 Connected" : "Disconnected (Demo View)"}
           </span>
           <span className="muted">LAN / Private VPN Recommended</span>
         </div>
@@ -148,9 +191,27 @@ export const App: React.FC = () => {
               : navItems.find((n) => n.id === page)?.en}
           </strong>
           <div className="row">
+            <form className="row" onSubmit={(e) => void handleConnectToken(e)}>
+              <input
+                className="input mono"
+                type="password"
+                style={{ width: 220, padding: "5px 9px" }}
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                placeholder="Bearer Token (Admin / Device)"
+                aria-label="Bearer token"
+              />
+              <button type="submit" className="btn btn-primary btn-sm">
+                接続
+              </button>
+              {token && (
+                <button type="button" className="btn btn-sm" onClick={() => void handleDisconnect()} title="Clear token">
+                  <LogOut size={13} />
+                </button>
+              )}
+            </form>
             <button className="btn btn-sm" onClick={() => void reload()}>
               <RefreshCw size={13} />
-              Refresh
             </button>
             <button className="btn btn-sm" onClick={() => setLocale((l) => (l === "ja" ? "en" : "ja"))}>
               <Globe size={13} />
@@ -165,7 +226,14 @@ export const App: React.FC = () => {
           </div>
         </header>
 
-        <main className="content">
+        <main className="content stack">
+          {(errorBanner || snapshot.authError) && (
+            <div className={`pill ${errorBanner ? "danger" : "warn"}`} style={{ padding: "8px 12px", borderRadius: 8 }}>
+              <AlertCircle size={14} />
+              <span>{errorBanner ?? snapshot.authError}</span>
+            </div>
+          )}
+
           {page === "dashboard" && (
             <div className="stack">
               <div className="stats-grid">
@@ -188,11 +256,11 @@ export const App: React.FC = () => {
                   </div>
                 </div>
                 <div className="card">
-                  <div className="muted">保存容量 / 最終バックアップ</div>
+                  <div className="muted">保存音声容量</div>
                   <div className="mono" style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>
-                    {(snapshot.storageUsedMb / 1024).toFixed(2)} GB
+                    {snapshot.storageUsedMb.toFixed(1)} MB
                   </div>
-                  <div className="muted mono">{snapshot.lastBackupAt.slice(0, 10)}</div>
+                  <div className="muted mono">Backup: {snapshot.lastBackupAt}</div>
                 </div>
               </div>
 
@@ -201,29 +269,32 @@ export const App: React.FC = () => {
                   <h2 style={{ margin: 0, fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}>
                     <Cpu size={16} /> 推論ワーカー状態（CPU / 任意GPU）
                   </h2>
-                  {snapshot.workers.map((w) => (
-                    <div
-                      key={w.worker_id}
-                      style={{
-                        padding: 12,
-                        borderRadius: 8,
-                        border: "1px solid var(--border)",
-                        background: "var(--bg-app)",
-                      }}
-                    >
-                      <div className="row" style={{ justifyContent: "space-between" }}>
-                        <strong>
-                          {w.host} ({w.kind.toUpperCase()})
-                        </strong>
-                        <span className={`pill ${w.status === "online" ? "ok" : "warn"}`}>
-                          {w.status}
-                        </span>
+                  {snapshot.workers.length === 0 ? (
+                    <div className="muted">登録されたワーカーはありません（API/DBのみで稼働中）。</div>
+                  ) : (
+                    snapshot.workers.map((w) => (
+                      <div
+                        key={w.worker_id}
+                        style={{
+                          padding: 12,
+                          borderRadius: 8,
+                          border: "1px solid var(--border)",
+                          background: "var(--bg-app)",
+                        }}
+                      >
+                        <div className="row" style={{ justifyContent: "space-between" }}>
+                          <strong>
+                            {w.worker_id} ({w.accelerator.toUpperCase()})
+                          </strong>
+                          <span className={`pill ${w.status === "online" ? "ok" : "warn"}`}>{w.status}</span>
+                        </div>
+                        <div className="muted mono" style={{ marginTop: 6 }}>
+                          Kinds: {w.kinds.join(", ") || "-"} · Runtimes: {w.runtimes.join(", ") || "-"} · Max parallel:{" "}
+                          {w.max_parallel}
+                        </div>
                       </div>
-                      <div className="muted mono" style={{ marginTop: 6 }}>
-                        Models: {w.models.join(", ")}
-                      </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </section>
 
                 <section className="card stack">
@@ -238,8 +309,8 @@ export const App: React.FC = () => {
                     ))}
                   </div>
                   <div className="muted">
-                    API v{snapshot.capabilities.api_version} · Schema v{snapshot.capabilities.schema_version} ·
-                    Max Chunk {Math.round(snapshot.capabilities.limits.max_audio_chunk_bytes / (1024 * 1024))} MiB
+                    API v{snapshot.capabilities.api_version} · Schema v{snapshot.capabilities.schema_version} · Max Chunk{" "}
+                    {Math.round(snapshot.capabilities.limits.max_audio_chunk_bytes / (1024 * 1024))} MiB
                   </div>
                 </section>
               </div>
@@ -248,7 +319,7 @@ export const App: React.FC = () => {
 
           {page === "library" && (
             <div className="stack">
-              <form className="card row" onSubmit={runSearch}>
+              <form className="card row" onSubmit={(e) => void runSearch(e)}>
                 <Search size={16} style={{ color: "var(--text-muted)" }} />
                 <input
                   className="input"
@@ -280,7 +351,7 @@ export const App: React.FC = () => {
                   <strong style={{ fontSize: 13 }}>検索結果 ({searchHits.length})</strong>
                   {searchHits.map((h) => (
                     <div
-                      key={h.segment_id}
+                      key={`${h.session_id}-${h.segment_id}`}
                       style={{
                         padding: 10,
                         borderRadius: 8,
@@ -336,6 +407,13 @@ export const App: React.FC = () => {
                         <td className="mono">v{s.version}</td>
                       </tr>
                     ))}
+                    {filteredSessions.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="muted">
+                          同期済みセッションはまだありません。
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </section>
@@ -369,7 +447,7 @@ export const App: React.FC = () => {
 
           {page === "jobs" && (
             <section className="card stack">
-              <h2 style={{ margin: 0, fontSize: 15 }}>分散ジョブキュー（PostgreSQL Lease / Heartbeat）</h2>
+              <h2 style={{ margin: 0, fontSize: 15 }}>分散ジョブキュー（`GET /v1/jobs`）</h2>
               <table className="table">
                 <thead>
                   <tr>
@@ -392,6 +470,13 @@ export const App: React.FC = () => {
                       <td className="mono">{Math.round((j.progress ?? 0) * 100)}%</td>
                     </tr>
                   ))}
+                  {snapshot.jobs.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="muted">
+                        ジョブはまだありません。
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </section>
@@ -401,7 +486,7 @@ export const App: React.FC = () => {
             <div className="stack">
               <section className="card stack">
                 <h2 style={{ margin: 0, fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}>
-                  <Lock size={16} /> MCP 読み取り専用公開制御（許可取り消しは即時反映）
+                  <Lock size={16} /> MCP 読み取り専用公開制御（`PATCH /v1/sessions/{"{id}"}/mcp`）
                 </h2>
                 {snapshot.sessions.map((s) => (
                   <div
@@ -419,16 +504,17 @@ export const App: React.FC = () => {
                     </div>
                     <button
                       className={`btn btn-sm ${s.policy.mcp_allowed ? "btn-primary" : ""}`}
-                      onClick={() => toggleMcpAllowed(s.session_id)}
+                      disabled={!snapshot.live}
+                      onClick={() => void toggleMcpAllowed(s)}
                     >
-                      {s.policy.mcp_allowed ? "MCP公開中（クリックで停止）" : "非公開（MCP完全除外）"}
+                      {s.policy.mcp_allowed ? "MCP公開中（クリックで停止）" : "非公開（クリックで公開）"}
                     </button>
                   </div>
                 ))}
               </section>
 
               <section className="card stack">
-                <h2 style={{ margin: 0, fontSize: 15 }}>監査ログ（本文・トークン非記録）</h2>
+                <h2 style={{ margin: 0, fontSize: 15 }}>監査ログ（`GET /v1/audit-logs`・本文/トークン非記録）</h2>
                 <table className="table">
                   <thead>
                     <tr>
@@ -446,15 +532,30 @@ export const App: React.FC = () => {
                         <td className="mono">{a.timestamp}</td>
                         <td>{a.client}</td>
                         <td className="mono">{a.tool_or_action}</td>
-                        <td className="mono">{a.target_id.slice(0, 12)}...</td>
+                        <td className="mono">{a.target_id.slice(0, 12)}</td>
                         <td className="mono">{a.result_count}</td>
                         <td>
-                          <span className={`pill ${a.outcome === "allowed" ? "ok" : "danger"}`}>
+                          <span
+                            className={`pill ${
+                              a.outcome === "allowed"
+                                ? "ok"
+                                : a.outcome === "denied"
+                                  ? "danger"
+                                  : ""
+                            }`}
+                          >
                             {a.outcome}
                           </span>
                         </td>
                       </tr>
                     ))}
+                    {snapshot.auditLogs.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="muted">
+                          監査ログはまだ記録されていません。
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </section>
@@ -468,14 +569,18 @@ export const App: React.FC = () => {
                   <h2 style={{ margin: 0, fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}>
                     <KeyRound size={16} /> 端末ペアリング・失効管理
                   </h2>
-                  <button className="btn btn-primary btn-sm" onClick={generatePairingCode}>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={!snapshot.live}
+                    onClick={() => void generatePairingCode()}
+                  >
                     ワンタイム登録コード発行
                   </button>
                 </div>
 
-                {pairingCode && (
+                {pairingInfo && (
                   <div className="pill ok mono" style={{ padding: "8px 12px", borderRadius: 8 }}>
-                    One-time Pairing Code (5 min TTL): <strong>{pairingCode}</strong>
+                    One-time Pairing Code (expires {pairingInfo.expires_at}): <strong>{pairingInfo.code}</strong>
                   </div>
                 )}
 
@@ -504,7 +609,8 @@ export const App: React.FC = () => {
                           {!d.revoked_at && (
                             <button
                               className="btn btn-sm btn-danger"
-                              onClick={() => revokeDevice(d.device_id)}
+                              disabled={!snapshot.live}
+                              onClick={() => void revokeDevice(d.device_id, d.name)}
                             >
                               <Trash2 size={12} />
                               失効

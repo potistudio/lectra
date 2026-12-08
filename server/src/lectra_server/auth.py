@@ -14,8 +14,8 @@ from .errors import APIError
 from .models import AccessToken, Device, User
 
 BOOTSTRAP_OWNER_ID = "00000000-0000-4000-8000-000000000001"
-SCOPES = {"worker": "jobs:worker", "mcp": "archive:read"}
-PREFIXES = {"worker": "lct_worker_", "mcp": "lct_mcp_"}
+SCOPES = {"worker": "jobs:worker", "mcp": "archive:read", "admin": "archive:manage"}
+PREFIXES = {"worker": "lct_worker_", "mcp": "lct_mcp_", "admin": "lct_admin_"}
 Db = Annotated[Session, Depends(database, scope="function")]
 bearer = HTTPBearer(auto_error=False)
 BearerCredentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -50,26 +50,32 @@ def lock_owner(db: Session, owner_id: str) -> None:
     db.execute(select(User.id).where(User.id == owner_id).with_for_update()).one()
 
 
-def authorize(db: Session, secret: str | None, audience: str, *, write: bool = False) -> Principal:
+def token_query(token_hash: str, audience: str):
+    if audience == "device":
+        return select(Device).where(Device.token_hash == token_hash, Device.revoked_at.is_(None))
+    return select(AccessToken).where(
+        AccessToken.token_hash == token_hash, AccessToken.revoked_at.is_(None),
+        AccessToken.audience == audience, AccessToken.scope == SCOPES[audience],
+    )
+
+
+def authorize(db: Session, secret: str | None, audience: str | tuple[str, ...], *, write: bool = False) -> Principal:
     if not secret:
         raise invalid_token()
     token_hash = digest(secret)
-    if audience == "device":
-        model_query = select(Device).where(Device.token_hash == token_hash, Device.revoked_at.is_(None))
-    else:
-        model_query = select(AccessToken).where(
-            AccessToken.token_hash == token_hash, AccessToken.revoked_at.is_(None),
-            AccessToken.audience == audience, AccessToken.scope == SCOPES[audience],
-        )
-    row = db.scalar(model_query)
-    if row is None:
-        raise invalid_token()
-    if write:
-        lock_owner(db, row.owner_id)
-        row = db.scalar(model_query.execution_options(populate_existing=True))
+    audiences = (audience,) if isinstance(audience, str) else audience
+    for candidate in audiences:
+        query = token_query(token_hash, candidate)
+        row = db.scalar(query)
         if row is None:
-            raise invalid_token()
-    return Principal(row.owner_id, row.id, audience)
+            continue
+        if write:
+            lock_owner(db, row.owner_id)
+            row = db.scalar(query.execution_options(populate_existing=True))
+            if row is None:
+                raise invalid_token()
+        return Principal(row.owner_id, row.id, candidate)
+    raise invalid_token()
 
 
 def request_secret(request: Request) -> str | None:
@@ -101,8 +107,8 @@ def ensure_bootstrap_owner(db: Session) -> str:
     return BOOTSTRAP_OWNER_ID
 
 
-def pairing_owner(request: Request, db: Session) -> str:
-    secret = request_secret(request)
+def authorize_management(request: Request, db: Session, secret: str | None, *, admin_only: bool = False) -> Principal:
+    write = request.method != "GET" and request.url.path != "/v1/search"
     configured = request.app.state.settings.admin_bootstrap_token
     if secret and configured and compare_digest(secret.encode(), configured.get_secret_value().encode()):
         try:
@@ -111,9 +117,20 @@ def pairing_owner(request: Request, db: Session) -> str:
             loopback = False
         if not loopback:
             raise invalid_token()
-        return ensure_bootstrap_owner(db)
-    return authorize(db, secret, "device", write=True).owner_id
+        owner_id = ensure_bootstrap_owner(db) if write else BOOTSTRAP_OWNER_ID
+        return Principal(owner_id, "bootstrap", "admin")
+    return authorize(db, secret, "admin" if admin_only else ("device", "admin"), write=write)
+
+
+def management_auth(request: Request, db: Db, credentials: BearerCredentials) -> Principal:
+    return authorize_management(request, db, credentials.credentials if credentials else None)
+
+
+def admin_auth(request: Request, db: Db, credentials: BearerCredentials) -> Principal:
+    return authorize_management(request, db, credentials.credentials if credentials else None, admin_only=True)
 
 
 DevicePrincipal = Annotated[Principal, Depends(device_auth)]
 WorkerPrincipal = Annotated[Principal, Depends(worker_auth)]
+ManagementPrincipal = Annotated[Principal, Depends(management_auth)]
+AdminPrincipal = Annotated[Principal, Depends(admin_auth)]

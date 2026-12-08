@@ -21,6 +21,7 @@ from .policy import (
 )
 from .schema import (
     SCHEMA_VERSION,
+    AssignmentItem,
     AudioChunk,
     Citation,
     Job,
@@ -53,6 +54,7 @@ from .time_utils import (
 
 __all__ = [
     "SCHEMA_VERSION",
+    "AssignmentItem",
     "AudioChunk",
     "Citation",
     "Job",

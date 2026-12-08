@@ -1,21 +1,15 @@
 import React from "react";
 import { Job } from "@lectra/schema";
-import { Activity, RefreshCw, XCircle } from "lucide-react";
+import { Activity, RefreshCw } from "lucide-react";
 import { Locale, getMessages } from "../i18n";
 
 interface JobsPageProps {
   locale: Locale;
   jobs: Job[];
-  onRetryJob: (jobId: string) => void;
-  onCancelJob: (jobId: string) => void;
+  onRefresh: () => void;
 }
 
-export const JobsPage: React.FC<JobsPageProps> = ({
-  locale,
-  jobs,
-  onRetryJob,
-  onCancelJob,
-}) => {
+export const JobsPage: React.FC<JobsPageProps> = ({ locale, jobs, onRefresh }) => {
   const t = getMessages(locale);
 
   return (
@@ -25,7 +19,13 @@ export const JobsPage: React.FC<JobsPageProps> = ({
           <Activity size={16} />
           {t.jobs.title}
         </h2>
-        <span className="muted">{jobs.length} total</span>
+        <div className="row">
+          <span className="muted">{jobs.length} total</span>
+          <button className="btn btn-sm" onClick={onRefresh}>
+            <RefreshCw size={12} />
+            更新
+          </button>
+        </div>
       </div>
 
       {jobs.length === 0 ? (
@@ -50,20 +50,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                     <span className="tag accent">{job.status}</span>
                     <span className="tag">{job.execution_target ?? "local"}</span>
                   </div>
-                  <div className="row">
-                    {(job.status === "failed" || job.status === "queued") && (
-                      <button className="btn btn-sm" onClick={() => onRetryJob(job.job_id)}>
-                        <RefreshCw size={12} />
-                        {t.jobs.retry}
-                      </button>
-                    )}
-                    {(job.status === "queued" || job.status === "running") && (
-                      <button className="btn btn-sm" onClick={() => onCancelJob(job.job_id)}>
-                        <XCircle size={12} />
-                        {t.jobs.cancel}
-                      </button>
-                    )}
-                  </div>
+                  <span className="muted mono">{pct}%</span>
                 </div>
 
                 <div
@@ -89,7 +76,6 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                     job {job.job_id.slice(0, 8)} · session {job.session_id.slice(0, 8)} · attempts{" "}
                     {job.attempts}
                   </span>
-                  <span>{pct}%</span>
                 </div>
                 {job.error && (
                   <div className="status-pill recording" style={{ marginTop: 8, borderRadius: 6 }}>

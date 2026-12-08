@@ -54,7 +54,7 @@ export function createDefaultPolicy(): SessionPolicy {
 export interface Device {
   device_id: string;
   name: string;
-  platform: "macos" | "windows" | "linux";
+  platform: "macos" | "windows" | "linux" | null;
   created_at: string;
   last_seen_at?: string | null;
   revoked_at?: string | null;
@@ -85,6 +85,8 @@ export interface SessionMetadata {
   tags: string[];
   policy: SessionPolicy;
   version: number;
+  etag?: string;
+  updated_at?: string;
   current_revision_id?: string | null;
   deleted_at?: string | null;
 }
@@ -153,13 +155,13 @@ export interface Summary {
   template_id: string;
   markdown: string;
   citations: Citation[];
+  assignments?: AssignmentItem[];
 }
 
 export interface AssignmentItem {
-  title: string;
-  due_date: string | null;
-  details: string;
-  citations: Citation[];
+  text: string;
+  segment_id: string;
+  due_at?: string | null;
 }
 
 export interface Job {
@@ -167,9 +169,12 @@ export interface Job {
   session_id: string;
   kind: JobKind;
   input_revision_id: string | null;
+  model_id?: string;
   status: JobStatus;
   execution_target?: ExecutionTarget;
   attempts: number;
+  max_attempts?: number;
+  queue_reason?: string;
   progress: number | null;
   result_ref: string | null;
   error: string | null;
@@ -213,10 +218,12 @@ export interface SearchQuery {
 }
 
 export interface SearchHit {
+  id?: string;
   session_id: string;
   revision_id: string;
   segment_id: string;
   title: string;
+  started_at?: string;
   start_ms: number;
   end_ms: number;
   excerpt: string;
@@ -249,6 +256,17 @@ export interface ServerCapabilities {
     llm: string[];
     embedding: string[];
   };
+  workers?: {
+    worker_id: string;
+    models: string[];
+    kinds: ("asr" | "summarize" | "embed")[];
+    accelerator: "cpu" | "gpu";
+    runtimes: string[];
+    memory_mb: number | null;
+    max_parallel: number;
+    last_heartbeat: string;
+    status: "online" | "offline";
+  }[];
   limits: {
     max_audio_chunk_bytes: number;
   };

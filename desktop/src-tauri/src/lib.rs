@@ -1,3 +1,4 @@
+pub mod audio_capture;
 pub mod audio_import;
 pub mod commands;
 pub mod exporter;
@@ -6,6 +7,7 @@ pub mod model_manager;
 pub mod models;
 pub mod policy;
 pub mod recorder;
+pub mod session_audio;
 pub mod settings;
 pub mod storage;
 pub mod sync_outbox;
@@ -19,32 +21,94 @@ mod tests_model_manager;
 use crate::commands::AppState;
 use crate::storage::LocalStore;
 use crate::worker_bridge::WorkerConfig;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::Manager;
 
-/// Default location of the Python worker project. Overridable via LECTRA_WORKER_DIR /
-/// LECTRA_WORKER_PROGRAM (see `WorkerConfig::from_env`). The worker is started lazily, so the
-/// app launches and records even when Python/uv is not installed.
-fn default_worker_dir(app: &tauri::App) -> PathBuf {
+const APP_IDENTIFIER: &str = "app.lectra.desktop";
+
+/// Location of the Python worker. Packaged `.app`: `<Resources>/worker` (bundled `src/`,
+/// `pyproject.toml` and vendored `lectra_core`). Dev builds: the source tree. Overridable via
+/// `LECTRA_WORKER_DIR` / `LECTRA_WORKER_PROGRAM`. The worker is started lazily, so the app
+/// launches and records even when Python/uv is not installed.
+fn resolve_worker_dir(app: &tauri::App) -> PathBuf {
     let bundled = app
         .path()
         .resource_dir()
-        .map(|d| d.join("worker"))
         .ok()
-        .filter(|d| d.join("pyproject.toml").exists());
+        .map(|d| d.join("worker"))
+        .filter(|d| d.join("src").join("lectra_worker").is_dir());
     bundled.unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../worker")))
 }
 
+/// Per-user data directory candidates, best first. Never a path relative to the CWD (which is
+/// `/` for a Finder-launched `.app`).
+fn data_dir_candidates(app: &tauri::App) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(env) = std::env::var("LECTRA_DATA_DIR") {
+        if !env.trim().is_empty() {
+            out.push(PathBuf::from(env));
+        }
+    }
+    if let Ok(d) = app.path().app_data_dir() {
+        out.push(d);
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let home = PathBuf::from(home);
+        if cfg!(target_os = "macos") {
+            out.push(home.join("Library").join("Application Support").join(APP_IDENTIFIER));
+        }
+        out.push(home.join(".lectra"));
+    }
+    out
+}
+
+fn open_store(candidates: &[PathBuf]) -> Result<(LocalStore, PathBuf), String> {
+    let mut errors = Vec::new();
+    for dir in candidates {
+        match LocalStore::open(dir) {
+            Ok(store) => return Ok((store, dir.clone())),
+            Err(e) => errors.push(format!("{}: {}", dir.display(), e)),
+        }
+    }
+    if errors.is_empty() {
+        errors.push("no user data directory could be determined".into());
+    }
+    Err(errors.join("\n"))
+}
+
+/// Fatal start-up error: tell the user with a native dialog instead of panicking.
+fn fatal_startup_error(message: &str) -> ! {
+    fatal_error(
+        "Lectra could not open its local data store.\nLectra のローカルデータを開けませんでした。",
+        message,
+    )
+}
+
+fn fatal_error(headline: &str, message: &str) -> ! {
+    let text = format!("{}\n\n{}", headline, policy::redact_log_message(message));
+    eprintln!("{}", text);
+    let _ = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Lectra")
+        .set_description(&text)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+    std::process::exit(1);
+}
+
+fn worker_config(worker_dir: &Path, data_dir: &Path) -> WorkerConfig {
+    WorkerConfig::for_app(worker_dir, data_dir)
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| PathBuf::from("./.lectra-data"));
-            let store = LocalStore::open(&data_dir).expect("failed to initialize Lectra LocalStore");
+            let (store, data_dir) = match open_store(&data_dir_candidates(app)) {
+                Ok(v) => v,
+                Err(e) => fatal_startup_error(&e),
+            };
             let _ = sync_outbox::recover_in_flight(&store);
-            let worker = WorkerConfig::from_env(&default_worker_dir(app));
+            let worker = worker_config(&resolve_worker_dir(app), &data_dir);
             app.manage(AppState::new(store, worker));
             Ok(())
         })
@@ -58,6 +122,12 @@ pub fn run() {
             commands::append_recording_chunk,
             commands::stop_recording,
             commands::get_recording_state,
+            commands::get_audio_level,
+            commands::get_audio_level_report,
+            commands::read_session_audio_wav,
+            commands::read_session_audio,
+            commands::pick_audio_file,
+            commands::pick_export_path,
             commands::import_audio_file,
             commands::update_session_policy,
             commands::update_session_metadata,
@@ -93,8 +163,10 @@ pub fn run() {
             commands::run_model_self_test,
             commands::complete_onboarding,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Lectra desktop application");
+        .run(tauri::generate_context!());
+    if let Err(e) = result {
+        fatal_error("Lectra failed to start.\nLectra を起動できませんでした。", &e.to_string());
+    }
 }
 
 #[cfg(test)]
@@ -216,6 +288,7 @@ mod tests {
                 timestamp_style: "none".into(),
                 include_speaker: false,
                 use_edited_if_available: true,
+                ..Default::default()
             },
         );
         assert!(!preview.warnings.is_empty());

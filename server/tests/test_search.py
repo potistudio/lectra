@@ -1,5 +1,7 @@
 from uuid import uuid4
 
+import pytest
+
 from conftest import upload_session, upload_transcript
 
 
@@ -36,3 +38,13 @@ def test_japanese_short_terms_filters_and_verified_citations(host, alice, outsid
     assert host.client.post("/v1/ask", headers=alice.headers, json={"query": query, "provider": "cloud"}).status_code == 403
     assert host.client.delete(path, headers=alice.headers).status_code == 200
     assert host.client.post("/v1/search", headers=alice.headers, json={"query": query}).json()["results"] == []
+
+
+@pytest.mark.parametrize("prefix", ["㍿" * 310, "ｶﾞ" * 310, "前" + " " * 430])
+def test_excerpt_preserves_original_text_around_normalized_match(host, alice, prefix):
+    body, _, _ = upload_session(host, alice)
+    text = prefix + "量子力学 ＡＢＣ" + "後" * 320
+    upload_transcript(host, alice, body, texts=(text,))
+    response = host.client.post("/v1/search", headers=alice.headers, json={"query": "量子力学 abc", "mode": "fulltext"})
+    assert response.status_code == 200
+    assert response.json()["results"][0]["excerpt"] == text[len(prefix) - 70:len(prefix) + 230]

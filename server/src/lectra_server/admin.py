@@ -15,7 +15,7 @@ def main() -> None:
     create = commands.add_parser("create-owner")
     create.add_argument("name")
     issue = commands.add_parser("issue-token")
-    issue.add_argument("audience", choices=("mcp", "worker"))
+    issue.add_argument("audience", choices=("mcp", "worker", "admin"))
     issue.add_argument("--owner", type=UUID, default=UUID(BOOTSTRAP_OWNER_ID))
     revoke = commands.add_parser("revoke-token")
     revoke.add_argument("id", type=UUID)

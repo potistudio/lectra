@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   SessionMetadata,
   SessionPolicy,
@@ -7,6 +7,7 @@ import {
   formatMsShort,
 } from "@lectra/schema";
 import {
+  AudioLines,
   Edit3,
   History,
   Pause,
@@ -23,7 +24,11 @@ interface SessionDetailPageProps {
   session: SessionMetadata | null;
   revisions: TranscriptRevision[];
   summaries: Summary[];
+  audioDataUrl: string | null;
+  loading: boolean;
+  transcribing: boolean;
   initialSeekMs?: number;
+  onTranscribe: () => void;
   onSaveDerivedEdit: (parentRevId: string, segmentId: string, text: string) => void;
   onRestoreRevision: (revisionId: string) => void;
   onGenerateSummary: (templateId: string) => void;
@@ -40,19 +45,35 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   session,
   revisions,
   summaries,
+  audioDataUrl,
+  loading,
+  transcribing,
   initialSeekMs = 0,
+  onTranscribe,
   onSaveDerivedEdit,
   onRestoreRevision,
   onGenerateSummary,
   onUpdatePolicy,
 }) => {
   const t = getMessages(locale);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [tab, setTab] = useState<"transcript" | "summary" | "policy">("transcript");
   const [playMs, setPlayMs] = useState<number>(initialSeekMs);
+  const [audioDurationMs, setAudioDurationMs] = useState<number>(0);
   const [playing, setPlaying] = useState(false);
   const [editingSegId, setEditingSegId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
   const [templateId, setTemplateId] = useState("講義要約");
+
+  useEffect(() => {
+    setPlayMs(initialSeekMs);
+    setPlaying(false);
+    setAudioDurationMs(0);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = initialSeekMs / 1000;
+    }
+  }, [session?.session_id, initialSeekMs]);
 
   const activeRevision = useMemo(() => {
     if (!session || revisions.length === 0) return null;
@@ -68,15 +89,33 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   );
 
   if (!session) {
-    return <div className="card empty-state">Select a session from Home or Library.</div>;
+    return <div className="card empty-state">ホームまたはライブラリからセッションを選択してください。</div>;
   }
 
-  const totalMs = Math.max(session.duration_ms, 60_000);
+  const totalMs = Math.max(audioDurationMs, session.duration_ms, 1000);
   const progressRatio = Math.min(1, playMs / totalMs);
+
+  const togglePlay = () => {
+    const el = audioRef.current;
+    if (!el || !audioDataUrl) {
+      setPlaying((p) => !p);
+      return;
+    }
+    if (el.paused) {
+      void el.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+    } else {
+      el.pause();
+      setPlaying(false);
+    }
+  };
 
   const seekTo = (ms: number) => {
     setPlayMs(ms);
-    setPlaying(true);
+    const el = audioRef.current;
+    if (el && audioDataUrl) {
+      el.currentTime = ms / 1000;
+      void el.play().then(() => setPlaying(true)).catch(() => {});
+    }
   };
 
   const togglePolicyField = (key: keyof SessionPolicy) => {
@@ -85,19 +124,46 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
 
   return (
     <div className="stack">
-      {/* Audio Player + Waveform Header */}
+      <audio
+        ref={audioRef}
+        src={audioDataUrl ?? undefined}
+        onTimeUpdate={(e) => setPlayMs(Math.round(e.currentTarget.currentTime * 1000))}
+        onLoadedMetadata={(e) => {
+          if (Number.isFinite(e.currentTarget.duration)) {
+            setAudioDurationMs(Math.round(e.currentTarget.duration * 1000));
+          }
+        }}
+        onEnded={() => setPlaying(false)}
+      />
+
       <section className="card">
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 17 }}>{session.title}</h2>
             <div className="muted mono" style={{ marginTop: 2 }}>
-              {session.started_at} · v{session.version} · {activeRevision?.model_id ?? "No ASR yet"}
+              {session.started_at} · v{session.version} · {activeRevision?.model_id ?? "未文字起こし"}
             </div>
           </div>
           <div className="row">
-            <span className="tag accent">
-              {activeRevision?.origin === "manual" ? t.detail.editedBadge : t.detail.originalBadge}
-            </span>
+            <button
+              className="btn btn-primary btn-sm"
+              disabled={transcribing || loading}
+              onClick={onTranscribe}
+            >
+              <AudioLines size={13} />
+              {transcribing
+                ? locale === "ja"
+                  ? "文字起こし中..."
+                  : "Transcribing..."
+                : locale === "ja"
+                  ? "ローカル文字起こし実行"
+                  : "Run Local ASR"}
+            </button>
+            {activeRevision && (
+              <span className="tag accent">
+                {activeRevision.origin === "manual" ? t.detail.editedBadge : t.detail.originalBadge}
+              </span>
+            )}
             {originalRevision && activeRevision && originalRevision.revision_id !== activeRevision.revision_id && (
               <button
                 className="btn btn-sm"
@@ -113,7 +179,9 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         <div className="row" style={{ gap: 14 }}>
           <button
             className="btn btn-primary"
-            onClick={() => setPlaying((p) => !p)}
+            onClick={togglePlay}
+            disabled={!audioDataUrl}
+            title={audioDataUrl ? "Play / Pause" : "音声チャンクがありません"}
             aria-label={playing ? "Pause" : "Play"}
           >
             {playing ? <Pause size={15} /> : <Play size={15} />}
@@ -133,7 +201,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              setPlayMs(Math.round(ratio * totalMs));
+              seekTo(Math.round(ratio * totalMs));
             }}
           >
             {WAVEFORM_BARS.map((h, i) => (
@@ -144,11 +212,15 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
               />
             ))}
           </div>
-          <Volume2 size={16} style={{ color: "var(--text-muted)" }} />
+          <Volume2 size={16} style={{ color: audioDataUrl ? "var(--accent)" : "var(--text-muted)" }} />
         </div>
+        {!audioDataUrl && (
+          <div className="muted" style={{ marginTop: 6 }}>
+            再生可能な音声チャンクはまだ読み込まれていません。
+          </div>
+        )}
       </section>
 
-      {/* Tabs */}
       <div className="row">
         <button
           className={`btn ${tab === "transcript" ? "btn-primary" : ""}`}
@@ -189,11 +261,14 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         )}
       </div>
 
-      {/* Tab Content */}
-      {tab === "transcript" && (
+      {loading && <div className="card muted">読み込み中...</div>}
+
+      {!loading && tab === "transcript" && (
         <section className="card">
           {!activeRevision || activeRevision.segments.length === 0 ? (
-            <div className="empty-state">No transcript segments yet.</div>
+            <div className="empty-state">
+              文字起こしはまだありません。右上の「ローカル文字起こし実行」で開始できます。
+            </div>
           ) : (
             <div className="stack" style={{ gap: 6 }}>
               {activeRevision.segments.map((seg) => {
@@ -201,10 +276,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                 const isEditing = editingSegId === seg.segment_id;
                 const text = seg.edited ?? seg.verbatim;
                 return (
-                  <div
-                    key={seg.segment_id}
-                    className={`segment-row ${active ? "highlighted" : ""}`}
-                  >
+                  <div key={seg.segment_id} className={`segment-row ${active ? "highlighted" : ""}`}>
                     <button
                       className="ts-chip mono"
                       onClick={() => seekTo(seg.start_ms)}
@@ -217,7 +289,11 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                         <span className="muted" style={{ fontWeight: 600 }}>
                           {seg.speaker_id ?? (seg.speaker_kind === "self" ? "Me" : "Unknown")}{" "}
                           <span className="tag">{seg.speaker_kind}</span>
-                          {seg.edited && <span className="tag accent" style={{ marginLeft: 4 }}>edited</span>}
+                          {seg.edited && (
+                            <span className="tag accent" style={{ marginLeft: 4 }}>
+                              edited
+                            </span>
+                          )}
                         </span>
                         {!isEditing && (
                           <button
@@ -251,10 +327,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                             >
                               {t.detail.saveRevision}
                             </button>
-                            <button
-                              className="btn btn-sm"
-                              onClick={() => setEditingSegId(null)}
-                            >
+                            <button className="btn btn-sm" onClick={() => setEditingSegId(null)}>
                               {t.detail.cancel}
                             </button>
                           </div>
@@ -278,7 +351,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         </section>
       )}
 
-      {tab === "summary" && (
+      {!loading && tab === "summary" && (
         <section className="card stack">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <div className="row">
@@ -293,7 +366,11 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                 <option value="課題・試験情報">課題・試験情報</option>
                 <option value="復習問題">復習問題</option>
               </select>
-              <button className="btn btn-primary" onClick={() => onGenerateSummary(templateId)}>
+              <button
+                className="btn btn-primary"
+                disabled={!activeRevision}
+                onClick={() => onGenerateSummary(templateId)}
+              >
                 <Sparkles size={14} />
                 {t.detail.generateSummary}
               </button>
@@ -305,7 +382,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           </div>
 
           {summaries.length === 0 ? (
-            <div className="empty-state">No summaries generated for this session yet.</div>
+            <div className="empty-state">このセッションの要約はまだありません。</div>
           ) : (
             summaries.map((sum) => (
               <div
@@ -323,14 +400,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                     {sum.provider} · {sum.model_id}
                   </span>
                 </div>
-                <pre
-                  style={{
-                    margin: 0,
-                    whiteSpace: "pre-wrap",
-                    fontFamily: "inherit",
-                    lineHeight: 1.65,
-                  }}
-                >
+                <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontFamily: "inherit", lineHeight: 1.65 }}>
                   {sum.markdown}
                 </pre>
                 {sum.citations.length > 0 && (
@@ -356,7 +426,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         </section>
       )}
 
-      {tab === "policy" && (
+      {!loading && tab === "policy" && (
         <section className="card stack">
           <div className="status-pill local" style={{ borderRadius: 8 }}>
             <Shield size={14} />

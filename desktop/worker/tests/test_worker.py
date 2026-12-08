@@ -266,3 +266,73 @@ def test_serve_stdio_in_process_streams() -> None:
     lines = [json.loads(line) for line in out.getvalue().splitlines()]
     assert [line["id"] for line in lines] == ["a", "b"]
     assert lines[1]["result"]["vectors"] == []
+
+
+# ---------------------------------------------------------------- IPC isolation & provenance (M9)
+
+
+def test_library_prints_never_corrupt_ipc_stdout(models_dir: Path, tmp_path: Path) -> None:
+    """A noisy library writing to sys.stdout / fd 1 must end up on stderr, not in the protocol."""
+    script = tmp_path / "noisy_worker.py"
+    script.write_text(
+        "import os, sys\n"
+        "from lectra_worker import main as m\n"
+        "orig = m.LocalInferenceWorker._health\n"
+        "def noisy(self):\n"
+        "    print('library banner on stdout')\n"
+        "    os.write(1, b'native write to fd 1\\n')\n"
+        "    return orig(self)\n"
+        "m.LocalInferenceWorker._health = noisy\n"
+        "print('import-time noise before serving')\n"
+        "m.serve_stdio()\n",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "LECTRA_MODELS_DIR": str(models_dir), "PYTHONUNBUFFERED": "1"}
+    proc = subprocess.run(
+        [sys.executable, str(script)],
+        input='{"id":"h","method":"health"}\n',
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    out_lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    # Only "import-time noise" printed before isolation may precede; every later line is JSON.
+    json_lines = [line for line in out_lines if line.startswith("{")]
+    assert len(json_lines) == 1 and json.loads(json_lines[0])["id"] == "h"
+    assert "library banner on stdout" not in proc.stdout
+    assert "native write to fd 1" not in proc.stdout
+    assert "library banner on stdout" in proc.stderr
+    assert "native write to fd 1" in proc.stderr
+
+
+def test_fallback_transcript_and_summary_record_the_model_that_actually_ran(models_dir: Path, audio_file: Path) -> None:
+    session_id = str(uuid4())
+    revision = _revision(session_id)
+    responses = run_stdio(
+        [
+            {
+                "id": "t",
+                "method": "transcribe",
+                "params": {"session_id": session_id, "audio_path": str(audio_file), "model_id": "cohere-transcribe-2.0", "allow_fallback": True},
+            },
+            {"id": "s", "method": "summarize", "params": {"session_id": session_id, "revision": revision, "model_id": "qwen2.5:7b-instruct-q4"}},
+            {"id": "s0", "method": "summarize", "params": {"session_id": session_id, "revision": revision}},
+        ],
+        models_dir,
+    )
+    by_id = {r["id"]: r for r in responses}
+    t = by_id["t"]
+    assert t["meta"]["adapter"]["fallback"] is True
+    assert t["result"]["model_id"] == t["meta"]["adapter"]["selected"] != "cohere-transcribe-2.0"
+
+    s = by_id["s"]
+    assert s["ok"], s
+    assert "qwen" not in s["result"]["model_id"]
+    assert s["result"]["provider"] == "local-extractive"
+    assert s["meta"]["adapter"]["requested_model"] == "qwen2.5:7b-instruct-q4"
+    assert s["meta"]["adapter"]["fallback"] is True
+    assert by_id["s0"]["meta"]["adapter"]["fallback"] is False

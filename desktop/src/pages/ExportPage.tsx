@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ExportFormat,
   ExportOptions,
@@ -8,7 +8,7 @@ import {
   TranscriptRevision,
 } from "@lectra/schema";
 import { AlertTriangle, Check, Copy, Download, FileCode } from "lucide-react";
-import { EXPORT_PRESETS, desktopApi } from "../api/client";
+import { EXPORT_PRESETS, ExportPreviewResult, desktopApi, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 
 interface ExportPageProps {
@@ -17,7 +17,10 @@ interface ExportPageProps {
   selectedSession: SessionMetadata | null;
   revision: TranscriptRevision | null;
   summaries: Summary[];
+  detailLoading: boolean;
   onSelectSession: (sessionId: string) => void;
+  onNotice: (msg: string) => void;
+  onError: (msg: string) => void;
 }
 
 export const ExportPage: React.FC<ExportPageProps> = ({
@@ -26,17 +29,40 @@ export const ExportPage: React.FC<ExportPageProps> = ({
   selectedSession,
   revision,
   summaries,
+  detailLoading,
   onSelectSession,
+  onNotice,
+  onError,
 }) => {
   const t = getMessages(locale);
   const [options, setOptions] = useState<ExportOptions>(EXPORT_PRESETS[0].options);
   const [activePresetId, setActivePresetId] = useState<string>(EXPORT_PRESETS[0].id);
+  const [preview, setPreview] = useState<ExportPreviewResult | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const preview = useMemo(() => {
-    if (!selectedSession) return null;
-    return desktopApi.renderExportPreview(selectedSession, revision, summaries, options);
-  }, [selectedSession, revision, summaries, options]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedSession || detailLoading) {
+      setPreview(null);
+      return;
+    }
+    setPreviewLoading(true);
+    void desktopApi
+      .previewExport(selectedSession, revision, summaries, options)
+      .then((res) => {
+        if (!cancelled) setPreview(res);
+      })
+      .catch((err) => {
+        if (!cancelled) onError(`エクスポートプレビュー生成失敗: ${String(err)}`);
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSession, revision, summaries, options, detailLoading, onError]);
 
   const applyPreset = (presetId: string) => {
     const found = EXPORT_PRESETS.find((p) => p.id === presetId);
@@ -45,8 +71,17 @@ export const ExportPage: React.FC<ExportPageProps> = ({
     setOptions({ ...found.options });
   };
 
-  const handleDownload = () => {
-    if (!preview) return;
+  const handleDownload = async () => {
+    if (!preview || !selectedSession || detailLoading) return;
+    if (isTauriRuntime()) {
+      try {
+        const res = await desktopApi.writeExportFile(selectedSession, options, preview.suggestedFilename);
+        if (res) onNotice(`書き出し完了: ${res.path} (${res.bytes} bytes)`);
+      } catch (err) {
+        onError(`ファイル書き出し失敗: ${String(err)}`);
+      }
+      return;
+    }
     const blob = new Blob([preview.content], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -76,6 +111,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
             onChange={(e) => onSelectSession(e.target.value)}
             aria-label="Target session"
           >
+            {sessions.length === 0 && <option value="">セッションがありません</option>}
             {sessions.map((s) => (
               <option key={s.session_id} value={s.session_id}>
                 {s.title}
@@ -87,7 +123,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
             {EXPORT_PRESETS.map((preset) => (
               <button
                 key={preset.id}
-                className={`card ${activePresetId === preset.id ? "" : ""}`}
+                className="card"
                 style={{
                   textAlign: "left",
                   padding: 12,
@@ -171,20 +207,22 @@ export const ExportPage: React.FC<ExportPageProps> = ({
             {t.export.previewTitle}
           </h2>
           <div className="row">
-            <button className="btn btn-sm" onClick={handleCopy} disabled={!preview}>
+            <button className="btn btn-sm" onClick={() => void handleCopy()} disabled={!preview || detailLoading}>
               {copied ? <Check size={13} /> : <Copy size={13} />}
               {copied ? t.export.copied : t.export.copy}
             </button>
-            <button className="btn btn-primary btn-sm" onClick={handleDownload} disabled={!preview}>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => void handleDownload()}
+              disabled={!preview || detailLoading || previewLoading}
+            >
               <Download size={13} />
               {t.export.download}
             </button>
           </div>
         </div>
 
-        {preview && (
-          <div className="muted mono">Filename: {preview.suggestedFilename}</div>
-        )}
+        {preview && <div className="muted mono">Filename: {preview.suggestedFilename}</div>}
 
         {preview?.warnings.map((w, i) => (
           <div key={i} className="status-pill warning" style={{ borderRadius: 8 }}>
@@ -193,7 +231,11 @@ export const ExportPage: React.FC<ExportPageProps> = ({
           </div>
         ))}
 
-        <div className="code-preview">{preview?.content ?? "No session selected."}</div>
+        <div className="code-preview">
+          {detailLoading || previewLoading
+            ? "プレビュー生成中..."
+            : preview?.content ?? "セッションを選択してください。"}
+        </div>
       </section>
     </div>
   );

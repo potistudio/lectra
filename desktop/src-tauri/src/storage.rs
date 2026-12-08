@@ -472,7 +472,35 @@ impl LocalStore {
         Ok(())
     }
 
+    /// Validated `audio/<track_id>/<chunk_id>.<ext>` path that is guaranteed to stay inside the
+    /// session directory (M1 path traversal guard). Creates the track directory.
+    fn chunk_path(&self, session_id: &str, track_id: &str, chunk_id: &str, ext: &str) -> StorageResult<(String, PathBuf)> {
+        validate_session_id(session_id)?;
+        validate_track_id(track_id)?;
+        let ext = validate_audio_ext(ext)?;
+        let session_dir = self.session_dir(session_id);
+        let rel_path = format!("audio/{}/{}.{}", track_id, chunk_id, ext);
+        let full_path = session_dir.join(&rel_path);
+        let parent = full_path
+            .parent()
+            .ok_or_else(|| StorageError::Invalid("chunk path has no parent".into()))?
+            .to_path_buf();
+        fs::create_dir_all(&parent)?;
+        let root = fs::canonicalize(&session_dir)?;
+        let resolved_parent = fs::canonicalize(&parent)?;
+        if !resolved_parent.starts_with(&root) {
+            return Err(StorageError::Invalid(format!(
+                "audio chunk path escapes the session directory: {}",
+                rel_path
+            )));
+        }
+        Ok((rel_path, full_path))
+    }
+
     /// Persist an audio chunk and atomically update manifest.json (SPEC-01 §3.3).
+    /// The chunk file is fsynced before the atomic rename (M2) and the session's
+    /// `duration_ms` is advanced to the chunk end.
+    #[allow(clippy::too_many_arguments)]
     pub fn persist_audio_chunk(
         &self,
         session_id: &str,
@@ -486,17 +514,15 @@ impl LocalStore {
         ext: &str,
         bytes: &[u8],
     ) -> StorageResult<AudioChunk> {
-        let chunk_id = Uuid::new_v4().to_string();
-        let rel_path = format!("audio/{}/{}.{}", track_id, chunk_id, ext);
-        let full_path = self.session_dir(session_id).join(&rel_path);
-        if let Some(parent) = full_path.parent() {
-            fs::create_dir_all(parent)?;
+        if end_ms < start_ms || start_ms < 0 {
+            return Err(StorageError::Invalid("chunk interval must satisfy 0 <= start_ms <= end_ms".into()));
         }
+        self.get_session(session_id)?;
+        let chunk_id = Uuid::new_v4().to_string();
+        let (rel_path, full_path) = self.chunk_path(session_id, track_id, &chunk_id, ext)?;
 
-        // Write temp file then atomically rename to prevent half-written chunks on power loss
-        let tmp_path = full_path.with_extension(format!("{}.tmp", ext));
-        fs::write(&tmp_path, bytes)?;
-        fs::rename(&tmp_path, &full_path)?;
+        // Write temp file, fsync, then atomically rename: no half-written chunks on power loss.
+        write_file_durable(&full_path, bytes)?;
 
         let sha256 = sha256_hex(bytes);
 
@@ -533,6 +559,10 @@ impl LocalStore {
                 chunk.gap_before_ms,
                 chunk.relative_path
             ],
+        )?;
+        self.conn.execute(
+            "UPDATE sessions SET duration_ms = MAX(duration_ms, ?1) WHERE session_id = ?2",
+            params![end_ms, session_id],
         )?;
 
         self.write_manifest_atomic(session_id, sample_rate, channels)?;
@@ -581,9 +611,7 @@ impl LocalStore {
             updated_at: Utc::now().to_rfc3339(),
         };
         let manifest_path = self.session_dir(session_id).join("manifest.json");
-        let tmp_path = self.session_dir(session_id).join("manifest.json.tmp");
-        fs::write(&tmp_path, serde_json::to_vec_pretty(&manifest)?)?;
-        fs::rename(&tmp_path, &manifest_path)?;
+        write_file_durable(&manifest_path, &serde_json::to_vec_pretty(&manifest)?)?;
         Ok(manifest_path)
     }
 
@@ -632,7 +660,9 @@ impl LocalStore {
             )));
         }
 
-        self.conn.execute(
+        // M2: all rows + the JSON mirror commit together or not at all.
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO transcript_revisions
              (revision_id, session_id, parent_revision_id, created_at, origin, model_id, model_revision, runtime, transcript_mode)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -650,7 +680,7 @@ impl LocalStore {
         )?;
 
         for seg in &revision.segments {
-            self.conn.execute(
+            tx.execute(
                 "INSERT INTO segments
                  (segment_id, revision_id, session_id, start_ms, end_ms, speaker_id, speaker_kind, language, verbatim, clean, edited, words_json)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
@@ -671,7 +701,7 @@ impl LocalStore {
             )?;
 
             let body = seg.edited.as_deref().unwrap_or(&seg.verbatim);
-            self.conn.execute(
+            tx.execute(
                 "INSERT INTO segments_fts (segment_id, revision_id, session_id, body) VALUES (?1, ?2, ?3, ?4)",
                 params![seg.segment_id, revision.revision_id, revision.session_id, body],
             )?;
@@ -681,16 +711,17 @@ impl LocalStore {
             .session_dir(&revision.session_id)
             .join("transcript")
             .join(format!("{}.json", revision.revision_id));
-        if let Some(parent) = rev_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(rev_path, serde_json::to_vec_pretty(revision)?)?;
-
         if set_current {
-            self.conn.execute(
+            tx.execute(
                 "UPDATE sessions SET current_revision_id = ?1, version = version + 1 WHERE session_id = ?2",
                 params![revision.revision_id, revision.session_id],
             )?;
+        }
+        validate_session_id(&revision.session_id)?;
+        write_file_durable(&rev_path, &serde_json::to_vec_pretty(revision)?)?;
+        if let Err(e) = tx.commit() {
+            let _ = fs::remove_file(&rev_path);
+            return Err(e.into());
         }
         Ok(())
     }
@@ -1033,6 +1064,87 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// Allowed stored audio container extensions (M1: never derived from untrusted free text).
+pub const ALLOWED_AUDIO_EXTS: &[&str] = &["flac", "wav", "mp3", "m4a"];
+
+/// `track_id` must match `^[a-zA-Z0-9_-]{1,32}$` (it becomes a directory name).
+pub fn validate_track_id(track_id: &str) -> StorageResult<()> {
+    let ok = !track_id.is_empty()
+        && track_id.len() <= 32
+        && track_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(StorageError::Invalid(format!(
+            "invalid track_id {:?}: must match ^[a-zA-Z0-9_-]{{1,32}}$",
+            track_id
+        )))
+    }
+}
+
+/// Normalize and allowlist an audio extension (`flac|wav|mp3|m4a`).
+pub fn validate_audio_ext(ext: &str) -> StorageResult<String> {
+    let lower = ext.trim_start_matches('.').to_ascii_lowercase();
+    if ALLOWED_AUDIO_EXTS.contains(&lower.as_str()) {
+        Ok(lower)
+    } else {
+        Err(StorageError::Invalid(format!(
+            "unsupported audio extension {:?} (allowed: {})",
+            ext,
+            ALLOWED_AUDIO_EXTS.join("|")
+        )))
+    }
+}
+
+/// Session ids are generated UUIDs; reject anything that could escape `recordings/`.
+fn validate_session_id(session_id: &str) -> StorageResult<()> {
+    let ok = !session_id.is_empty()
+        && session_id.len() <= 64
+        && session_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err(StorageError::Invalid(format!("invalid session id {:?}", session_id)))
+    }
+}
+
+/// fsync a directory so a completed rename survives power loss (best effort, unix only).
+pub(crate) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// Durable atomic write: temp file → write → `sync_all` → rename → fsync parent dir (M2).
+pub(crate) fn write_file_durable(path: &Path, bytes: &[u8]) -> StorageResult<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| StorageError::Invalid(format!("no parent directory for {}", path.display())))?;
+    fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let tmp = parent.join(format!(".{}.{}.tmp", file_name, Uuid::new_v4()));
+    let res = (|| -> StorageResult<()> {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res?;
+    sync_dir(parent);
+    Ok(())
+}
+
 impl LocalStore {
     fn enum_wire<T: serde::Serialize>(v: &T) -> StorageResult<String> {
         Ok(serde_json::to_string(v)?.trim_matches('"').to_string())
@@ -1344,12 +1456,8 @@ impl LocalStore {
     ) -> StorageResult<AudioChunk> {
         self.get_session(session_id)?;
         let chunk_id = Uuid::new_v4().to_string();
-        let rel_path = format!("audio/{}/{}.{}", track_id, chunk_id, ext);
-        let full_path = self.session_dir(session_id).join(&rel_path);
-        if let Some(parent) = full_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp_path = full_path.with_extension(format!("{}.tmp", ext));
+        let (rel_path, full_path) = self.chunk_path(session_id, track_id, &chunk_id, ext)?;
+        let tmp_path = full_path.with_extension("part.tmp");
 
         let copy_result = (|| -> StorageResult<(String, i64)> {
             let mut reader = fs::File::open(src)?;
@@ -1387,6 +1495,9 @@ impl LocalStore {
             }
         }
         fs::rename(&tmp_path, &full_path)?;
+        if let Some(parent) = full_path.parent() {
+            sync_dir(parent);
+        }
 
         let chunk = AudioChunk {
             chunk_id,

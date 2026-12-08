@@ -36,7 +36,7 @@ class LectraModel(BaseModel):
 class SessionPolicy(BaseModel):
     """Privacy and sharing policy. All external permissions default to False."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     server_sync_allowed: bool = False
     remote_audio_allowed: bool = False
@@ -150,6 +150,12 @@ class Citation(LectraModel):
         return self
 
 
+class AssignmentItem(LectraModel):
+    text: str = Field(min_length=1, max_length=4000)
+    segment_id: UUID
+    due_at: datetime | None = None
+
+
 class Summary(LectraModel):
     summary_id: UUID
     session_id: UUID
@@ -160,6 +166,7 @@ class Summary(LectraModel):
     template_id: str = Field(min_length=1)
     markdown: str
     citations: list[Citation] = Field(default_factory=list)
+    assignments: list[AssignmentItem] = Field(default_factory=list, max_length=100)
 
 
 class Job(LectraModel):

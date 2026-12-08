@@ -4,20 +4,16 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from lectra_core import SCHEMA_VERSION
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 
-from .api import audio, devices, drive, jobs, search, sessions
-from .auth import Db, DevicePrincipal
+from .api import admin, audio, devices, drive, jobs, search, sessions
 from .config import Settings
 from .db import create_database, migrate
 from .errors import APIError, error_response
 from .mcp.server import router as mcp_router, rpc_error
-from .models import AccessToken, WorkerState, now_ms, timestamp
 
 
 class RequestLimits:
@@ -82,7 +78,7 @@ def create_app(settings: Settings | None = None, *, mcp_only: bool = False) -> F
     app.state.settings = settings
     app.add_middleware(RequestLimits, maximum=settings.max_json_size)
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
-                       allow_methods=["GET", "POST", "PUT", "DELETE"],
+                       allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
                        allow_headers=["Authorization", "Content-Type", "If-Match", "Range", "Idempotency-Key",
                                       "X-Lectra-Audio-Metadata", "X-Lectra-Lease", "MCP-Protocol-Version"],
                        expose_headers=["ETag", "Content-Range", "X-Request-ID"])
@@ -112,30 +108,7 @@ def create_app(settings: Settings | None = None, *, mcp_only: bool = False) -> F
         return {"status": "ok"}
 
     if not mcp_only:
-        @app.get("/v1/capabilities")
-        def capabilities(db: Db, principal: DevicePrincipal):
-            models = jobs.configured_models(settings)
-            query = select(WorkerState).join(AccessToken, WorkerState.id == AccessToken.id).where(
-                WorkerState.owner_id == principal.owner_id, AccessToken.revoked_at.is_(None),
-            ).order_by(WorkerState.id).limit(100)
-            active_since = now_ms() - 2 * settings.lease_seconds * 1000
-            return {
-                "api_version": "1.0", "schema_version": SCHEMA_VERSION,
-                "features": {
-                    "sync": settings.sync_enabled, "remote_asr": settings.remote_asr_enabled,
-                    "remote_summarize": settings.remote_summarize_enabled, "search": settings.search_enabled,
-                    "mcp": settings.mcp_enabled, "drive_sync": settings.drive_sync_enabled,
-                },
-                "models": {"asr": models["asr"], "llm": models["summarize"], "embedding": models["embed"]},
-                "workers": [
-                    {"worker_id": row.id, **row.capabilities, "last_heartbeat": timestamp(row.last_seen),
-                     "status": "online" if row.last_seen >= active_since else "offline"}
-                    for row in db.scalars(query)
-                ],
-                "limits": {"max_audio_chunk_bytes": settings.max_chunk_size},
-            }
-
-        for router in (devices.router, sessions.router, audio.router, jobs.router, search.router, drive.router):
+        for router in (admin.router, devices.router, sessions.router, audio.router, jobs.router, search.router, drive.router):
             app.include_router(router)
     app.include_router(mcp_router)
     return app

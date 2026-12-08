@@ -746,7 +746,17 @@ pub fn process_due(store: &LocalStore, transport: &mut dyn SyncTransport, now: D
 
 // ------------------------------------------------------------------ optional server connection
 
-/// Response shape of `GET /v1/capabilities` (SPEC-02 §5). Unknown fields are ignored.
+/// `limits` object of `GET /v1/capabilities`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServerLimits {
+    #[serde(default)]
+    pub max_audio_chunk_bytes: u64,
+}
+
+/// Response shape of `GET /v1/capabilities` (SPEC-02 §5), mirroring `server/`:
+/// `features` is a `{name: enabled}` map and `limits.max_audio_chunk_bytes` bounds uploads.
+/// Unknown fields (`models`, `workers`, ...) are ignored. For robustness a legacy
+/// `features: ["sync", ...]` list is also accepted (every listed feature = enabled).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServerCapabilities {
     pub api_version: String,
@@ -754,10 +764,33 @@ pub struct ServerCapabilities {
     pub server_version: Option<String>,
     #[serde(default)]
     pub schema_version: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_features")]
+    pub features: std::collections::BTreeMap<String, bool>,
     #[serde(default)]
-    pub features: Vec<String>,
-    #[serde(default)]
-    pub max_upload_bytes: Option<u64>,
+    pub limits: ServerLimits,
+}
+
+impl ServerCapabilities {
+    pub fn feature_enabled(&self, name: &str) -> bool {
+        self.features.get(name).copied().unwrap_or(false)
+    }
+}
+
+fn deserialize_features<'de, D>(d: D) -> Result<std::collections::BTreeMap<String, bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Features {
+        Map(std::collections::BTreeMap<String, bool>),
+        List(Vec<String>),
+    }
+    Ok(match Option::<Features>::deserialize(d)? {
+        Some(Features::Map(m)) => m,
+        Some(Features::List(l)) => l.into_iter().map(|f| (f, true)).collect(),
+        None => Default::default(),
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -785,7 +818,7 @@ pub fn evaluate_capabilities(caps: &ServerCapabilities, requested_features: &[&s
     let mut enabled = Vec::new();
     let mut missing = Vec::new();
     for f in requested_features {
-        if caps.features.iter().any(|c| c == f) {
+        if caps.feature_enabled(f) {
             enabled.push(f.to_string());
         } else {
             missing.push(f.to_string());

@@ -10,9 +10,10 @@ from sqlalchemy import func, select
 
 from ..auth import Db, authorize, bearer, request_secret
 from ..errors import APIError, missing
-from ..models import ArchiveSession, AudioObject, AuditLog, Course, Revision, SegmentRow, SummaryRow
+from ..models import ArchiveSession, AudioObject, Course, Revision, SegmentRow, SummaryRow
 from ..services import search as search_service
 from ..services.archive import filters, segments_query, time_slice, visible_sessions
+from ..services.audit import log_action
 
 router = APIRouter(tags=["mcp"])
 PROTOCOLS = ("2025-06-18", "2025-03-26")
@@ -263,6 +264,5 @@ def mcp(request: Request, body: Annotated[object, Body()], db: Db):
         result, is_error = {"error": "Invalid tool arguments."}, True
     except APIError as exc:
         result, is_error = {"error": exc.detail}, True
-    db.add(AuditLog(owner_id=principal.owner_id, client_id=principal.client_id,
-                    tool=name, target_id=target, result_count=count))
+    log_action(db, principal, name, target_id=target, result_count=count, denied=is_error)
     return {**response, "result": {"content": [{"type": "text", "text": packed(result)}], "isError": is_error}}

@@ -5,23 +5,12 @@ from lectra_core import (
     PolicyAction, PolicyViolationError, SessionPolicy, Summary, TranscriptRevision,
     assert_policy_allowed, compute_canonical_hash, validate_citations,
 )
-from pydantic import BaseModel, Field
 from sqlalchemy import Select, select, update
 from sqlalchemy.orm import Session
 
 from ..errors import APIError, missing
 from ..models import ArchiveSession, Revision, SegmentRow, SummaryRow, SyncChange, User, now_ms, timestamp
 from .text import normalized, segment_text
-
-
-class Assignment(BaseModel):
-    text: str = Field(min_length=1, max_length=4000)
-    segment_id: UUID
-    due_at: datetime | None = None
-
-
-class ArchiveSummary(Summary):
-    assignments: list[Assignment] = Field(default_factory=list, max_length=100)
 
 
 def utc(value: datetime) -> datetime:
@@ -162,7 +151,7 @@ def store_revision(db: Session, session: ArchiveSession, payload: TranscriptRevi
     return {**value, "content_hash": content_hash}
 
 
-def store_summary(db: Session, session: ArchiveSession, payload: ArchiveSummary) -> dict:
+def store_summary(db: Session, session: ArchiveSession, payload: Summary) -> dict:
     allowed(session.policy_json, PolicyAction.REMOTE_SUMMARY)
     if str(payload.session_id) != session.id:
         raise APIError(422, "id_mismatch", "Body IDs must match the target session.")

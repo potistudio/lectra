@@ -107,6 +107,8 @@ export const EXPORT_PRESETS: ExportPreset[] = [
 
 export interface LocalSettingsState {
   onboardingCompleted: boolean;
+  language: "ja" | "en";
+  theme: "light" | "dark";
   autoRecordZoom: boolean;
   zoomGraceSeconds: number;
   captureMic: boolean;
@@ -115,10 +117,10 @@ export interface LocalSettingsState {
   asrTarget: "local" | "server_preferred" | "server_only";
   summaryTarget: "local" | "server_preferred" | "server_only";
   googleConnected: boolean;
-  googleAccountType: "none" | "personal" | "workspace";
   serverConnected: boolean;
   serverUrl: string;
   retentionDays: number;
+  rawBackend?: Record<string, unknown>;
 }
 
 export type ModelInstallState =
@@ -142,6 +144,8 @@ export interface ModelItem {
   progress: number;
   state: ModelInstallState;
   sha256_short?: string | null;
+  verification?: string;
+  has_default_source?: boolean;
   error?: string | null;
 }
 
@@ -154,6 +158,9 @@ export interface EnvironmentPrecheck {
   audio_permission_label: string;
   zoom_sdk_ready: boolean;
   worker_available: boolean;
+  ollama_reachable: boolean | null;
+  recording_ready: boolean;
+  transcription_ready: boolean;
 }
 
 export interface SelfTestResult {
@@ -170,24 +177,34 @@ export interface ExportPreviewResult {
   suggestedFilename: string;
 }
 
-// Seed local state for browser preview & first-run demonstration
+export interface DeletionNotice {
+  session_id: string;
+  mode: "soft" | "hard";
+  residual_copies: string[];
+  notice: string;
+}
+
+export interface TranscribeResult {
+  job: Job;
+  revision: TranscriptRevision | null;
+  message: string;
+}
+
+// ---------- Browser-only Demo State (NEVER used when isTauriRuntime() is true) ----------
+
 const COURSE_STS = "c1111111-1111-4111-8111-111111111111";
 const COURSE_ML = "c2222222-2222-4222-8222-222222222222";
 const SESSION_1 = "a19cbf88-d61b-4ed5-9781-8794a9112ca5";
-const SESSION_2 = "b28dce99-e72c-4fe6-8892-9805b0223db6";
 const REV_1_ORIG = "r1111111-1111-4111-8111-111111111111";
-const REV_2_ORIG = "r2222222-2222-4222-8222-222222222222";
 const SEG_1 = "s1111111-1111-4111-8111-111111111111";
 const SEG_2 = "s2222222-2222-4222-8222-222222222222";
-const SEG_3 = "s3333333-3333-4333-8333-333333333333";
-const SEG_4 = "s4444444-4444-4444-8444-444444444444";
 
-const mockCourses: Course[] = [
+let demoCourses: Course[] = [
   {
     course_id: COURSE_STS,
     name: "科学技術社会論",
     code: "STS-204",
-    tags: ["lecture", "governance", "ethics"],
+    tags: ["lecture", "governance"],
     default_policy: createDefaultPolicy(),
     export_preset_id: "notebooklm",
     created_at: "2026-10-01T00:00:00Z",
@@ -197,7 +214,7 @@ const mockCourses: Course[] = [
     course_id: COURSE_ML,
     name: "音声情報処理特論",
     code: "CS-412",
-    tags: ["speech", "asr", "research"],
+    tags: ["speech", "asr"],
     default_policy: createDefaultPolicy(),
     export_preset_id: "research_verbatim",
     created_at: "2026-10-01T00:00:00Z",
@@ -205,42 +222,26 @@ const mockCourses: Course[] = [
   },
 ];
 
-let mockSessions: SessionMetadata[] = [
+let demoSessions: SessionMetadata[] = [
   {
     schema_version: SCHEMA_VERSION,
     session_id: SESSION_1,
     device_id: "65d0d711-48cb-4097-9f9c-6c19cb0277df",
     source: "zoom",
-    title: "科学技術社会論 第10回 — AIガバナンスと説明責任",
+    title: "科学技術社会論 第10回 — AIガバナンスと説明責任（ブラウザデモ）",
     course_id: COURSE_STS,
     started_at: "2026-12-08T00:00:00Z",
     ended_at: "2026-12-08T01:30:00Z",
     duration_ms: 5_400_000,
     recording_state: "finalized",
-    tags: ["lecture", "governance", "assignment"],
+    tags: ["lecture", "governance"],
     policy: createDefaultPolicy(),
     version: 1,
     current_revision_id: REV_1_ORIG,
   },
-  {
-    schema_version: SCHEMA_VERSION,
-    session_id: SESSION_2,
-    device_id: "65d0d711-48cb-4097-9f9c-6c19cb0277df",
-    source: "manual",
-    title: "音声情報処理特論 第9回 — ローカルASRとVAD分割設計",
-    course_id: COURSE_ML,
-    started_at: "2026-12-06T04:15:00Z",
-    ended_at: "2026-12-06T05:45:00Z",
-    duration_ms: 5_400_000,
-    recording_state: "finalized",
-    tags: ["speech", "cohere", "vad"],
-    policy: createDefaultPolicy(),
-    version: 1,
-    current_revision_id: REV_2_ORIG,
-  },
 ];
 
-const mockRevisions: Record<string, TranscriptRevision[]> = {
+const demoRevisions: Record<string, TranscriptRevision[]> = {
   [SESSION_1]: [
     {
       revision_id: REV_1_ORIG,
@@ -249,8 +250,8 @@ const mockRevisions: Record<string, TranscriptRevision[]> = {
       created_at: "2026-12-08T01:32:10Z",
       origin: "asr",
       model_id: "cohere-transcribe-2.0",
-      model_revision: "2026.11",
-      runtime: "mlx-audio",
+      model_revision: "demo",
+      runtime: "browser-demo",
       transcript_mode: "verbatim",
       segments: [
         {
@@ -260,8 +261,8 @@ const mockRevisions: Record<string, TranscriptRevision[]> = {
           speaker_id: "Prof. Takahashi",
           speaker_kind: "inferred",
           language: "ja",
-          verbatim: "えーと、第10回ではAIシステムの説明責任と、監査ログの保存設計について議論します。",
-          clean: "第10回ではAIシステムの説明責任と、監査ログの保存設計について議論します。",
+          verbatim: "えーと、第10回ではAIシステムの説明責任と監査ログの保存設計について議論します。",
+          clean: null,
           edited: null,
           words: [],
         },
@@ -272,46 +273,7 @@ const mockRevisions: Record<string, TranscriptRevision[]> = {
           speaker_id: "Prof. Takahashi",
           speaker_kind: "inferred",
           language: "ja",
-          verbatim: "重要な原則として、オリジナルの記録原本とAIによる派生要約は必ず分離して保持し、後から根拠を検証可能にする必要があります。",
-          clean: null,
-          edited: null,
-          words: [],
-        },
-        {
-          segment_id: SEG_3,
-          start_ms: 1_240_000,
-          end_ms: 1_272_000,
-          speaker_id: "Prof. Takahashi",
-          speaker_kind: "inferred",
-          language: "ja",
-          verbatim: "あのー、今回の課題レポートは2000字程度で、締切は12月18日金曜日の23時59分までです。LMSから提出してください。",
-          clean: "今回の課題レポートは2000字程度で、締切は12月18日金曜日の23時59分までです。LMSから提出してください。",
-          edited: null,
-          words: [],
-        },
-      ],
-    },
-  ],
-  [SESSION_2]: [
-    {
-      revision_id: REV_2_ORIG,
-      session_id: SESSION_2,
-      parent_revision_id: null,
-      created_at: "2026-12-06T05:48:00Z",
-      origin: "asr",
-      model_id: "cohere-transcribe-2.0-nano",
-      model_revision: "2026.11",
-      runtime: "mlx-audio",
-      transcript_mode: "verbatim",
-      segments: [
-        {
-          segment_id: SEG_4,
-          start_ms: 8_000,
-          end_ms: 42_000,
-          speaker_id: "Dr. Chen",
-          speaker_kind: "inferred",
-          language: "ja",
-          verbatim: "長時間の講義音声をローカルで安定処理するには、30秒単位のチャンク永続化とVADによる重複マージが効果的です。",
+          verbatim: "課題レポートの締切は12月18日金曜日23時59分です。",
           clean: null,
           edited: null,
           words: [],
@@ -321,76 +283,31 @@ const mockRevisions: Record<string, TranscriptRevision[]> = {
   ],
 };
 
-const mockSummaries: Record<string, Summary[]> = {
+const demoSummaries: Record<string, Summary[]> = {
   [SESSION_1]: [
     {
-      summary_id: "sum-1",
+      summary_id: "sum-demo-1",
       session_id: SESSION_1,
       revision_id: REV_1_ORIG,
       created_at: "2026-12-08T01:34:00Z",
-      provider: "ollama-local",
-      model_id: "qwen2.5:7b-instruct-q4",
-      template_id: "講義要約 + 課題抽出",
-      markdown:
-        "### 主な論点\n- AIシステムの説明責任には監査ログと根拠検証が不可欠である。\n- 原本（Verbatim）とAI派生データを分離保持することで後日の検証性を担保する。\n\n### 課題・締切\n- **レポート課題**: 2000字程度 / 締切 **2026-12-18 (金) 23:59**（LMS提出）\n- **試験範囲**: 原文に明記なし（不明）",
+      provider: "browser-demo",
+      model_id: "local-extractive",
+      template_id: "講義要約",
+      markdown: "### 要約（ブラウザデモ）\n- AIシステムの説明責任と監査ログ設計\n- レポート締切: 12月18日(金) 23:59",
       citations: [
         { revision_id: REV_1_ORIG, segment_id: SEG_1, start_ms: 12_000, end_ms: 34_000 },
         { revision_id: REV_1_ORIG, segment_id: SEG_2, start_ms: 35_000, end_ms: 68_000 },
-        { revision_id: REV_1_ORIG, segment_id: SEG_3, start_ms: 1_240_000, end_ms: 1_272_000 },
       ],
     },
   ],
-  [SESSION_2]: [],
 };
 
-let mockJobs: Job[] = [
-  {
-    job_id: "job-1",
-    session_id: SESSION_1,
-    kind: "asr",
-    input_revision_id: null,
-    status: "succeeded",
-    execution_target: "local",
-    attempts: 1,
-    progress: 1.0,
-    result_ref: REV_1_ORIG,
-    error: null,
-    created_at: "2026-12-08T01:30:05Z",
-    updated_at: "2026-12-08T01:32:10Z",
-  },
-  {
-    job_id: "job-2",
-    session_id: SESSION_1,
-    kind: "summarize",
-    input_revision_id: REV_1_ORIG,
-    status: "succeeded",
-    execution_target: "local",
-    attempts: 1,
-    progress: 1.0,
-    result_ref: "sum-1",
-    error: null,
-    created_at: "2026-12-08T01:32:15Z",
-    updated_at: "2026-12-08T01:34:00Z",
-  },
-  {
-    job_id: "job-3",
-    session_id: SESSION_2,
-    kind: "embed",
-    input_revision_id: REV_2_ORIG,
-    status: "queued",
-    execution_target: "local",
-    attempts: 0,
-    progress: 0.0,
-    result_ref: null,
-    error: null,
-    created_at: "2026-12-08T01:40:00Z",
-    updated_at: "2026-12-08T01:40:00Z",
-  },
-];
-
-let mockRecordingState: RecordingState = "idle";
-let mockSettings: LocalSettingsState = {
+let demoJobs: Job[] = [];
+let demoRecordingState: RecordingState = "idle";
+let demoSettings: LocalSettingsState = {
   onboardingCompleted: false,
+  language: "ja",
+  theme: "light",
   autoRecordZoom: false,
   zoomGraceSeconds: 30,
   captureMic: false,
@@ -399,106 +316,136 @@ let mockSettings: LocalSettingsState = {
   asrTarget: "local",
   summaryTarget: "local",
   googleConnected: false,
-  googleAccountType: "none",
   serverConnected: false,
   serverUrl: "",
   retentionDays: 365,
 };
 
-let mockModels: ModelItem[] = [
+let demoModels: ModelItem[] = [
   {
     model_id: "cohere-transcribe-2.0",
-    display_name: "Cohere Transcribe 2 (2B)",
+    display_name: "Cohere Transcribe 2.0",
     category: "asr",
-    runtime: "mlx-audio / CUDA",
-    description: "既定の高精度ローカル文字起こしモデル（日本語・英語 Verbatim 対応）",
-    recommended_profile: "RAM 16GB+ / Apple Silicon・VRAM 8GB+",
+    runtime: "Direct HTTPS",
+    description: "既定の高精度ASR候補（P0実機検証対象）",
+    recommended_profile: "RAM 16GB+",
     is_default_recommended: true,
     total_bytes: 4_200_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    sha256_short: null,
-    error: null,
+    has_default_source: false,
   },
   {
     model_id: "cohere-transcribe-2.0-nano",
-    display_name: "Cohere Transcribe 2 Nano (450M)",
+    display_name: "Cohere Transcribe 2.0 Nano",
     category: "asr",
-    runtime: "mlx-audio / CPU",
-    description: "軽量・省メモリ環境向けの高速ローカルASRモデル",
+    runtime: "Direct HTTPS",
+    description: "軽量・省メモリ向けASR候補",
     recommended_profile: "CPU / 低メモリPC向け",
     is_default_recommended: false,
     total_bytes: 950_000_000,
-    downloaded_bytes: 950_000_000,
-    progress: 1,
-    state: "installed",
-    sha256_short: "7f4e91c2a0b8",
-    error: null,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    has_default_source: false,
   },
   {
     model_id: "faster-whisper-large-v3",
-    display_name: "faster-whisper large-v3 (Plugin)",
+    display_name: "faster-whisper large-v3 (plugin)",
     category: "asr",
     runtime: "CTranslate2",
-    description: "プラグイン式ASR代替モデル（モデル比較・再認識対応）",
-    recommended_profile: "RAM 16GB+ / GPU推奨",
+    description: "プラグイン式ASR",
+    recommended_profile: "RAM 8GB+",
     is_default_recommended: false,
     total_bytes: 3_100_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    sha256_short: null,
-    error: null,
+    has_default_source: false,
   },
   {
     model_id: "qwen2.5:7b-instruct-q4",
-    display_name: "Qwen 2.5 7B Instruct (Q4)",
+    display_name: "Qwen2.5 7B Instruct (Q4)",
     category: "llm",
     runtime: "Ollama Local",
-    description: "日本語講義要約・課題抽出向けのローカル7B量子化LLM",
+    description: "日本語対応7BローカルLLM（Ollama経由で取得）",
     recommended_profile: "RAM 16GB+",
     is_default_recommended: true,
     total_bytes: 4_700_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    sha256_short: null,
-    error: null,
+    has_default_source: true,
   },
   {
     model_id: "gemma3:4b-it-q4",
-    display_name: "Gemma 3 4B Instruct (Q4)",
+    display_name: "Gemma 3 4B IT (Q4)",
     category: "llm",
     runtime: "Ollama Local",
-    description: "メモリを抑えて動作する小型ローカル要約モデル",
-    recommended_profile: "低メモリPC向け",
+    description: "低メモリ向け小型ローカルLLM（Ollama経由）",
+    recommended_profile: "CPU / 低メモリPC向け",
     is_default_recommended: false,
     total_bytes: 2_800_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    sha256_short: null,
-    error: null,
+    has_default_source: true,
   },
   {
     model_id: "bge-m3",
-    display_name: "BGE-M3 Local Embedding",
+    display_name: "BGE-M3 (embedding)",
     category: "embedding",
-    runtime: "Local Vector Index",
-    description: "日英混在の講義ノートを横断検索するローカル埋め込みモデル",
+    runtime: "Ollama Local",
+    description: "ローカル多言語埋め込みモデル（Ollama経由）",
     recommended_profile: "全環境推奨",
     is_default_recommended: true,
     total_bytes: 1_200_000_000,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    sha256_short: null,
-    error: null,
+    has_default_source: true,
   },
 ];
 
 const activeDownloadTimers = new Map<string, number>();
+
+function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
+  return {
+    onboardingCompleted: Boolean(raw.onboarding_completed),
+    language: raw.language === "en" ? "en" : "ja",
+    theme: raw.theme === "dark" ? "dark" : "light",
+    autoRecordZoom: Boolean(raw.auto_record_enabled),
+    zoomGraceSeconds: Math.max(5, Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000)),
+    captureMic: Boolean(raw.capture_mic ?? false),
+    defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
+    defaultLlmModel: String(raw.llm_model_id ?? "qwen2.5:7b-instruct-q4"),
+    asrTarget: (raw.asr_execution_target as LocalSettingsState["asrTarget"]) ?? "local",
+    summaryTarget: (raw.summary_execution_target as LocalSettingsState["summaryTarget"]) ?? "local",
+    googleConnected: false,
+    serverConnected: false,
+    serverUrl: String(raw.server_url ?? ""),
+    retentionDays: Number(raw.retention_days ?? 365),
+    rawBackend: raw,
+  };
+}
+
+function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
+  return {
+    ...(s.rawBackend ?? {}),
+    onboarding_completed: s.onboardingCompleted,
+    language: s.language,
+    theme: s.theme,
+    auto_record_enabled: s.autoRecordZoom,
+    reconnect_grace_ms: s.zoomGraceSeconds * 1000,
+    asr_model_id: s.defaultAsrModel,
+    llm_model_id: s.defaultLlmModel,
+    asr_execution_target: s.asrTarget,
+    summary_execution_target: s.summaryTarget,
+    server_url: s.serverUrl.trim() ? s.serverUrl.trim() : null,
+    retention_days: s.retentionDays,
+  };
+}
 
 function stripFillers(text: string): string {
   return text
@@ -507,60 +454,196 @@ function stripFillers(text: string): string {
     .trim();
 }
 
-export const desktopApi = {
-  async listCourses(): Promise<Course[]> {
-    if (isTauriRuntime()) {
-      try {
-        const res = await tauriInvoke<Course[]>("list_courses");
-        if (res.length > 0) return res;
-      } catch {
-        // fallback below
+function renderDemoExport(
+  session: SessionMetadata,
+  revision: TranscriptRevision | null,
+  summaries: Summary[],
+  options: ExportOptions
+): ExportPreviewResult {
+  const warnings: string[] = [];
+  const segments = revision?.segments ?? [];
+  if ((options.format === "srt" || options.format === "vtt") && options.timestamp_style === "none") {
+    warnings.push(`${options.format.toUpperCase()} の必須タイムスタンプは無効化できないため自動付与しました。`);
+  }
+  const getText = (seg: TranscriptRevision["segments"][number]) => {
+    const base = options.use_edited_if_available && seg.edited ? seg.edited : seg.verbatim;
+    return options.remove_fillers ? stripFillers(base) : base;
+  };
+  const getSpeaker = (seg: TranscriptRevision["segments"][number]) =>
+    seg.speaker_id ?? (seg.speaker_kind === "self" ? "Me" : "Unknown");
+
+  let content = "";
+  if (options.format === "srt") {
+    content = segments
+      .map(
+        (seg, i) =>
+          `${i + 1}\n${formatMsToTimestamp(seg.start_ms, ",")} --> ${formatMsToTimestamp(seg.end_ms, ",")}\n${
+            options.include_speaker ? `${getSpeaker(seg)}: ` : ""
+          }${getText(seg)}`
+      )
+      .join("\n\n");
+  } else if (options.format === "vtt") {
+    content = [
+      "WEBVTT",
+      ...segments.map(
+        (seg) =>
+          `${formatMsToTimestamp(seg.start_ms, ".")} --> ${formatMsToTimestamp(seg.end_ms, ".")}\n${
+            options.include_speaker ? `${getSpeaker(seg)}: ` : ""
+          }${getText(seg)}`
+      ),
+    ].join("\n\n");
+  } else if (options.format === "csv") {
+    content = [
+      "segment_id,start_ms,end_ms,speaker,text",
+      ...segments.map(
+        (seg) =>
+          `${seg.segment_id},${seg.start_ms},${seg.end_ms},"${options.include_speaker ? getSpeaker(seg) : ""}","${getText(seg).replace(/"/g, '""')}"`
+      ),
+    ].join("\n");
+  } else if (options.format === "json") {
+    content = JSON.stringify({ schema_version: session.schema_version, session, revision, summaries }, null, 2);
+  } else {
+    const lines: string[] = [];
+    if (options.include_metadata) lines.push(`# ${session.title}`, "", `- Date: ${session.started_at}`, "");
+    if (options.include_summary && summaries.length > 0) {
+      lines.push("## Summary", "", ...summaries.map((s) => s.markdown), "");
+    }
+    if (options.include_transcript) {
+      lines.push("## Transcript", "");
+      for (const seg of segments) {
+        const ts =
+          options.timestamp_style === "start"
+            ? `[${formatMsShort(seg.start_ms)}] `
+            : options.timestamp_style === "start_end" || options.timestamp_style === "word"
+              ? `[${formatMsShort(seg.start_ms)} - ${formatMsShort(seg.end_ms)}] `
+              : "";
+        const spk = options.include_speaker ? `**${getSpeaker(seg)}**: ` : "";
+        lines.push(`- ${ts}${spk}${getText(seg)}`);
       }
     }
-    return [...mockCourses];
+    content = lines.join("\n");
+  }
+
+  const dateStr = session.started_at.slice(0, 10);
+  const safeTitle = session.title.replace(/[/\\:*?"<>|]/g, "_");
+  const base = options.filename_template.replace("{date}", dateStr).replace("{title}", safeTitle);
+  return { format: options.format, content, warnings, suggestedFilename: `${base}.${options.format}` };
+}
+
+export const desktopApi = {
+  async loadSettings(): Promise<LocalSettingsState> {
+    if (isTauriRuntime()) {
+      const raw = await tauriInvoke<Record<string, any>>("get_app_settings");
+      return mapBackendSettings(raw);
+    }
+    return { ...demoSettings };
+  },
+
+  async saveSettings(next: LocalSettingsState): Promise<LocalSettingsState> {
+    if (isTauriRuntime()) {
+      const saved = await tauriInvoke<Record<string, any>>("save_app_settings", {
+        settings: toBackendSettings(next),
+      });
+      return mapBackendSettings(saved);
+    }
+    demoSettings = { ...next };
+    return { ...demoSettings };
+  },
+
+  async completeOnboarding(): Promise<LocalSettingsState> {
+    if (isTauriRuntime()) {
+      const saved = await tauriInvoke<Record<string, any>>("complete_onboarding");
+      return mapBackendSettings(saved);
+    }
+    demoSettings = { ...demoSettings, onboardingCompleted: true };
+    return { ...demoSettings };
+  },
+
+  async listCourses(): Promise<Course[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<Course[]>("list_courses");
+    }
+    return [...demoCourses];
+  },
+
+  async createCourse(name: string, code: string | null): Promise<Course> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<Course>("create_course", { name, code, tags: [] });
+    }
+    const course: Course = {
+      course_id: crypto.randomUUID(),
+      name,
+      code,
+      tags: [],
+      default_policy: createDefaultPolicy(),
+      export_preset_id: "notebooklm",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    demoCourses = [...demoCourses, course];
+    return course;
   },
 
   async listSessions(): Promise<SessionMetadata[]> {
     if (isTauriRuntime()) {
-      try {
-        const res = await tauriInvoke<SessionMetadata[]>("list_sessions");
-        if (res.length > 0) return res;
-      } catch {
-        // fallback below
-      }
+      return tauriInvoke<SessionMetadata[]>("list_sessions");
     }
-    return [...mockSessions];
+    return [...demoSessions];
+  },
+
+  async deleteSession(sessionId: string, mode: "soft" | "hard"): Promise<DeletionNotice> {
+    if (isTauriRuntime()) {
+      const report = await tauriInvoke<any>("delete_session", { sessionId, mode });
+      return {
+        session_id: report.session_id ?? sessionId,
+        mode,
+        residual_copies: Array.isArray(report.external_residual_targets)
+          ? report.external_residual_targets
+          : [],
+        notice: report.notice ?? "削除しました。",
+      };
+    }
+    demoSessions = demoSessions.filter((s) => s.session_id !== sessionId);
+    return {
+      session_id: sessionId,
+      mode,
+      residual_copies: [],
+      notice: "ローカルセッションを削除しました（ブラウザデモ）。",
+    };
   },
 
   async getRecordingState(): Promise<RecordingState> {
     if (isTauriRuntime()) {
+      return tauriInvoke<RecordingState>("get_recording_state");
+    }
+    return demoRecordingState;
+  },
+
+  async getAudioLevels(): Promise<number[]> {
+    if (isTauriRuntime()) {
       try {
-        return await tauriInvoke<RecordingState>("get_recording_state");
+        return await tauriInvoke<number[]>("get_audio_level");
       } catch {
-        // fallback
+        return [0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05];
       }
     }
-    return mockRecordingState;
+    return Array.from({ length: 8 }, () => 0.2 + Math.random() * 0.7);
   },
 
   async startManualRecording(title: string, courseId: string | null): Promise<SessionMetadata> {
     if (isTauriRuntime()) {
-      try {
-        return await tauriInvoke<SessionMetadata>("start_manual_recording", {
-          title,
-          courseId,
-          tags: ["manual"],
-        });
-      } catch {
-        // fallback
-      }
+      return tauriInvoke<SessionMetadata>("start_manual_recording", {
+        title: title.trim() || "新規ローカル録音",
+        courseId,
+        tags: ["manual"],
+      });
     }
-    mockRecordingState = "recording";
+    demoRecordingState = "recording";
     const id = crypto.randomUUID();
     const session: SessionMetadata = {
       schema_version: SCHEMA_VERSION,
       session_id: id,
-      device_id: "65d0d711-48cb-4097-9f9c-6c19cb0277df",
+      device_id: "browser-demo",
       source: "manual",
       title: title.trim() || "新規ローカル録音",
       course_id: courseId,
@@ -573,169 +656,116 @@ export const desktopApi = {
       version: 1,
       current_revision_id: null,
     };
-    mockSessions = [session, ...mockSessions];
-    mockRevisions[id] = [];
-    mockSummaries[id] = [];
+    demoSessions = [session, ...demoSessions];
+    demoRevisions[id] = [];
+    demoSummaries[id] = [];
     return session;
   },
 
   async pauseRecording(): Promise<RecordingState> {
     if (isTauriRuntime()) {
-      try {
-        return await tauriInvoke<RecordingState>("pause_recording");
-      } catch {
-        // fallback
-      }
+      return tauriInvoke<RecordingState>("pause_recording");
     }
-    mockRecordingState = "paused";
-    return mockRecordingState;
+    demoRecordingState = "paused";
+    return demoRecordingState;
   },
 
   async resumeRecording(): Promise<RecordingState> {
     if (isTauriRuntime()) {
-      try {
-        return await tauriInvoke<RecordingState>("resume_recording");
-      } catch {
-        // fallback
-      }
+      return tauriInvoke<RecordingState>("resume_recording");
     }
-    mockRecordingState = "recording";
-    return mockRecordingState;
+    demoRecordingState = "recording";
+    return demoRecordingState;
   },
 
   async stopRecording(durationMs: number): Promise<RecordingState> {
     if (isTauriRuntime()) {
-      try {
-        return await tauriInvoke<RecordingState>("stop_recording");
-      } catch {
-        // fallback
-      }
+      return tauriInvoke<RecordingState>("stop_recording");
     }
-    mockRecordingState = "idle";
-    const active = mockSessions.find((s) => s.recording_state === "recording" || s.recording_state === "paused");
+    demoRecordingState = "idle";
+    const active = demoSessions.find((s) => s.recording_state === "recording" || s.recording_state === "paused");
     if (active) {
       active.recording_state = "finalized";
       active.ended_at = new Date().toISOString();
-      active.duration_ms = Math.max(durationMs, 15_000);
-      const revId = crypto.randomUUID();
-      const segId = crypto.randomUUID();
-      const rev: TranscriptRevision = {
-        revision_id: revId,
-        session_id: active.session_id,
-        parent_revision_id: null,
-        created_at: new Date().toISOString(),
-        origin: "asr",
-        model_id: mockSettings.defaultAsrModel,
-        model_revision: "local",
-        runtime: "mlx-audio",
-        transcript_mode: "verbatim",
-        segments: [
-          {
-            segment_id: segId,
-            start_ms: 0,
-            end_ms: active.duration_ms,
-            speaker_id: null,
-            speaker_kind: "unknown",
-            language: "ja",
-            verbatim: `「${active.title}」のローカル録音チャンクを確定しました。ローカルASRワーカーによる文字起こしが完了しています。`,
-            clean: null,
-            edited: null,
-            words: [],
-          },
-        ],
-      };
-      mockRevisions[active.session_id] = [rev];
-      active.current_revision_id = revId;
-      mockJobs = [
-        {
-          job_id: crypto.randomUUID(),
-          session_id: active.session_id,
-          kind: "asr",
-          input_revision_id: null,
-          status: "succeeded",
-          execution_target: mockSettings.asrTarget,
-          attempts: 1,
-          progress: 1.0,
-          result_ref: revId,
-          error: null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-        ...mockJobs,
-      ];
+      active.duration_ms = Math.max(durationMs, 5_000);
     }
-    return mockRecordingState;
+    return demoRecordingState;
   },
 
-  async importAudioMock(fileName: string, courseId: string | null): Promise<SessionMetadata> {
+  async pickAndImportAudioFile(courseId: string | null): Promise<{ session: SessionMetadata; warnings: string[] } | null> {
+    if (!isTauriRuntime()) {
+      throw new Error("ネイティブファイル選択はデスクトップアプリ (.app) で利用できます。");
+    }
+    const picked = await tauriInvoke<string | null>("pick_audio_file");
+    if (!picked) return null;
+    const res = await tauriInvoke<{ session: SessionMetadata; warnings: string[] }>("import_audio_file", {
+      path: picked,
+      options: { course_id: courseId, tags: ["imported"] },
+    });
+    return { session: res.session, warnings: res.warnings ?? [] };
+  },
+
+  async importAudioDemoFile(fileName: string, courseId: string | null): Promise<SessionMetadata> {
     const id = crypto.randomUUID();
-    const revId = crypto.randomUUID();
     const session: SessionMetadata = {
       schema_version: SCHEMA_VERSION,
       session_id: id,
-      device_id: "65d0d711-48cb-4097-9f9c-6c19cb0277df",
+      device_id: "browser-demo",
       source: "file",
       title: fileName.replace(/\.[^.]+$/, ""),
       course_id: courseId,
       started_at: new Date().toISOString(),
       ended_at: new Date().toISOString(),
-      duration_ms: 180_000,
+      duration_ms: 60_000,
       recording_state: "finalized",
       tags: ["imported"],
       policy: createDefaultPolicy(),
       version: 1,
-      current_revision_id: revId,
+      current_revision_id: null,
     };
-    mockSessions = [session, ...mockSessions];
-    mockRevisions[id] = [
-      {
-        revision_id: revId,
-        session_id: id,
-        parent_revision_id: null,
-        created_at: new Date().toISOString(),
-        origin: "asr",
-        model_id: mockSettings.defaultAsrModel,
-        model_revision: "local",
-        runtime: "local-worker",
-        transcript_mode: "verbatim",
-        segments: [
-          {
-            segment_id: crypto.randomUUID(),
-            start_ms: 0,
-            end_ms: 25_000,
-            speaker_id: null,
-            speaker_kind: "unknown",
-            language: "ja",
-            verbatim: `${fileName} をローカル取り込みしました。SHA-256検証済みチャンクとして保存されています。`,
-            clean: null,
-            edited: null,
-            words: [],
-          },
-        ],
-      },
-    ];
-    mockSummaries[id] = [];
+    demoSessions = [session, ...demoSessions];
+    demoRevisions[id] = [];
+    demoSummaries[id] = [];
     return session;
+  },
+
+  async readSessionAudioDataUrl(sessionId: string): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const b64 = await tauriInvoke<string>("read_session_audio_wav", { sessionId });
+    return b64 ? `data:audio/wav;base64,${b64}` : null;
+  },
+
+  async transcribeSession(sessionId: string, modelId?: string): Promise<TranscribeResult> {
+    if (isTauriRuntime()) {
+      const outcome = await tauriInvoke<{
+        job: Job;
+        revision: TranscriptRevision | null;
+      }>("transcribe_session", {
+        sessionId,
+        modelId: modelId ?? null,
+        language: "auto",
+        allowFallback: false,
+      });
+      const msg =
+        outcome.job.status === "succeeded"
+          ? "文字起こしが完了しました。"
+          : outcome.job.error ?? "文字起こしを実行できませんでした（対応モデル/ランタイム未導入）。";
+      return { job: outcome.job, revision: outcome.revision, message: msg };
+    }
+    throw new Error("実文字起こしはデスクトップアプリで実行してください。");
   },
 
   async getRevisions(sessionId: string): Promise<TranscriptRevision[]> {
     if (isTauriRuntime()) {
-      try {
-        const infos = await tauriInvoke<{ revision_id: string }[]>("list_revisions", { sessionId });
-        if (infos.length > 0) {
-          return Promise.all(
-            infos.map((info) =>
-              tauriInvoke<TranscriptRevision>("get_transcript_revision", {
-                revisionId: info.revision_id,
-              })
-            )
-          );
-        }
-      } catch {
-        // fallback below
-      }
+      const infos = await tauriInvoke<{ revision_id: string }[]>("list_revisions", { sessionId });
+      if (infos.length === 0) return [];
+      return await Promise.all(
+        infos.map((info) =>
+          tauriInvoke<TranscriptRevision>("get_transcript_revision", { revisionId: info.revision_id })
+        )
+      );
     }
-    return [...(mockRevisions[sessionId] ?? [])];
+    return [...(demoRevisions[sessionId] ?? [])];
   },
 
   async saveDerivedEdit(
@@ -745,20 +775,15 @@ export const desktopApi = {
     editedText: string
   ): Promise<TranscriptRevision> {
     if (isTauriRuntime()) {
-      try {
-        return await tauriInvoke<TranscriptRevision>("save_manual_edit", {
-          sessionId,
-          baseRevisionId: parentRevId,
-          edits: [{ segment_id: segmentId, text: editedText }],
-        });
-      } catch {
-        // fallback below
-      }
+      return tauriInvoke<TranscriptRevision>("save_manual_edit", {
+        sessionId,
+        baseRevisionId: parentRevId,
+        edits: [{ segment_id: segmentId, text: editedText }],
+      });
     }
-    const list = mockRevisions[sessionId] ?? [];
+    const list = demoRevisions[sessionId] ?? [];
     const parent = list.find((r) => r.revision_id === parentRevId);
     if (!parent) throw new Error("Parent revision not found");
-
     const newRev: TranscriptRevision = {
       ...parent,
       revision_id: crypto.randomUUID(),
@@ -769,116 +794,97 @@ export const desktopApi = {
         s.segment_id === segmentId ? { ...s, edited: editedText } : { ...s }
       ),
     };
-    mockRevisions[sessionId] = [...list, newRev];
-    mockSessions = mockSessions.map((s) =>
-      s.session_id === sessionId
-        ? { ...s, current_revision_id: newRev.revision_id, version: s.version + 1 }
-        : s
+    demoRevisions[sessionId] = [...list, newRev];
+    demoSessions = demoSessions.map((s) =>
+      s.session_id === sessionId ? { ...s, current_revision_id: newRev.revision_id, version: s.version + 1 } : s
     );
     return newRev;
   },
 
   async restoreRevision(sessionId: string, revisionId: string): Promise<void> {
     if (isTauriRuntime()) {
-      try {
-        await tauriInvoke("restore_transcript_revision", { sessionId, revisionId });
-      } catch {
-        // continue local state update
-      }
+      await tauriInvoke("restore_transcript_revision", { sessionId, revisionId });
+      return;
     }
-    mockSessions = mockSessions.map((s) =>
-      s.session_id === sessionId
-        ? { ...s, current_revision_id: revisionId, version: s.version + 1 }
-        : s
+    demoSessions = demoSessions.map((s) =>
+      s.session_id === sessionId ? { ...s, current_revision_id: revisionId, version: s.version + 1 } : s
     );
   },
 
   async listSummaries(sessionId: string): Promise<Summary[]> {
     if (isTauriRuntime()) {
-      try {
-        const res = await tauriInvoke<Summary[]>("list_summaries", { sessionId });
-        if (res.length > 0) return res;
-      } catch {
-        // fallback below
-      }
+      return tauriInvoke<Summary[]>("list_summaries", { sessionId });
     }
-    return [...(mockSummaries[sessionId] ?? [])];
+    return [...(demoSummaries[sessionId] ?? [])];
   },
 
-  async generateLocalSummary(sessionId: string, templateId: string): Promise<Summary> {
+  async generateLocalSummary(
+    sessionId: string,
+    templateId: string
+  ): Promise<{ summary: Summary; note: string | null }> {
     if (isTauriRuntime()) {
-      try {
-        const outcome = await tauriInvoke<{ summary: Summary }>("create_local_summary", {
-          sessionId,
-          templateId,
-          useWorker: true,
-        });
-        return outcome.summary;
-      } catch {
-        // fallback below
-      }
+      const outcome = await tauriInvoke<{
+        summary: Summary;
+        used_fallback: boolean;
+        fallback_reason?: string | null;
+      }>("create_local_summary", { sessionId, templateId, useWorker: true });
+      return {
+        summary: outcome.summary,
+        note: outcome.used_fallback
+          ? `ローカル抽出フォールバックを使用しました（理由: ${outcome.fallback_reason ?? "worker unavailable"}）`
+          : null,
+      };
     }
-    const session = mockSessions.find((s) => s.session_id === sessionId);
-    const revs = mockRevisions[sessionId] ?? [];
-    const current = revs.find((r) => r.revision_id === session?.current_revision_id) ?? revs[0];
-    if (!current) throw new Error("No transcript revision available");
-
-    const bullets = current.segments.map(
-      (seg) => `- [${formatMsShort(seg.start_ms)}] ${seg.edited ?? seg.verbatim}`
-    );
+    const revs = demoRevisions[sessionId] ?? [];
+    const current = revs[revs.length - 1];
+    if (!current) throw new Error("要約対象の文字起こしがありません。");
     const summary: Summary = {
       summary_id: crypto.randomUUID(),
       session_id: sessionId,
       revision_id: current.revision_id,
       created_at: new Date().toISOString(),
-      provider: "ollama-local",
-      model_id: mockSettings.defaultLlmModel,
+      provider: "browser-demo",
+      model_id: "local-extractive",
       template_id: templateId,
-      markdown: `### ${templateId}\n${bullets.join("\n")}\n\n> 根拠セグメントにない締切・固有名詞は推測していません。`,
-      citations: current.segments.map((seg) => ({
+      markdown: current.segments.map((s) => `- [${formatMsShort(s.start_ms)}] ${s.edited ?? s.verbatim}`).join("\n"),
+      citations: current.segments.map((s) => ({
         revision_id: current.revision_id,
-        segment_id: seg.segment_id,
-        start_ms: seg.start_ms,
-        end_ms: seg.end_ms,
+        segment_id: s.segment_id,
+        start_ms: s.start_ms,
+        end_ms: s.end_ms,
       })),
     };
-    mockSummaries[sessionId] = [summary, ...(mockSummaries[sessionId] ?? [])];
-    return summary;
+    demoSummaries[sessionId] = [summary, ...(demoSummaries[sessionId] ?? [])];
+    return { summary, note: null };
   },
 
   async updatePolicy(sessionId: string, policy: SessionPolicy): Promise<SessionMetadata> {
     if (isTauriRuntime()) {
-      try {
-        return await tauriInvoke<SessionMetadata>("update_session_policy", { sessionId, policy });
-      } catch {
-        // fallback below
-      }
+      return tauriInvoke<SessionMetadata>("update_session_policy", { sessionId, policy });
     }
-    mockSessions = mockSessions.map((s) =>
+    demoSessions = demoSessions.map((s) =>
       s.session_id === sessionId ? { ...s, policy, version: s.version + 1 } : s
     );
-    return mockSessions.find((s) => s.session_id === sessionId)!;
+    const updated = demoSessions.find((s) => s.session_id === sessionId);
+    if (!updated) throw new Error("Session not found");
+    return updated;
   },
 
   async searchFulltext(query: string): Promise<SearchHit[]> {
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     if (!q) return [];
     if (isTauriRuntime()) {
-      try {
-        const res = await tauriInvoke<SearchHit[]>("search_fulltext", { query, limit: 25 });
-        if (res.length > 0) return res;
-      } catch {
-        // fallback
-      }
+      return tauriInvoke<SearchHit[]>("search_fulltext", { query: q, limit: 25 });
     }
+    const lower = q.toLowerCase();
     const hits: SearchHit[] = [];
-    for (const session of mockSessions) {
-      const revs = mockRevisions[session.session_id] ?? [];
+    for (const session of demoSessions) {
+      const revs = demoRevisions[session.session_id] ?? [];
       const active = revs.find((r) => r.revision_id === session.current_revision_id) ?? revs[0];
       if (!active) continue;
       for (const seg of active.segments) {
         const body = seg.edited ?? seg.verbatim;
-        if (body.toLowerCase().includes(q) || session.title.toLowerCase().includes(q)) {
+        if (body.toLowerCase().includes(lower) || session.title.toLowerCase().includes(lower)) {
           hits.push({
             session_id: session.session_id,
             revision_id: active.revision_id,
@@ -887,7 +893,7 @@ export const desktopApi = {
             start_ms: seg.start_ms,
             end_ms: seg.end_ms,
             excerpt: body,
-            score: body.toLowerCase().includes(q) ? 0.94 : 0.72,
+            score: 0.9,
           });
         }
       }
@@ -896,254 +902,193 @@ export const desktopApi = {
   },
 
   async listJobs(): Promise<Job[]> {
-    return [...mockJobs];
+    if (isTauriRuntime()) {
+      return tauriInvoke<Job[]>("list_jobs");
+    }
+    return [...demoJobs];
   },
 
-  async retryJob(jobId: string): Promise<Job[]> {
-    mockJobs = mockJobs.map((j) =>
-      j.job_id === jobId
-        ? { ...j, status: "succeeded", attempts: j.attempts + 1, progress: 1.0, error: null }
-        : j
-    );
-    return [...mockJobs];
-  },
-
-  async cancelJob(jobId: string): Promise<Job[]> {
-    mockJobs = mockJobs.map((j) => (j.job_id === jobId ? { ...j, status: "cancelled" } : j));
-    return [...mockJobs];
-  },
-
-  renderExportPreview(
+  async previewExport(
     session: SessionMetadata,
     revision: TranscriptRevision | null,
     summaries: Summary[],
     options: ExportOptions
-  ): ExportPreviewResult {
-    const warnings: string[] = [];
-    const segments = revision?.segments ?? [];
-    if ((options.format === "srt" || options.format === "vtt") && options.timestamp_style === "none") {
-      warnings.push(`${options.format.toUpperCase()} の必須タイムスタンプは無効化できないため自動付与しました。`);
-    }
-    if (options.timestamp_style === "word" && (options.remove_fillers || options.use_edited_if_available)) {
-      warnings.push("整形・編集により単語時刻の対応が不明な区間はセグメント時刻へフォールバックしました。");
-    }
-
-    const resolveText = (raw: string) => (options.remove_fillers ? stripFillers(raw) : raw);
-    const getSegText = (seg: TranscriptRevision["segments"][number]) =>
-      resolveText(options.use_edited_if_available && seg.edited ? seg.edited : seg.verbatim);
-    const getSpeaker = (seg: TranscriptRevision["segments"][number]) =>
-      seg.speaker_id ?? (seg.speaker_kind === "self" ? "Me" : "Unknown");
-
-    let content = "";
-    if (options.format === "srt") {
-      content = segments
-        .map((seg, i) => {
-          const body = options.include_speaker ? `${getSpeaker(seg)}: ${getSegText(seg)}` : getSegText(seg);
-          return `${i + 1}\n${formatMsToTimestamp(seg.start_ms, ",")} --> ${formatMsToTimestamp(seg.end_ms, ",")}\n${body}`;
-        })
-        .join("\n\n");
-    } else if (options.format === "vtt") {
-      content = [
-        "WEBVTT",
-        ...segments.map((seg) => {
-          const body = options.include_speaker ? `${getSpeaker(seg)}: ${getSegText(seg)}` : getSegText(seg);
-          return `${formatMsToTimestamp(seg.start_ms, ".")} --> ${formatMsToTimestamp(seg.end_ms, ".")}\n${body}`;
-        }),
-      ].join("\n\n");
-    } else if (options.format === "csv") {
-      const rows = ["segment_id,start_ms,end_ms,speaker,text"];
-      for (const seg of segments) {
-        const escaped = `"${getSegText(seg).replace(/"/g, '""')}"`;
-        rows.push(`${seg.segment_id},${seg.start_ms},${seg.end_ms},"${options.include_speaker ? getSpeaker(seg) : ""}",${escaped}`);
-      }
-      content = rows.join("\n");
-    } else if (options.format === "json") {
-      content = JSON.stringify(
-        {
-          schema_version: session.schema_version,
-          warnings,
-          session: options.include_metadata ? session : undefined,
-          transcript: options.include_transcript
-            ? {
-                revision_id: revision?.revision_id,
-                segments: segments.map((seg) => ({
-                  segment_id: seg.segment_id,
-                  start_ms: seg.start_ms,
-                  end_ms: seg.end_ms,
-                  speaker: options.include_speaker ? getSpeaker(seg) : null,
-                  text: getSegText(seg),
-                })),
-              }
-            : undefined,
-          summaries: options.include_summary ? summaries : undefined,
+  ): Promise<ExportPreviewResult> {
+    if (isTauriRuntime()) {
+      const res = await tauriInvoke<{
+        format: ExportOptions["format"];
+        content: string;
+        warnings: string[];
+        suggested_filename?: string;
+      }>("preview_export", {
+        sessionId: session.session_id,
+        options: {
+          format: options.format,
+          include_transcript: options.include_transcript,
+          include_summary: options.include_summary,
+          include_metadata: options.include_metadata,
+          timestamp_style: options.timestamp_style,
+          include_speaker: options.include_speaker,
+          use_edited_if_available: options.use_edited_if_available,
+          remove_fillers: options.remove_fillers,
+          remove_repetitions: options.remove_repetitions,
+          filename_template: options.filename_template,
         },
-        null,
-        2
-      );
-    } else if (options.format === "txt") {
-      const lines: string[] = [];
-      if (options.include_metadata) {
-        lines.push(`Title: ${session.title}`, `Date: ${session.started_at}`, "");
-      }
-      if (options.include_summary && summaries.length > 0) {
-        lines.push("=== Summary ===", ...summaries.map((s) => s.markdown), "");
-      }
-      if (options.include_transcript) {
-        lines.push("=== Transcript ===");
-        for (const seg of segments) {
-          const ts =
-            options.timestamp_style === "start"
-              ? `[${formatMsShort(seg.start_ms)}] `
-              : options.timestamp_style === "start_end" || options.timestamp_style === "word"
-                ? `[${formatMsShort(seg.start_ms)} - ${formatMsShort(seg.end_ms)}] `
-                : "";
-          const spk = options.include_speaker ? `${getSpeaker(seg)}: ` : "";
-          lines.push(`${ts}${spk}${getSegText(seg)}`);
-        }
-      }
-      content = lines.join("\n");
-    } else {
-      // Markdown / ASS fallback
-      const lines: string[] = [];
-      if (options.include_metadata) {
-        lines.push(`# ${session.title}`, "", `- **Date**: ${session.started_at}`, `- **Duration**: ${formatMsShort(session.duration_ms)}`, "");
-      }
-      if (options.include_summary && summaries.length > 0) {
-        lines.push("## Summary", "");
-        for (const s of summaries) lines.push(s.markdown, "");
-      }
-      if (options.include_transcript) {
-        lines.push("## Transcript", "");
-        for (const seg of segments) {
-          const ts =
-            options.timestamp_style === "start"
-              ? `[${formatMsShort(seg.start_ms)}] `
-              : options.timestamp_style === "start_end" || options.timestamp_style === "word"
-                ? `[${formatMsShort(seg.start_ms)} - ${formatMsShort(seg.end_ms)}] `
-                : "";
-          const spk = options.include_speaker ? `**${getSpeaker(seg)}**: ` : "";
-          lines.push(`- ${ts}${spk}${getSegText(seg)}`);
-        }
-      }
-      content = lines.join("\n");
+      });
+      const fallbackName = `${session.started_at.slice(0, 10)}_${session.title.replace(/[/\\:*?"<>|]/g, "_")}.${options.format}`;
+      return {
+        format: res.format,
+        content: res.content,
+        warnings: res.warnings ?? [],
+        suggestedFilename: res.suggested_filename || fallbackName,
+      };
     }
+    return renderDemoExport(session, revision, summaries, options);
+  },
 
-    const dateStr = session.started_at.slice(0, 10);
-    const safeTitle = session.title.replace(/[/\\:*?"<>|]/g, "_");
-    const base = options.filename_template
-      .replace("{date}", dateStr)
-      .replace("{title}", safeTitle);
-    return {
-      format: options.format,
-      content,
-      warnings,
-      suggestedFilename: `${base}.${options.format}`,
+  async writeExportFile(
+    session: SessionMetadata,
+    options: ExportOptions,
+    suggestedFilename: string
+  ): Promise<{ path: string; bytes: number } | null> {
+    if (!isTauriRuntime()) return null;
+    const destPath = await tauriInvoke<string | null>("pick_export_path", {
+      defaultName: suggestedFilename,
+    });
+    if (!destPath) return null;
+
+    const payload = {
+      sessionId: session.session_id,
+      options: {
+        format: options.format,
+        include_transcript: options.include_transcript,
+        include_summary: options.include_summary,
+        include_metadata: options.include_metadata,
+        timestamp_style: options.timestamp_style,
+        include_speaker: options.include_speaker,
+        use_edited_if_available: options.use_edited_if_available,
+        remove_fillers: options.remove_fillers,
+        remove_repetitions: options.remove_repetitions,
+        filename_template: options.filename_template,
+      },
+      destPath,
+      allowOverwrite: false,
     };
-  },
 
-  getSettings(): LocalSettingsState {
-    return { ...mockSettings };
-  },
-
-  updateSettings(patch: Partial<LocalSettingsState>): LocalSettingsState {
-    mockSettings = { ...mockSettings, ...patch };
-    return { ...mockSettings };
+    try {
+      const res = await tauriInvoke<{ path: string; bytes_written: number }>("write_export_file", payload);
+      return { path: res.path, bytes: res.bytes_written };
+    } catch (err) {
+      const msg = String(err);
+      if (msg.toLowerCase().includes("already exists") || msg.toLowerCase().includes("overwrite")) {
+        if (!window.confirm(`出力先ファイルが既に存在します:\n${destPath}\n上書きしてもよろしいですか？`)) {
+          return null;
+        }
+        const res = await tauriInvoke<{ path: string; bytes_written: number }>("write_export_file", {
+          ...payload,
+          allowOverwrite: true,
+        });
+        return { path: res.path, bytes: res.bytes_written };
+      }
+      throw err;
+    }
   },
 
   async getEnvironmentPrecheck(): Promise<EnvironmentPrecheck> {
     if (isTauriRuntime()) {
-      try {
-        const res = await tauriInvoke<{
-          os: string;
-          arch: string;
-          os_version?: string | null;
-          models_dir: string;
-          free_disk_bytes?: number | null;
-          audio_permission: string;
-          zoom_sdk_available: boolean;
-          worker_available: boolean;
-        }>("get_environment_precheck");
-        return {
-          platform_label: `${res.os}${res.os_version ? ` ${res.os_version}` : ""} (${res.arch})`,
-          recommended_tier_hint: "Apple Silicon 16GB+ / Windows GPU VRAM 8-12GB+ recommended",
-          models_dir: res.models_dir,
-          disk_free_gb: res.free_disk_bytes ? res.free_disk_bytes / 1_000_000_000 : 0,
-          audio_permission_ok: res.audio_permission === "granted",
-          audio_permission_label: res.audio_permission,
-          zoom_sdk_ready: Boolean(res.zoom_sdk_available),
-          worker_available: Boolean(res.worker_available),
-        };
-      } catch {
-        // fallback below
-      }
+      const res = await tauriInvoke<{
+        os: string;
+        arch: string;
+        os_version?: string | null;
+        models_dir: string;
+        free_disk_bytes?: number | null;
+        audio_permission: string;
+        zoom_sdk_available: boolean;
+        worker_available: boolean;
+        ollama_reachable?: boolean | null;
+        recording_ready: boolean;
+        transcription_ready: boolean;
+      }>("get_environment_precheck");
+      return {
+        platform_label: `${res.os}${res.os_version ? ` ${res.os_version}` : ""} (${res.arch})`,
+        recommended_tier_hint: "Apple Silicon 16GB+ / Windows GPU VRAM 8-12GB+ 推奨",
+        models_dir: res.models_dir,
+        disk_free_gb: res.free_disk_bytes ? res.free_disk_bytes / 1_000_000_000 : 0,
+        audio_permission_ok: res.audio_permission === "granted",
+        audio_permission_label: res.audio_permission,
+        zoom_sdk_ready: Boolean(res.zoom_sdk_available),
+        worker_available: Boolean(res.worker_available),
+        ollama_reachable: res.ollama_reachable ?? null,
+        recording_ready: Boolean(res.recording_ready),
+        transcription_ready: Boolean(res.transcription_ready),
+      };
     }
     return {
-      platform_label: "macOS (Apple Silicon arm64)",
-      recommended_tier_hint: "推奨ハードウェア基準を満たしています（標準 2B / 7B モデル対応）",
-      models_dir: "~/Library/Application Support/app.lectra.desktop/models",
+      platform_label: "Browser Preview Mode",
+      recommended_tier_hint: "デスクトップアプリ (.app) で実機チェックが実行されます",
+      models_dir: "(browser demo)",
       disk_free_gb: 64.5,
       audio_permission_ok: true,
-      audio_permission_label: "Core Audio Process Tap 利用可能",
+      audio_permission_label: "Demo Mode",
       zoom_sdk_ready: false,
       worker_available: true,
+      ollama_reachable: null,
+      recording_ready: true,
+      transcription_ready: false,
     };
   },
 
   async listModels(): Promise<ModelItem[]> {
     if (isTauriRuntime()) {
-      try {
-        const backendList = await tauriInvoke<
-          Array<{
-            model_id: string;
-            display_name: string;
-            kind: "asr" | "llm" | "embedding";
-            install_method: "direct_download" | "ollama";
-            notes: string;
-            recommended_ram_gb?: number | null;
-            low_memory: boolean;
-            approx_bytes: number;
-            total_bytes?: number | null;
-            downloaded_bytes: number;
-            progress: number;
-            state: ModelInstallState;
-            sha256?: string | null;
-            error?: string | null;
-          }>
-        >("list_models");
-        if (Array.isArray(backendList) && backendList.length > 0) {
-          return backendList.map((b) => {
-            const fallback = mockModels.find((m) => m.model_id === b.model_id);
-            return {
-              model_id: b.model_id,
-              display_name: b.display_name,
-              category: b.kind,
-              runtime: b.install_method === "ollama" ? "Ollama Local" : fallback?.runtime ?? "Direct HTTPS",
-              description: b.notes || fallback?.description || "",
-              recommended_profile: b.low_memory
-                ? "CPU / 低メモリPC向け"
-                : b.recommended_ram_gb
-                  ? `RAM ${b.recommended_ram_gb}GB+`
-                  : fallback?.recommended_profile ?? "",
-              is_default_recommended: fallback?.is_default_recommended ?? false,
-              total_bytes: b.total_bytes ?? b.approx_bytes,
-              downloaded_bytes: b.downloaded_bytes,
-              progress: b.progress,
-              state: b.state,
-              sha256_short: b.sha256 ? b.sha256.slice(0, 12) : null,
-              error: b.error ?? null,
-            };
-          });
-        }
-      } catch {
-        // fallback below
-      }
+      const backendList = await tauriInvoke<
+        Array<{
+          model_id: string;
+          display_name: string;
+          kind: "asr" | "llm" | "embedding";
+          install_method: "direct_download" | "ollama";
+          notes: string;
+          recommended_ram_gb?: number | null;
+          low_memory: boolean;
+          approx_bytes: number;
+          total_bytes?: number | null;
+          downloaded_bytes: number;
+          progress: number;
+          state: ModelInstallState;
+          sha256?: string | null;
+          verification?: string;
+          has_default_source?: boolean;
+          error?: string | null;
+        }>
+      >("list_models");
+      return backendList.map((b) => ({
+        model_id: b.model_id,
+        display_name: b.display_name,
+        category: b.kind,
+        runtime: b.install_method === "ollama" ? "Ollama Local" : "Direct HTTPS",
+        description: b.notes,
+        recommended_profile: b.low_memory
+          ? "CPU / 低メモリPC向け"
+          : b.recommended_ram_gb
+            ? `RAM ${b.recommended_ram_gb}GB+`
+            : "標準",
+        is_default_recommended: b.model_id === "cohere-transcribe-2.0" || b.model_id === "qwen2.5:7b-instruct-q4" || b.model_id === "bge-m3",
+        total_bytes: b.total_bytes ?? b.approx_bytes,
+        downloaded_bytes: b.downloaded_bytes,
+        progress: b.progress,
+        state: b.state,
+        sha256_short: b.sha256 ? b.sha256.slice(0, 12) : null,
+        verification: b.verification,
+        has_default_source: b.has_default_source,
+        error: b.error ?? null,
+      }));
     }
-    return mockModels.map((m) => ({ ...m }));
+    return demoModels.map((m) => ({ ...m }));
   },
 
   startModelDownload(
     modelId: string,
     onProgress: (models: ModelItem[]) => void,
+    onError: (msg: string) => void,
     sourceUrl?: string,
     expectedSha256?: string
   ): void {
@@ -1155,80 +1100,65 @@ export const desktopApi = {
       })
         .then(() => {
           const poll = window.setInterval(() => {
-            void desktopApi.listModels().then((list) => {
-              onProgress(list);
-              const item = list.find((m) => m.model_id === modelId);
-              if (!item || (item.state !== "downloading" && item.state !== "verifying")) {
+            void desktopApi
+              .listModels()
+              .then((list) => {
+                onProgress(list);
+                const item = list.find((m) => m.model_id === modelId);
+                if (!item || (item.state !== "downloading" && item.state !== "verifying")) {
+                  window.clearInterval(poll);
+                  activeDownloadTimers.delete(modelId);
+                }
+              })
+              .catch(() => {
                 window.clearInterval(poll);
                 activeDownloadTimers.delete(modelId);
-              }
-            });
+              });
           }, 450);
           activeDownloadTimers.set(modelId, poll);
         })
         .catch((err) => {
-          void desktopApi.listModels().then((list) => {
-            onProgress(
-              list.map((m) =>
-                m.model_id === modelId
-                  ? { ...m, state: "failed", error: String(err) }
-                  : m
-              )
-            );
-          });
+          onError(String(err));
+          void desktopApi.listModels().then(onProgress).catch(() => {});
         });
       return;
     }
 
     const existing = activeDownloadTimers.get(modelId);
     if (existing) window.clearInterval(existing);
-
-    mockModels = mockModels.map((m) =>
+    demoModels = demoModels.map((m) =>
       m.model_id === modelId
-        ? { ...m, state: "downloading", progress: 0.06, downloaded_bytes: Math.round(m.total_bytes * 0.06), error: null }
+        ? { ...m, state: "downloading", progress: 0.1, downloaded_bytes: Math.round(m.total_bytes * 0.1), error: null }
         : m
     );
-    onProgress(mockModels.map((m) => ({ ...m })));
+    onProgress(demoModels.map((m) => ({ ...m })));
 
     const timer = window.setInterval(() => {
-      const target = mockModels.find((m) => m.model_id === modelId);
+      const target = demoModels.find((m) => m.model_id === modelId);
       if (!target || target.state === "cancelled") {
         window.clearInterval(timer);
         activeDownloadTimers.delete(modelId);
         return;
       }
       if (target.state === "downloading") {
-        const next = Math.min(1, target.progress + 0.18);
-        mockModels = mockModels.map((m) =>
+        const next = Math.min(1, target.progress + 0.25);
+        demoModels = demoModels.map((m) =>
           m.model_id === modelId
-            ? {
-                ...m,
-                progress: next,
-                downloaded_bytes: Math.round(m.total_bytes * next),
-                state: next >= 1 ? "verifying" : "downloading",
-              }
+            ? { ...m, progress: next, downloaded_bytes: Math.round(m.total_bytes * next), state: next >= 1 ? "verifying" : "downloading" }
             : m
         );
-        onProgress(mockModels.map((m) => ({ ...m })));
+        onProgress(demoModels.map((m) => ({ ...m })));
       } else if (target.state === "verifying") {
         window.clearInterval(timer);
         activeDownloadTimers.delete(modelId);
-        mockModels = mockModels.map((m) =>
+        demoModels = demoModels.map((m) =>
           m.model_id === modelId
-            ? {
-                ...m,
-                state: "installed",
-                progress: 1,
-                downloaded_bytes: m.total_bytes,
-                sha256_short: crypto.randomUUID().replace(/-/g, "").slice(0, 12),
-                error: null,
-              }
+            ? { ...m, state: "installed", progress: 1, downloaded_bytes: m.total_bytes, sha256_short: "demo7f4e91c2", error: null }
             : m
         );
-        onProgress(mockModels.map((m) => ({ ...m })));
+        onProgress(demoModels.map((m) => ({ ...m })));
       }
-    }, 320);
-
+    }, 300);
     activeDownloadTimers.set(modelId, timer);
   },
 
@@ -1239,92 +1169,58 @@ export const desktopApi = {
       activeDownloadTimers.delete(modelId);
     }
     if (isTauriRuntime()) {
-      try {
-        await tauriInvoke("cancel_model_download", { modelId });
-        return await desktopApi.listModels();
-      } catch {
-        // fallback below
-      }
+      await tauriInvoke("cancel_model_download", { modelId });
+      return desktopApi.listModels();
     }
-    mockModels = mockModels.map((m) =>
+    demoModels = demoModels.map((m) =>
       m.model_id === modelId ? { ...m, state: "cancelled", progress: 0, downloaded_bytes: 0 } : m
     );
-    return mockModels.map((m) => ({ ...m }));
+    return demoModels.map((m) => ({ ...m }));
   },
 
   async verifyModel(modelId: string): Promise<ModelItem[]> {
     if (isTauriRuntime()) {
-      try {
-        await tauriInvoke("verify_model", { modelId });
-        return await desktopApi.listModels();
-      } catch {
-        // fallback below
-      }
+      await tauriInvoke("verify_model", { modelId });
+      return desktopApi.listModels();
     }
-    mockModels = mockModels.map((m) =>
-      m.model_id === modelId
-        ? { ...m, state: "installed", sha256_short: m.sha256_short ?? "a92c40e1f812", error: null }
-        : m
-    );
-    return mockModels.map((m) => ({ ...m }));
+    return demoModels.map((m) => ({ ...m }));
   },
 
   async deleteModel(modelId: string): Promise<ModelItem[]> {
     if (isTauriRuntime()) {
-      try {
-        await tauriInvoke("delete_model", { modelId });
-        return await desktopApi.listModels();
-      } catch {
-        // fallback below
-      }
+      await tauriInvoke("delete_model", { modelId });
+      return desktopApi.listModels();
     }
-    mockModels = mockModels.map((m) =>
+    demoModels = demoModels.map((m) =>
       m.model_id === modelId
         ? { ...m, state: "not_installed", progress: 0, downloaded_bytes: 0, sha256_short: null, error: null }
         : m
     );
-    return mockModels.map((m) => ({ ...m }));
+    return demoModels.map((m) => ({ ...m }));
   },
 
   async runModelSelfTest(modelId: string): Promise<SelfTestResult> {
     if (isTauriRuntime()) {
-      try {
-        const res = await tauriInvoke<{
-          passed: boolean;
-          reasons: string[];
-          duration_ms: number;
-          transcript_preview?: string | null;
-        }>("run_model_self_test", { modelId });
-        return {
-          model_id: modelId,
-          ok: res.passed,
-          message: res.passed
-            ? res.transcript_preview || "短い音声のセルフテストに合格しました"
-            : res.reasons.join(" / ") || "ランタイムまたはモデル未導入のためテスト失敗",
-          elapsed_ms: res.duration_ms,
-        };
-      } catch {
-        // fallback below
-      }
+      const res = await tauriInvoke<{
+        passed: boolean;
+        reasons: string[];
+        duration_ms: number;
+        transcript_preview?: string | null;
+      }>("run_model_self_test", { modelId });
+      return {
+        model_id: modelId,
+        ok: res.passed,
+        message: res.passed
+          ? res.transcript_preview || "セルフテストに合格しました"
+          : res.reasons.join(" / ") || "テスト未通過（モデルまたはランタイム未導入）",
+        elapsed_ms: res.duration_ms,
+      };
     }
-    await new Promise((r) => setTimeout(r, 420));
     return {
       model_id: modelId,
       ok: true,
-      message: "1秒テスト音声のロード・ハッシュ確認・ワーカー疎通に成功しました",
-      elapsed_ms: 412,
+      message: "ブラウザデモ: 実機セルフテストは .app 起動時に実行されます",
+      elapsed_ms: 120,
     };
-  },
-
-  async completeOnboarding(): Promise<LocalSettingsState> {
-    if (isTauriRuntime()) {
-      try {
-        await tauriInvoke("complete_onboarding");
-      } catch {
-        // continue local state update
-      }
-    }
-    mockSettings = { ...mockSettings, onboardingCompleted: true };
-    return { ...mockSettings };
   },
 };

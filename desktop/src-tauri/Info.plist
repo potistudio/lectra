@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Merged by the Tauri bundler into Lectra.app/Contents/Info.plist. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Lectra は講義・会議の音声をこの Mac 上にローカル録音するためにマイクを使用します。録音はサーバーやクラウドへ自動送信されません。 / Lectra records lecture audio locally on this Mac. Recordings are never uploaded automatically.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Lectra はオンライン講義の音声をこの Mac 上にローカル録音するためにシステム音声を取り込みます。 / Lectra captures system audio to record online lectures locally on this Mac.</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.education</string>
+</dict>
+</plist>

@@ -3,16 +3,16 @@ from secrets import compare_digest, token_urlsafe
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Request
-from lectra_core import PolicyAction, TranscriptRevision, compute_canonical_hash
+from fastapi import APIRouter, Header, Query, Request
+from lectra_core import JobStatus, PolicyAction, Summary, TranscriptRevision, compute_canonical_hash
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 
-from ..auth import Db, DevicePrincipal, WorkerPrincipal, digest
+from ..auth import Db, DevicePrincipal, ManagementPrincipal, WorkerPrincipal, digest
 from ..config import Settings
 from ..errors import APIError, missing
 from ..models import ArchiveSession, AudioObject, EmbeddingRow, JobRow, Revision, WorkerState, now_ms, timestamp
-from ..services.archive import ArchiveSummary, allowed, owned_session, read_revision, store_revision, store_summary
+from ..services.archive import allowed, owned_session, read_revision, store_revision, store_summary
 from ..services.text import EMBEDDING, SUMMARY_MODEL
 from .audio import object_path, stream_audio
 
@@ -89,7 +89,7 @@ def job_payload(job: JobRow) -> dict:
         "job_id": job.id, "session_id": job.session_id, "kind": job.kind,
         "input_revision_id": job.input_revision_id, "model_id": job.model_id, "status": job.status,
         "attempts": job.attempts, "max_attempts": job.max_attempts, "progress": job.progress,
-        "error": job.error, "result_ref": job.result_ref,
+        "error": job.error, "result_ref": job.result_ref, "created_at": timestamp(job.created_at),
     }
     if job.status == "queued":
         value["queue_reason"] = "awaiting_compatible_worker"
@@ -102,6 +102,23 @@ def owned_job(db: Db, owner_id: str, job_id: UUID) -> JobRow:
     if job is None or job.owner_id != owner_id:
         raise missing()
     return job
+
+
+@router.get("/jobs")
+def list_jobs(db: Db, principal: ManagementPrincipal, status: JobStatus | None = None,
+              session_id: UUID | None = None, cursor: UUID | None = None,
+              limit: Annotated[int, Query(ge=1, le=100)] = 50):
+    query = select(JobRow).where(JobRow.owner_id == principal.owner_id)
+    if status is not None:
+        query = query.where(JobRow.status == status)
+    if session_id is not None:
+        query = query.where(JobRow.session_id == str(session_id))
+    if cursor is not None:
+        previous = owned_job(db, principal.owner_id, cursor)
+        query = query.where(tuple_(JobRow.created_at, JobRow.id) < (previous.created_at, previous.id))
+    rows = list(db.scalars(query.order_by(JobRow.created_at.desc(), JobRow.id.desc()).limit(limit + 1)))
+    return {"items": [job_payload(row) for row in rows[:limit]],
+            "next_cursor": rows[limit - 1].id if len(rows) > limit else None}
 
 
 @router.post("/jobs", status_code=202)
@@ -309,7 +326,7 @@ def complete(job_id: UUID, payload: Completion, request: Request, db: Db, princi
                 raise APIError(422, "invalid_result", "The transcript model and mode must match the job.")
             job.result_ref = store_revision(db, row, revision)["revision_id"]
         elif job.kind == "summarize":
-            summary = ArchiveSummary.model_validate(payload.result)
+            summary = Summary.model_validate(payload.result)
             if str(summary.revision_id) != job.input_revision_id or summary.model_id != job.model_id:
                 raise APIError(422, "invalid_result", "The summary revision and model must match the job.")
             if summary.template_id != job.options["template_id"] or summary.provider not in {"local", SUMMARY_MODEL}:

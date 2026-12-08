@@ -96,8 +96,7 @@ def test_all_tools_exclude_private_and_cross_owner_data_before_counting(host, al
     assert tool(host, token, "get_assignments")[0]["assignments"] == []
 
     with session_scope(host.app.state.sessions) as db:
-        audits = list(db.scalars(select(AuditLog)))
-        assert {row.client_id for row in audits} == {client_id}
+        audits = list(db.scalars(select(AuditLog).where(AuditLog.client_id == client_id)))
         columns = list(AuditLog.__table__.columns.keys())
         serialized = json.dumps([{key: getattr(row, key) for key in columns} for row in audits], ensure_ascii=False)
         for sensitive in [token, "MCP監査対象本文", "MCP要約本文", "非公開情報"]:

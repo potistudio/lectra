@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Course,
   Job,
@@ -11,7 +11,9 @@ import {
 } from "@lectra/schema";
 import {
   Activity,
+  AlertCircle,
   BookOpen,
+  CheckCircle2,
   Download,
   FileAudio,
   Globe,
@@ -22,6 +24,7 @@ import {
   ShieldCheck,
   Sun,
   Wand2,
+  X,
 } from "lucide-react";
 import {
   EnvironmentPrecheck,
@@ -42,21 +45,44 @@ import { SettingsPage } from "./pages/SettingsPage";
 
 type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "setup" | "settings";
 
+const DEFAULT_SETTINGS: LocalSettingsState = {
+  onboardingCompleted: false,
+  language: "ja",
+  theme: "light",
+  autoRecordZoom: false,
+  zoomGraceSeconds: 30,
+  captureMic: false,
+  defaultAsrModel: "cohere-transcribe-2.0",
+  defaultLlmModel: "qwen2.5:7b-instruct-q4",
+  asrTarget: "local",
+  summaryTarget: "local",
+  googleConnected: false,
+  serverConnected: false,
+  serverUrl: "",
+  retentionDays: 365,
+};
+
 export const App: React.FC = () => {
-  const [settings, setSettings] = useState<LocalSettingsState>(() => desktopApi.getSettings());
-  const [page, setPage] = useState<PageId>(() => (desktopApi.getSettings().onboardingCompleted ? "home" : "setup"));
+  const [settings, setSettings] = useState<LocalSettingsState>(DEFAULT_SETTINGS);
+  const [page, setPage] = useState<PageId>("home");
   const [locale, setLocale] = useState<Locale>("ja");
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
   const [courses, setCourses] = useState<Course[]>([]);
   const [sessions, setSessions] = useState<SessionMetadata[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [revisions, setRevisions] = useState<TranscriptRevision[]>([]);
   const [summaries, setSummaries] = useState<Summary[]>([]);
+  const [audioDataUrl, setAudioDataUrl] = useState<string | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+
   const [jobs, setJobs] = useState<Job[]>([]);
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [meterLevels, setMeterLevels] = useState<number[]>([0.2, 0.35, 0.25, 0.4, 0.3, 0.2, 0.35, 0.25]);
+  const [meterLevels, setMeterLevels] = useState<number[]>([0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08]);
   const [seekMs, setSeekMs] = useState(0);
 
   const [models, setModels] = useState<ModelItem[]>([]);
@@ -69,6 +95,9 @@ export const App: React.FC = () => {
     audio_permission_label: "Checking...",
     zoom_sdk_ready: false,
     worker_available: false,
+    ollama_reachable: null,
+    recording_ready: true,
+    transcription_ready: false,
   });
   const [selfTestByModel, setSelfTestByModel] = useState<Record<string, SelfTestResult | undefined>>({});
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
@@ -76,60 +105,124 @@ export const App: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
 
+  const detailReqId = useRef(0);
   const t = getMessages(locale);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  const refreshCore = useCallback(async () => {
-    const [c, s, j, r, m, p] = await Promise.all([
-      desktopApi.listCourses(),
-      desktopApi.listSessions(),
-      desktopApi.listJobs(),
-      desktopApi.getRecordingState(),
-      desktopApi.listModels(),
-      desktopApi.getEnvironmentPrecheck(),
-    ]);
-    setCourses(c);
-    setSessions(s);
-    setJobs(j);
-    setRecordingState(r);
-    setModels(m);
-    setPrecheck(p);
-    setSelectedSessionId((prev) => prev ?? s[0]?.session_id ?? null);
+  const showError = useCallback((err: unknown) => {
+    setErrorMsg(err instanceof Error ? err.message : String(err));
   }, []);
 
-  useEffect(() => {
-    void refreshCore();
-  }, [refreshCore]);
+  const refreshPrecheck = useCallback(async () => {
+    try {
+      setPrecheck(await desktopApi.getEnvironmentPrecheck());
+    } catch (err) {
+      showError(err);
+    }
+  }, [showError]);
 
-  const loadSessionDetail = useCallback(async (sessionId: string | null) => {
-    if (!sessionId) {
+  const refreshCore = useCallback(async () => {
+    try {
+      const [c, s, j, r, m] = await Promise.all([
+        desktopApi.listCourses(),
+        desktopApi.listSessions(),
+        desktopApi.listJobs(),
+        desktopApi.getRecordingState(),
+        desktopApi.listModels(),
+      ]);
+      setCourses(c);
+      setSessions(s);
+      setJobs(j);
+      setRecordingState(r);
+      setModels(m);
+      setSelectedSessionId((prev) =>
+        prev && s.some((x) => x.session_id === prev) ? prev : s[0]?.session_id ?? null
+      );
+    } catch (err) {
+      showError(err);
+    }
+  }, [showError]);
+
+  // Initial load: restore persisted settings first so onboarding state survives restarts
+  useEffect(() => {
+    void (async () => {
+      try {
+        const loaded = await desktopApi.loadSettings();
+        setSettings(loaded);
+        setLocale(loaded.language);
+        setTheme(loaded.theme);
+        setPage(loaded.onboardingCompleted ? "home" : "setup");
+      } catch (err) {
+        showError(err);
+      }
+      await refreshCore();
+      void refreshPrecheck();
+    })();
+  }, [refreshCore, refreshPrecheck, showError]);
+
+  // Race-safe session detail loader
+  const loadSessionDetail = useCallback(
+    async (sessionId: string | null) => {
+      const reqId = ++detailReqId.current;
+      if (!sessionId) {
+        setRevisions([]);
+        setSummaries([]);
+        setAudioDataUrl(null);
+        setDetailLoading(false);
+        return;
+      }
+      setDetailLoading(true);
       setRevisions([]);
       setSummaries([]);
-      return;
-    }
-    const [revs, sums] = await Promise.all([
-      desktopApi.getRevisions(sessionId),
-      desktopApi.listSummaries(sessionId),
-    ]);
-    setRevisions(revs);
-    setSummaries(sums);
-  }, []);
+      setAudioDataUrl(null);
+      try {
+        const [revs, sums, wavUrl] = await Promise.all([
+          desktopApi.getRevisions(sessionId),
+          desktopApi.listSummaries(sessionId),
+          desktopApi.readSessionAudioDataUrl(sessionId).catch(() => null),
+        ]);
+        if (detailReqId.current !== reqId) return;
+        setRevisions(revs);
+        setSummaries(sums);
+        setAudioDataUrl(wavUrl);
+      } catch (err) {
+        if (detailReqId.current === reqId) showError(err);
+      } finally {
+        if (detailReqId.current === reqId) setDetailLoading(false);
+      }
+    },
+    [showError]
+  );
 
   useEffect(() => {
     void loadSessionDetail(selectedSessionId);
   }, [selectedSessionId, loadSessionDetail]);
 
+  // Real audio level meter & timer while recording
   useEffect(() => {
     if (recordingState !== "recording") return;
     const timer = window.setInterval(() => {
-      setElapsedMs((ms) => ms + 500);
-      setMeterLevels((prev) => prev.map(() => 0.2 + Math.random() * 0.78));
-    }, 500);
+      setElapsedMs((ms) => ms + 250);
+      void desktopApi.getAudioLevels().then(setMeterLevels);
+    }, 250);
     return () => window.clearInterval(timer);
   }, [recordingState]);
+
+  const persistSettings = async (patch: Partial<LocalSettingsState>) => {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    if (patch.language) setLocale(patch.language);
+    if (patch.theme) setTheme(patch.theme);
+    try {
+      const saved = await desktopApi.saveSettings(next);
+      setSettings(saved);
+    } catch (err) {
+      showError(err);
+    }
+  };
 
   const handleSearch = async (q: string) => {
     setSearchQuery(q);
@@ -137,7 +230,11 @@ export const App: React.FC = () => {
       setSearchHits([]);
       return;
     }
-    setSearchHits(await desktopApi.searchFulltext(q));
+    try {
+      setSearchHits(await desktopApi.searchFulltext(q));
+    } catch (err) {
+      showError(err);
+    }
   };
 
   const handleOpenSession = (sessionId: string, jumpMs = 0) => {
@@ -147,23 +244,33 @@ export const App: React.FC = () => {
   };
 
   const handleDownloadModel = (modelId: string, sourceUrl?: string, expectedSha256?: string) => {
-    desktopApi.startModelDownload(modelId, (updated) => setModels(updated), sourceUrl, expectedSha256);
+    setErrorMsg(null);
+    desktopApi.startModelDownload(
+      modelId,
+      (updated) => setModels(updated),
+      (msg) => setErrorMsg(msg),
+      sourceUrl,
+      expectedSha256
+    );
   };
 
   const handleDownloadPreset = (modelIds: string[]) => {
     for (const id of modelIds) {
       const target = models.find((m) => m.model_id === id);
       if (target && target.state !== "installed" && target.state !== "downloading") {
-        desktopApi.startModelDownload(id, (updated) => setModels(updated));
+        handleDownloadModel(id);
       }
     }
   };
 
   const handleSelfTestModel = async (modelId: string) => {
     setTestingModelId(modelId);
+    setErrorMsg(null);
     try {
       const res = await desktopApi.runModelSelfTest(modelId);
       setSelfTestByModel((prev) => ({ ...prev, [modelId]: res }));
+    } catch (err) {
+      showError(err);
     } finally {
       setTestingModelId(null);
     }
@@ -228,7 +335,7 @@ export const App: React.FC = () => {
             <span className="sidebar-footer-text">{t.status.localOnly}</span>
           </div>
           <div className="muted sidebar-footer-text" style={{ paddingLeft: 4 }}>
-            {settings.serverConnected ? settings.serverUrl : t.status.serverUnlinked}
+            {settings.serverUrl ? settings.serverUrl : t.status.serverUnlinked}
           </div>
         </div>
       </aside>
@@ -247,7 +354,7 @@ export const App: React.FC = () => {
           <div className="topbar-actions">
             <button
               className="btn btn-sm"
-              onClick={() => setLocale((l) => (l === "ja" ? "en" : "ja"))}
+              onClick={() => void persistSettings({ language: locale === "ja" ? "en" : "ja" })}
               aria-label="Toggle language"
             >
               <Globe size={13} />
@@ -255,7 +362,7 @@ export const App: React.FC = () => {
             </button>
             <button
               className="btn btn-sm"
-              onClick={() => setTheme((th) => (th === "light" ? "dark" : "light"))}
+              onClick={() => void persistSettings({ theme: theme === "light" ? "dark" : "light" })}
               aria-label="Toggle color theme"
             >
               {theme === "light" ? <Moon size={13} /> : <Sun size={13} />}
@@ -265,6 +372,36 @@ export const App: React.FC = () => {
         </header>
 
         <main className="content-scroll">
+          {errorMsg && (
+            <div
+              className="status-pill recording"
+              style={{ borderRadius: 8, marginBottom: 14, width: "100%", justifyContent: "space-between" }}
+            >
+              <span className="row">
+                <AlertCircle size={14} />
+                {errorMsg}
+              </span>
+              <button className="btn btn-ghost btn-sm" onClick={() => setErrorMsg(null)}>
+                <X size={13} />
+              </button>
+            </div>
+          )}
+
+          {noticeMsg && (
+            <div
+              className="status-pill local"
+              style={{ borderRadius: 8, marginBottom: 14, width: "100%", justifyContent: "space-between" }}
+            >
+              <span className="row">
+                <CheckCircle2 size={14} />
+                {noticeMsg}
+              </span>
+              <button className="btn btn-ghost btn-sm" onClick={() => setNoticeMsg(null)}>
+                <X size={13} />
+              </button>
+            </div>
+          )}
+
           {page === "setup" && (
             <OnboardingPage
               locale={locale}
@@ -274,19 +411,42 @@ export const App: React.FC = () => {
               settings={settings}
               selfTestByModel={selfTestByModel}
               testingModelId={testingModelId}
-              onChangeLocale={setLocale}
-              onChangeTheme={setTheme}
-              onRefreshPrecheck={async () => setPrecheck(await desktopApi.getEnvironmentPrecheck())}
+              onChangeLocale={(l) => void persistSettings({ language: l })}
+              onChangeTheme={(th) => void persistSettings({ theme: th })}
+              onRefreshPrecheck={() => void refreshPrecheck()}
               onDownloadModel={handleDownloadModel}
               onDownloadPreset={handleDownloadPreset}
-              onCancelDownload={async (id) => setModels(await desktopApi.cancelModelDownload(id))}
-              onVerifyModel={async (id) => setModels(await desktopApi.verifyModel(id))}
-              onDeleteModel={async (id) => setModels(await desktopApi.deleteModel(id))}
+              onCancelDownload={async (id) => {
+                try {
+                  setModels(await desktopApi.cancelModelDownload(id));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onVerifyModel={async (id) => {
+                try {
+                  setModels(await desktopApi.verifyModel(id));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onDeleteModel={async (id) => {
+                try {
+                  setModels(await desktopApi.deleteModel(id));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
               onSelfTestModel={(id) => void handleSelfTestModel(id)}
-              onUpdateSettings={(patch) => setSettings(desktopApi.updateSettings(patch))}
+              onUpdateSettings={(patch) => void persistSettings(patch)}
               onComplete={async () => {
-                setSettings(await desktopApi.completeOnboarding());
-                setPage("home");
+                try {
+                  const saved = await desktopApi.completeOnboarding();
+                  setSettings(saved);
+                  setPage("home");
+                } catch (err) {
+                  showError(err);
+                }
               }}
             />
           )}
@@ -304,25 +464,60 @@ export const App: React.FC = () => {
               searchHits={searchHits}
               onSearchChange={(q) => void handleSearch(q)}
               onStartRecording={async (title, courseId) => {
-                setElapsedMs(0);
-                const created = await desktopApi.startManualRecording(title, courseId);
-                setSelectedSessionId(created.session_id);
-                await refreshCore();
+                setErrorMsg(null);
+                try {
+                  setElapsedMs(0);
+                  const created = await desktopApi.startManualRecording(title, courseId);
+                  setSelectedSessionId(created.session_id);
+                  await refreshCore();
+                } catch (err) {
+                  showError(err);
+                }
               }}
               onPauseRecording={async () => {
-                setRecordingState(await desktopApi.pauseRecording());
+                try {
+                  setRecordingState(await desktopApi.pauseRecording());
+                } catch (err) {
+                  showError(err);
+                }
               }}
               onResumeRecording={async () => {
-                setRecordingState(await desktopApi.resumeRecording());
+                try {
+                  setRecordingState(await desktopApi.resumeRecording());
+                } catch (err) {
+                  showError(err);
+                }
               }}
               onStopRecording={async () => {
-                await desktopApi.stopRecording(elapsedMs);
-                setElapsedMs(0);
-                await refreshCore();
-                await loadSessionDetail(selectedSessionId);
+                try {
+                  await desktopApi.stopRecording(elapsedMs);
+                  setElapsedMs(0);
+                  setMeterLevels([0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08]);
+                  await refreshCore();
+                  await loadSessionDetail(selectedSessionId);
+                  setNoticeMsg("録音を確定し、音声チャンクをローカル保存しました。");
+                } catch (err) {
+                  showError(err);
+                }
               }}
-              onImportFile={async (fileName, courseId) => {
-                const imported = await desktopApi.importAudioMock(fileName, courseId);
+              onImportNativeFile={async (courseId) => {
+                setErrorMsg(null);
+                try {
+                  const imported = await desktopApi.pickAndImportAudioFile(courseId);
+                  if (!imported) return;
+                  await refreshCore();
+                  if (imported.warnings.length > 0) {
+                    setNoticeMsg(`取り込み完了（注意: ${imported.warnings.join(" / ")}）`);
+                  } else {
+                    setNoticeMsg(`取り込み完了: ${imported.session.title}`);
+                  }
+                  handleOpenSession(imported.session.session_id);
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onImportDemoFile={async (fileName, courseId) => {
+                const imported = await desktopApi.importAudioDemoFile(fileName, courseId);
                 await refreshCore();
                 handleOpenSession(imported.session_id);
               }}
@@ -336,6 +531,28 @@ export const App: React.FC = () => {
               courses={courses}
               sessions={sessions}
               onOpenSession={(id) => handleOpenSession(id)}
+              onCreateCourse={async (name, code) => {
+                try {
+                  await desktopApi.createCourse(name, code);
+                  await refreshCore();
+                  setNoticeMsg(`科目「${name}」を作成しました。`);
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onDeleteSession={async (id, mode) => {
+                try {
+                  const report = await desktopApi.deleteSession(id, mode);
+                  await refreshCore();
+                  setNoticeMsg(
+                    report.residual_copies.length > 0
+                      ? `${report.notice}（同期先に残存: ${report.residual_copies.join(", ")}）`
+                      : report.notice
+                  );
+                } catch (err) {
+                  showError(err);
+                }
+              }}
             />
           )}
 
@@ -345,28 +562,70 @@ export const App: React.FC = () => {
               session={selectedSession}
               revisions={revisions}
               summaries={summaries}
+              audioDataUrl={audioDataUrl}
+              loading={detailLoading}
+              transcribing={transcribing}
               initialSeekMs={seekMs}
+              onTranscribe={async () => {
+                if (!selectedSession) return;
+                setTranscribing(true);
+                setErrorMsg(null);
+                try {
+                  const res = await desktopApi.transcribeSession(
+                    selectedSession.session_id,
+                    settings.defaultAsrModel
+                  );
+                  await refreshCore();
+                  await loadSessionDetail(selectedSession.session_id);
+                  if (res.job.status === "succeeded") {
+                    setNoticeMsg(res.message);
+                  } else {
+                    setErrorMsg(res.message);
+                  }
+                } catch (err) {
+                  showError(err);
+                } finally {
+                  setTranscribing(false);
+                }
+              }}
               onSaveDerivedEdit={async (parentRevId, segId, text) => {
                 if (!selectedSession) return;
-                await desktopApi.saveDerivedEdit(selectedSession.session_id, parentRevId, segId, text);
-                await refreshCore();
-                await loadSessionDetail(selectedSession.session_id);
+                try {
+                  await desktopApi.saveDerivedEdit(selectedSession.session_id, parentRevId, segId, text);
+                  await refreshCore();
+                  await loadSessionDetail(selectedSession.session_id);
+                } catch (err) {
+                  showError(err);
+                }
               }}
               onRestoreRevision={async (revId) => {
                 if (!selectedSession) return;
-                await desktopApi.restoreRevision(selectedSession.session_id, revId);
-                await refreshCore();
-                await loadSessionDetail(selectedSession.session_id);
+                try {
+                  await desktopApi.restoreRevision(selectedSession.session_id, revId);
+                  await refreshCore();
+                  await loadSessionDetail(selectedSession.session_id);
+                } catch (err) {
+                  showError(err);
+                }
               }}
               onGenerateSummary={async (templateId) => {
                 if (!selectedSession) return;
-                await desktopApi.generateLocalSummary(selectedSession.session_id, templateId);
-                await loadSessionDetail(selectedSession.session_id);
+                try {
+                  const out = await desktopApi.generateLocalSummary(selectedSession.session_id, templateId);
+                  await loadSessionDetail(selectedSession.session_id);
+                  if (out.note) setNoticeMsg(out.note);
+                } catch (err) {
+                  showError(err);
+                }
               }}
               onUpdatePolicy={async (policy: SessionPolicy) => {
                 if (!selectedSession) return;
-                await desktopApi.updatePolicy(selectedSession.session_id, policy);
-                await refreshCore();
+                try {
+                  await desktopApi.updatePolicy(selectedSession.session_id, policy);
+                  await refreshCore();
+                } catch (err) {
+                  showError(err);
+                }
               }}
             />
           )}
@@ -378,7 +637,10 @@ export const App: React.FC = () => {
               selectedSession={selectedSession}
               revision={activeRevision}
               summaries={summaries}
+              detailLoading={detailLoading}
               onSelectSession={(id) => setSelectedSessionId(id)}
+              onNotice={setNoticeMsg}
+              onError={setErrorMsg}
             />
           )}
 
@@ -392,12 +654,7 @@ export const App: React.FC = () => {
           )}
 
           {page === "jobs" && (
-            <JobsPage
-              locale={locale}
-              jobs={jobs}
-              onRetryJob={async (id) => setJobs(await desktopApi.retryJob(id))}
-              onCancelJob={async (id) => setJobs(await desktopApi.cancelJob(id))}
-            />
+            <JobsPage locale={locale} jobs={jobs} onRefresh={() => void refreshCore()} />
           )}
 
           {page === "settings" && (
@@ -407,11 +664,29 @@ export const App: React.FC = () => {
               models={models}
               selfTestByModel={selfTestByModel}
               testingModelId={testingModelId}
-              onUpdateSettings={(patch) => setSettings(desktopApi.updateSettings(patch))}
+              onUpdateSettings={(patch) => void persistSettings(patch)}
               onDownloadModel={handleDownloadModel}
-              onCancelDownload={async (id) => setModels(await desktopApi.cancelModelDownload(id))}
-              onVerifyModel={async (id) => setModels(await desktopApi.verifyModel(id))}
-              onDeleteModel={async (id) => setModels(await desktopApi.deleteModel(id))}
+              onCancelDownload={async (id) => {
+                try {
+                  setModels(await desktopApi.cancelModelDownload(id));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onVerifyModel={async (id) => {
+                try {
+                  setModels(await desktopApi.verifyModel(id));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onDeleteModel={async (id) => {
+                try {
+                  setModels(await desktopApi.deleteModel(id));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
               onSelfTestModel={(id) => void handleSelfTestModel(id)}
               onOpenOnboarding={() => setPage("setup")}
             />

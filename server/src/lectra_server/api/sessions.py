@@ -3,17 +3,18 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Header, Query, Request, Response
-from lectra_core import PolicyAction, SessionMetadata, TranscriptRevision, compute_canonical_hash
-from pydantic import Field
+from lectra_core import PolicyAction, SessionMetadata, Summary, TranscriptRevision, compute_canonical_hash
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import select
 
-from ..auth import Db, DevicePrincipal
+from ..auth import Db, DevicePrincipal, ManagementPrincipal
 from ..errors import APIError, missing
 from ..models import ArchiveSession, AudioObject, Course, Device, Revision, SummaryRow, SyncChange, now_ms, timestamp
 from ..services.archive import (
-    ArchiveSummary, allowed, filters, log_change, milliseconds, owned_session, read_revision, session_payload,
+    allowed, filters, log_change, milliseconds, owned_session, read_revision, session_payload,
     store_revision, store_summary, update_version, utc, visible_sessions,
 )
+from ..services.audit import log_action
 
 router = APIRouter(prefix="/v1", tags=["archive"])
 PageLimit = Annotated[int, Query(ge=1, le=100)]
@@ -22,6 +23,12 @@ OffsetMs = Annotated[int | None, Query(ge=0)]
 
 class SessionInput(SessionMetadata):
     course_title: str | None = Field(default=None, min_length=1, max_length=512)
+
+
+class McpPolicyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mcp_allowed: StrictBool
 
 
 def require_sync(request: Request) -> None:
@@ -103,7 +110,7 @@ def put_session(session_id: UUID, payload: SessionInput, request: Request, respo
 
 
 @router.get("/sessions")
-def list_sessions(db: Db, principal: DevicePrincipal, limit: PageLimit = 50, cursor: UUID | None = None,
+def list_sessions(db: Db, principal: ManagementPrincipal, limit: PageLimit = 50, cursor: UUID | None = None,
                   course_id: UUID | None = None, start: Annotated[datetime | None, Query(alias="from")] = None,
                   end: Annotated[datetime | None, Query(alias="to")] = None):
     query = filters(visible_sessions(principal.owner_id), course_id=course_id, start=start, end=end)
@@ -112,6 +119,25 @@ def list_sessions(db: Db, principal: DevicePrincipal, limit: PageLimit = 50, cur
     rows = list(db.scalars(query.order_by(ArchiveSession.id).limit(limit + 1)))
     return {"items": [session_payload(row) for row in rows[:limit]],
             "next_cursor": rows[limit - 1].id if len(rows) > limit else None}
+
+
+@router.patch("/sessions/{session_id}/mcp")
+def update_mcp_policy(session_id: UUID, payload: McpPolicyInput, response: Response, db: Db,
+                      principal: ManagementPrincipal, if_match: Annotated[str | None, Header()] = None):
+    row = owned_session(db, principal.owner_id, str(session_id))
+    allowed(row.policy_json, PolicyAction.SERVER_SYNC)
+    if if_match is not None and not matches(if_match, row.etag):
+        raise APIError(412, "version_conflict", "The session has changed.", current=session_payload(row),
+                       headers={"ETag": row.etag})
+    if row.policy_json.get("mcp_allowed", False) != payload.mcp_allowed:
+        row.policy_json = {**row.policy_json, "mcp_allowed": payload.mcp_allowed}
+        row.metadata_json = {**row.metadata_json, "policy": row.policy_json}
+        update_version(row)
+        log_change(db, row, "session", row.id)
+        action = "session.mcp.enable" if payload.mcp_allowed else "session.mcp.revoke"
+        log_action(db, principal, action, target_id=row.id)
+    response.headers["ETag"] = row.etag
+    return session_payload(row)
 
 
 @router.get("/sessions/{session_id}")
@@ -171,7 +197,7 @@ def get_transcript(session_id: UUID, revision_id: UUID, db: Db, principal: Devic
 
 
 @router.put("/sessions/{session_id}/summaries/{summary_id}")
-def put_summary(session_id: UUID, summary_id: UUID, payload: ArchiveSummary, request: Request,
+def put_summary(session_id: UUID, summary_id: UUID, payload: Summary, request: Request,
                 db: Db, principal: DevicePrincipal):
     require_sync(request)
     if payload.summary_id != summary_id:

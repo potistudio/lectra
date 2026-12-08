@@ -35,11 +35,69 @@ pub struct WorkerConfig {
     pub max_restarts: u32,
 }
 
+/// Well-known `uv` install locations. GUI apps started from Finder/Dock inherit a minimal
+/// `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), so `uv` is searched explicitly (M6).
+pub fn uv_candidates() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(p) = std::env::var("LECTRA_UV") {
+        out.push(PathBuf::from(p));
+    }
+    let exe = if cfg!(windows) { "uv.exe" } else { "uv" };
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let home = PathBuf::from(home);
+        out.push(home.join(".local").join("bin").join(exe));
+        out.push(home.join(".cargo").join("bin").join(exe));
+    }
+    if !cfg!(windows) {
+        out.push(PathBuf::from("/opt/homebrew/bin/uv"));
+        out.push(PathBuf::from("/usr/local/bin/uv"));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        out.extend(std::env::split_paths(&path).map(|d| d.join(exe)));
+    }
+    out
+}
+
+/// First existing `uv` binary, or plain `uv` (spawn then fails with a clear error).
+pub fn find_uv() -> String {
+    uv_candidates()
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "uv".into())
+}
+
+/// `PATH` for the worker: the inherited one plus the usual user tool locations, so `uv` can
+/// find managed Pythons even when the app was launched from Finder.
+fn worker_path_env() -> String {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(&home).join(".local").join("bin"));
+    }
+    if !cfg!(windows) {
+        dirs.push("/opt/homebrew/bin".into());
+        dirs.push("/usr/local/bin".into());
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    if !cfg!(windows) {
+        for d in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+            dirs.push(d.into());
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| seen.insert(d.clone()));
+    std::env::join_paths(dirs)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 impl WorkerConfig {
     /// `uv run --project <worker_dir> python -m lectra_worker.main` (offline once synced).
     pub fn uv_project(worker_dir: &Path) -> Self {
         Self {
-            program: "uv".into(),
+            program: find_uv(),
             args: vec![
                 "run".into(),
                 "--quiet".into(),
@@ -51,9 +109,67 @@ impl WorkerConfig {
                 "lectra_worker.main".into(),
             ],
             cwd: Some(worker_dir.to_path_buf()),
-            env: vec![("PYTHONUNBUFFERED".into(), "1".into())],
+            env: vec![("PYTHONUNBUFFERED".into(), "1".into()), ("PATH".into(), worker_path_env())],
             request_timeout_ms: 120_000,
             max_restarts: 3,
+        }
+    }
+
+    /// Like `uv_project`, but the virtualenv lives in `<venv_dir>` (normally
+    /// `<app_data_dir>/worker-venv`) via `UV_PROJECT_ENVIRONMENT`, so uv never tries to create
+    /// `.venv` inside a read-only `.app` bundle or the source tree.
+    pub fn uv_project_with_venv(worker_dir: &Path, venv_dir: &Path) -> Self {
+        let mut cfg = Self::uv_project(worker_dir);
+        cfg.env.push(("UV_PROJECT_ENVIRONMENT".into(), venv_dir.to_string_lossy().into_owned()));
+        cfg
+    }
+
+    /// Packaged `.app` layout: `<resources>/worker/src` + vendored `lectra_core` in
+    /// `<resources>/worker/vendor`. Runs without a project (nothing is built or written inside
+    /// the bundle); uv provides an ephemeral environment with the only third-party dependency.
+    pub fn uv_bundled(worker_dir: &Path, venv_dir: &Path) -> Self {
+        let pythonpath = std::env::join_paths([worker_dir.join("src"), worker_dir.join("vendor")])
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self {
+            program: find_uv(),
+            args: vec![
+                "run".into(),
+                "--quiet".into(),
+                "--no-project".into(),
+                "--python".into(),
+                ">=3.11".into(),
+                "--with".into(),
+                "pydantic>=2.10".into(),
+                "python".into(),
+                "-m".into(),
+                "lectra_worker.main".into(),
+            ],
+            cwd: venv_dir.parent().map(Path::to_path_buf),
+            env: vec![
+                ("PYTHONUNBUFFERED".into(), "1".into()),
+                ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
+                ("PYTHONPATH".into(), pythonpath),
+                ("UV_PROJECT_ENVIRONMENT".into(), venv_dir.to_string_lossy().into_owned()),
+                ("PATH".into(), worker_path_env()),
+            ],
+            request_timeout_ms: 120_000,
+            max_restarts: 3,
+        }
+    }
+
+    /// Resolve the worker launch for the app: env overrides first, then the bundled layout
+    /// (if `worker_dir/vendor` exists), else the `uv` project at `worker_dir`.
+    pub fn for_app(worker_dir: &Path, app_data_dir: &Path) -> Self {
+        let venv = app_data_dir.join("worker-venv");
+        if std::env::var("LECTRA_WORKER_PROGRAM").is_ok() {
+            return Self::from_env(worker_dir);
+        }
+        let dir = std::env::var("LECTRA_WORKER_DIR").map(PathBuf::from).unwrap_or_else(|_| worker_dir.to_path_buf());
+        if dir.join("vendor").join("lectra_core").is_dir() {
+            Self::uv_bundled(&dir, &venv)
+        } else {
+            Self::uv_project_with_venv(&dir, &venv)
         }
     }
 
@@ -119,6 +235,39 @@ struct RunningWorker {
     child: Child,
     stdin: ChildStdin,
     rx: Receiver<String>,
+}
+
+/// Kill the worker and every process it spawned (M7). On Unix the worker is the leader of its
+/// own process group, so `uv` → `python` → library subprocesses are never orphaned.
+fn kill_process_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pgid = child.id() as libc::pid_t;
+        if pgid > 0 {
+            // SAFETY: plain syscall; a negative pid targets the process group we created.
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// After a graceful exit of the leader, sweep any stragglers left in its process group.
+fn kill_process_group_only(child: &Child) {
+    #[cfg(unix)]
+    {
+        let pgid = child.id() as libc::pid_t;
+        if pgid > 0 {
+            // SAFETY: see `kill_process_tree`.
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = child;
 }
 
 pub struct WorkerBridge {
@@ -228,8 +377,7 @@ impl WorkerBridge {
 
     fn mark_crashed(&mut self, reason: String) {
         if let Some(mut p) = self.proc.take() {
-            let _ = p.child.kill();
-            let _ = p.child.wait();
+            kill_process_tree(&mut p.child);
         }
         self.state = WorkerState::Crashed;
         self.last_error = Some(redact_log_message(&reason));
@@ -246,6 +394,11 @@ impl WorkerBridge {
         }
         for (k, v) in &self.config.env {
             cmd.env(k, v);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
         }
         let mut child = cmd.spawn().map_err(|e| {
             let msg = format!("failed to start '{}': {}", self.config.program, e);
@@ -361,7 +514,17 @@ impl WorkerBridge {
                     let status = self
                         .proc
                         .as_mut()
-                        .and_then(|p| p.child.wait().ok())
+                        .and_then(|p| {
+                            // stdout closed: the process is exiting; give it a moment to report.
+                            let until = Instant::now() + Duration::from_millis(500);
+                            loop {
+                                match p.child.try_wait() {
+                                    Ok(Some(st)) => return Some(st),
+                                    Ok(None) if Instant::now() < until => thread::sleep(Duration::from_millis(10)),
+                                    _ => return None,
+                                }
+                            }
+                        })
                         .map(|s| s.to_string())
                         .unwrap_or_else(|| "unknown status".into());
                     let reason = format!("worker exited during '{}' ({})", method, status);
@@ -450,11 +613,13 @@ impl WorkerBridge {
             let deadline = Instant::now() + Duration::from_millis(500);
             loop {
                 match p.child.try_wait() {
-                    Ok(Some(_)) => break,
+                    Ok(Some(_)) => {
+                        kill_process_group_only(&p.child);
+                        break;
+                    }
                     Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
                     _ => {
-                        let _ = p.child.kill();
-                        let _ = p.child.wait();
+                        kill_process_tree(&mut p.child);
                         break;
                     }
                 }

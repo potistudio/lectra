@@ -1,6 +1,6 @@
 from unicodedata import normalize
 
-from lectra_core import LocalHashEmbeddingAdapter, Segment
+from lectra_core import LocalExtractiveLLMAdapter, LocalHashEmbeddingAdapter, Segment
 
 
 def normalized(value: str) -> str:
@@ -8,7 +8,7 @@ def normalized(value: str) -> str:
 
 
 EMBEDDING = LocalHashEmbeddingAdapter()
-SUMMARY_MODEL = "local-extractive"
+SUMMARY_MODEL = LocalExtractiveLLMAdapter.provider_name
 
 
 def segment_text(segment: Segment) -> str:

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from ..auth import Db, DevicePrincipal
+from ..auth import Db, DevicePrincipal, ManagementPrincipal
 from ..errors import APIError
 from ..services import search as service
 
@@ -19,7 +19,7 @@ def require_search(request: Request) -> None:
 
 
 @router.post("/search")
-def search(payload: service.SearchInput, request: Request, db: Db, principal: DevicePrincipal):
+def search(payload: service.SearchInput, request: Request, db: Db, principal: ManagementPrincipal):
     require_search(request)
     return {"results": service.search(db, principal.owner_id, payload)}
 

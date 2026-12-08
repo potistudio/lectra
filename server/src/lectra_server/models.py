@@ -239,3 +239,4 @@ class AuditLog(Base):
     target_id: Mapped[str | None] = mapped_column(String(36))
     result_count: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[int] = mapped_column(BigInteger, default=now_ms)
+    outcome: Mapped[str | None] = mapped_column(String(7))

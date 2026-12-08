@@ -9,9 +9,11 @@ from uuid import uuid4
 import pytest
 
 from lectra_core import (
+    ASRRequest,
     BUILTIN_PRESETS,
     Citation,
     ExportOptions,
+    LocalDeterministicASRAdapter,
     LocalExtractiveLLMAdapter,
     LocalHashEmbeddingAdapter,
     PolicyAction,
@@ -103,6 +105,23 @@ def test_schema_default_policy_is_all_false_and_ignores_unknown_fields() -> None
     )
     assert session.policy == SessionPolicy()
     assert not any(session.policy.model_dump().values())
+    future_policy = SessionPolicy.model_validate({"server_sync_allowed": True, "future_policy": True})
+    assert future_policy.server_sync_allowed and not future_policy.mcp_allowed
+    assert "future_policy" not in future_policy.model_dump()
+
+
+def test_local_adapters_record_the_implementation_used(tmp_path) -> None:
+    session, revision = _sample_session_and_revision()
+    asr = LocalDeterministicASRAdapter()
+    transcript = asr.transcribe(ASRRequest(session_id=session.session_id, audio_path=tmp_path / "audio.wav",
+                                           model_id="external-asr"))
+    assert transcript.model_id == transcript.runtime == asr.runtime_name
+    assert "external-asr" not in transcript.segments[0].verbatim
+
+    llm = LocalExtractiveLLMAdapter()
+    summary = llm.summarize(SummaryRequest(session_id=session.session_id, revision=revision,
+                                           provider="external-provider", model_id="external-llm"))
+    assert summary.provider == summary.model_id == llm.provider_name
 
 
 def test_time_offset_split_and_overlap_merge() -> None:
