@@ -134,13 +134,20 @@ fn is_internal_window(lower: &str) -> bool {
     lower.ends_with(" window") || (lower.starts_with("zoom - ") && lower.ends_with("account"))
 }
 
+fn is_prejoin_window(raw: &str) -> bool {
+    let title = strip_zoom_suffixes(raw).to_lowercase();
+    title.starts_with("video_preview") || matches!(title.as_str(),
+        "video preview" | "ビデオプレビュー" | "ビデオ プレビュー" | "join meeting" |
+        "ミーティングに参加" | "waiting room" | "待機室")
+}
+
 /// Classify a Zoom window title. Returns the cleaned meeting/lecture title when the window
 /// belongs to an active meeting, and `None` for lobby/idle/settings/helper windows (so Zoom
 /// merely running never triggers meeting detection).
 pub fn classify_zoom_window_title(raw: &str) -> Option<String> {
     let cleaned = strip_zoom_suffixes(raw);
     let lower = cleaned.to_lowercase();
-    if lower.is_empty() || NON_MEETING_TITLES.contains(&lower.as_str()) || is_internal_window(&lower) {
+    if lower.is_empty() || NON_MEETING_TITLES.contains(&lower.as_str()) || is_internal_window(&lower) || is_prejoin_window(&cleaned) {
         return None;
     }
     Some(cleaned)
@@ -209,10 +216,14 @@ pub fn summarize_zoom_windows(
         .filter_map(|raw| classify_zoom_window_title(raw).map(|clean| (raw, clean)))
         .collect();
     // Prefer a specific lecture title over a generic "Zoom Meeting" window.
-    let chosen = meetings
-        .iter()
-        .find(|(_, clean)| !is_generic_meeting_title(clean))
-        .or_else(|| meetings.first());
+    let has_prejoin = zoom.iter().any(|w| w.title.as_deref().is_some_and(is_prejoin_window));
+    let chosen = if has_prejoin {
+        None
+    } else {
+        meetings.iter()
+            .find(|(_, clean)| !is_generic_meeting_title(clean))
+            .or_else(|| meetings.first())
+    };
 
     let matched = chosen.and_then(|(_, clean)| match_course_for_title(clean, courses));
     let note = if !zoom_running {
@@ -291,10 +302,16 @@ pub fn pick_zoom_root_pid(procs: &[ProcessEntry]) -> Option<u32> {
         .min()
 }
 
-/// The title used for a Windows Zoom window: the meeting window class always counts as a meeting
-/// even when its title is not one we recognise (it then reads as a generic "Zoom Meeting").
+/// Only the known meeting class can supply a meeting title on Windows. Keep pre-join markers
+/// from either the title or the class so the window list can suppress auto-start.
 pub fn windows_window_title(title: &str, class: &str) -> String {
-    if class == ZOOM_MEETING_WINDOW_CLASS && classify_zoom_window_title(title).is_none() {
+    if is_prejoin_window(title) {
+        title.to_string()
+    } else if is_prejoin_window(class) {
+        class.to_string()
+    } else if !class.eq_ignore_ascii_case(ZOOM_MEETING_WINDOW_CLASS) {
+        String::new()
+    } else if classify_zoom_window_title(title).is_none() {
         "Zoom Meeting".to_string()
     } else {
         title.to_string()
@@ -654,7 +671,7 @@ mod tests {
     #[test]
     fn windows_meeting_window_class_counts_as_meeting() {
         assert_eq!(windows_window_title("Zoom Workplace", ZOOM_MEETING_WINDOW_CLASS), "Zoom Meeting");
-        assert_eq!(windows_window_title("Zoom Workplace", "ZPPTMainFrmWndClassEx"), "Zoom Workplace");
+        assert_eq!(windows_window_title("Zoom Workplace", "ZPPTMainFrmWndClassEx"), "");
         // a recognisable lecture title is kept even on the meeting window
         assert_eq!(windows_window_title("線形代数 第3回", ZOOM_MEETING_WINDOW_CLASS), "線形代数 第3回");
         let s = summarize_zoom_windows(
@@ -664,5 +681,20 @@ mod tests {
             "win32_windows",
         );
         assert!(s.zoom_running && s.in_meeting);
+    }
+
+    #[test]
+    fn preview_windows_do_not_start_windows_recording_or_fill_the_title() {
+        let preview = windows_window_title("video_preview_fit_panel", ZOOM_MEETING_WINDOW_CLASS);
+        let preview_class = windows_window_title("Zoom", "video_preview_fit_panel");
+        let helper = windows_window_title("Audio settings", "ZPPTMainFrmWndClassEx");
+        let meeting = windows_window_title("線形代数 第3回", ZOOM_MEETING_WINDOW_CLASS);
+        for prejoin in [&preview, &preview_class] {
+            let status = summarize_zoom_windows(&[w("zoom", Some(prejoin)), w("zoom", Some(&meeting))], &[], Some(true), "win32_windows");
+            assert!(status.zoom_running && !status.in_meeting);
+            assert!(status.suggested_title.is_none());
+        }
+        let status = summarize_zoom_windows(&[w("zoom", Some(&helper)), w("zoom", Some(&meeting))], &[], Some(true), "win32_windows");
+        assert_eq!(status.suggested_title.as_deref(), Some("線形代数 第3回"));
     }
 }
