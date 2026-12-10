@@ -52,7 +52,7 @@ pub enum ModelKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallMethod {
-    /// Weights (+ companion files) fetched over HTTPS into `<models_dir>/<model_dir>/`.
+    /// A single weights file (GGUF for ASR) fetched over HTTPS into `<models_dir>/<model_dir>/`.
     DirectDownload,
     /// Pulled into the local Ollama store via `POST /api/pull` (a `source_url` overrides this).
     Ollama,
@@ -63,8 +63,16 @@ pub enum InstallMethod {
 pub struct QuantizationVariant {
     pub id: &'static str,
     pub label: &'static str,
-    /// Approximate download size of this variant (primary weights + companions).
+    /// Download size of this variant (exact for pinned GGUF files, approximate for Ollama).
     pub approx_bytes: u64,
+    /// Approximate peak memory while running (ASR: Metal RSS measured by the publisher).
+    pub peak_memory_bytes: Option<u64>,
+    /// Overall WER (%) published for this quantization (`None` = not published).
+    pub wer_percent: Option<f64>,
+    /// Share of outputs identical to the fp32 reference (%) (`None` = not published).
+    pub same_as_reference_percent: Option<f64>,
+    /// Where the numbers come from (shown next to them in the UI).
+    pub source_note: Option<&'static str>,
     /// Hugging Face repository (`DirectDownload` models).
     pub repo_id: Option<&'static str>,
     /// Weights file verified against `primary_sha256` (the LFS object id pinned per variant).
@@ -86,9 +94,6 @@ pub struct CatalogEntry {
     pub install_method: InstallMethod,
     pub default_quantization: &'static str,
     pub quantizations: &'static [QuantizationVariant],
-    /// Small files the runtime needs next to the weights (config, tokenizer, ...). Downloaded
-    /// from the same repository as the primary file; no pinned hash (their SHA-256 is recorded).
-    pub companion_files: &'static [&'static str],
     pub reference_url: Option<&'static str>,
     pub notes: &'static str,
 }
@@ -119,33 +124,57 @@ const MB: u64 = 1_000_000;
 /// Hugging Face endpoint used to build `resolve/main` URLs (overridable for mirrors/tests).
 pub const DEFAULT_HF_ENDPOINT: &str = "https://huggingface.co";
 
-const COHERE_COMPANIONS: &[&str] = &[
-    "config.json",
-    "generation_config.json",
-    "model.safetensors.index.json",
-    "processor_config.json",
-    "special_tokens_map.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "chat_template.jinja",
-];
+/// Source note for the Cohere Transcribe GGUF numbers (DESIGN-crispasr §3.1).
+const CSTR_NOTE: &str = "配布者(cstr)による計測。第三者検証ではない";
+const CSTR_NOTE_NANO_Q4: &str = "配布者(cstr)による計測。第三者検証ではない。WER は未公表（CER 0.72%）";
 
-const WHISPER_COMPANIONS: &[&str] = &["config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"];
-
-const fn hf(
+/// Pinned single-file GGUF quantization of a Cohere Transcribe repository (run by CrispASR).
+#[allow(clippy::too_many_arguments)]
+const fn gguf(
     id: &'static str,
     label: &'static str,
-    approx_bytes: u64,
+    bytes: u64,
     repo: &'static str,
-    primary_file: &'static str,
+    file: &'static str,
     sha256: &'static str,
+    peak_memory_bytes: u64,
+    wer_percent: Option<f64>,
+    same_as_reference_percent: Option<f64>,
+    source_note: &'static str,
 ) -> QuantizationVariant {
-    QuantizationVariant { id, label, approx_bytes, repo_id: Some(repo), primary_file, primary_sha256: Some(sha256), ollama_tag: None }
+    QuantizationVariant {
+        id,
+        label,
+        approx_bytes: bytes,
+        peak_memory_bytes: Some(peak_memory_bytes),
+        wer_percent,
+        same_as_reference_percent,
+        source_note: Some(source_note),
+        repo_id: Some(repo),
+        primary_file: file,
+        primary_sha256: Some(sha256),
+        ollama_tag: None,
+    }
 }
 
 const fn ollama(id: &'static str, label: &'static str, approx_bytes: u64, tag: &'static str) -> QuantizationVariant {
-    QuantizationVariant { id, label, approx_bytes, repo_id: None, primary_file: "model.gguf", primary_sha256: None, ollama_tag: Some(tag) }
+    QuantizationVariant {
+        id,
+        label,
+        approx_bytes,
+        peak_memory_bytes: None,
+        wer_percent: None,
+        same_as_reference_percent: None,
+        source_note: None,
+        repo_id: None,
+        primary_file: "model.gguf",
+        primary_sha256: None,
+        ollama_tag: Some(tag),
+    }
 }
+
+const COHERE_2B_REPO: &str = "cstr/cohere-transcribe-2.0-GGUF";
+const COHERE_NANO_REPO: &str = "cstr/cohere-transcribe-2.0-nano-GGUF";
 
 pub fn catalog() -> &'static [CatalogEntry] {
     static CATALOG: &[CatalogEntry] = &[
@@ -158,15 +187,15 @@ pub fn catalog() -> &'static [CatalogEntry] {
             recommended_ram_gb: Some(16),
             low_memory: false,
             install_method: InstallMethod::DirectDownload,
-            default_quantization: "8bit",
+            default_quantization: "q8_0",
             quantizations: &[
-                hf("8bit", "8-bit (推奨 · 高精度・省容量)", 2_570 * MB, "mlx-community/cohere-transcribe-2.0-8bit", "model.safetensors", "e9b0b6e871d69f3a79567a335775d1db33cf88c5cfec6f90f2f0f2bdb43f8571"),
-                hf("6bit", "6-bit (さらに省容量)", 2_100 * MB, "mlx-community/cohere-transcribe-2.0-6bit", "model.safetensors", "dcf851bfeab9fdba574b3427e75620da818b1ad3d6f56a2392b1c75f98dc6ba1"),
-                hf("bf16", "BF16 (非量子化・フル精度)", 4_340 * MB, "mlx-community/cohere-transcribe-2.0-bf16", "model.safetensors", "3aea0f0a85df41caa8b7d44f9d684fa350a1cf2c6aac21327c8976c26561c0b3"),
+                gguf("q8_0", "Q8_0 (推奨 · 基準とほぼ同一)", 2_313_732_064, COHERE_2B_REPO, "cohere-transcribe-2-q8_0.gguf", "4f9e7fa9b5af1f4f993d6984f2218ffa38502a8578dc821f99aecefbea561820", 2_500 * MB, Some(4.98), Some(99.0), CSTR_NOTE),
+                gguf("q6_k", "Q6_K", 1_799_415_776, COHERE_2B_REPO, "cohere-transcribe-2-q6_k.gguf", "ec82474c15aaa0b071b58fdb94fb989224fd4d44b1916dbcd0038b8d11a35fc9", 2_000 * MB, Some(4.99), Some(96.6), CSTR_NOTE),
+                gguf("q5_k", "Q5_K", 1_517_371_360, COHERE_2B_REPO, "cohere-transcribe-2-q5_k.gguf", "f13ebce25f139a2cff7055b185a54238bc63f47f849ca41cedc5592a9761bb41", 1_800 * MB, Some(4.98), Some(94.8), CSTR_NOTE),
+                gguf("q4_k", "Q4_K (省容量)", 1_251_917_792, COHERE_2B_REPO, "cohere-transcribe-2-q4_k.gguf", "1d20179c4e6a1025b88be8b688e0fd3889064d81e78ba035c5dc9d1e1a722960", 1_500 * MB, Some(5.00), Some(89.2), CSTR_NOTE),
             ],
-            companion_files: COHERE_COMPANIONS,
-            reference_url: Some("https://huggingface.co/CohereLabs/cohere-transcribe-2.0"),
-            notes: "Default ASR candidate (SPEC-01 §4). MLX weights from mlx-community; runs through the optional `mlx-audio` worker runtime on Apple Silicon (16GB+ recommended).",
+            reference_url: Some("https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF"),
+            notes: "Default ASR (SPEC-01 §4). Single-file GGUF run by the CrispASR runtime (CUDA / Vulkan / Metal / CPU); recommended on GPU variants.",
         },
         CatalogEntry {
             model_id: "cohere-transcribe-2.0-nano",
@@ -177,33 +206,14 @@ pub fn catalog() -> &'static [CatalogEntry] {
             recommended_ram_gb: None,
             low_memory: true,
             install_method: InstallMethod::DirectDownload,
-            default_quantization: "8bit",
+            default_quantization: "q8_0",
             quantizations: &[
-                hf("8bit", "8-bit (推奨 · 軽量)", 570 * MB, "mlx-community/cohere-transcribe-2.0-nano-8bit", "model.safetensors", "f2f6c7d47702ff49b4b17d94f1876d92e136d6abfd74cc2364ddf0769764790f"),
-                hf("6bit", "6-bit (超軽量)", 470 * MB, "mlx-community/cohere-transcribe-2.0-nano-6bit", "model.safetensors", "fe11567f40ac85715018c0f1cef9c47d864b1dc6c6a3eb1203452d5a6fc381a4"),
-                hf("bf16", "BF16 (非量子化)", 940 * MB, "mlx-community/cohere-transcribe-2.0-nano-bf16", "model.safetensors", "bc24faf2d56b6b2f0c2d566d1380905b2974d52a7e0d48f9955bc3fa44af5aaa"),
+                gguf("q8_0", "Q8_0 (推奨 · 基準とほぼ同一)", 504_498_240, COHERE_NANO_REPO, "cohere-transcribe-2-nano-q8_0.gguf", "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037", 790 * MB, Some(5.97), Some(98.6), CSTR_NOTE),
+                gguf("q5_k", "Q5_K", 338_856_000, COHERE_NANO_REPO, "cohere-transcribe-2-nano-q5_k.gguf", "3382370e11f8bc6bf69e98873af20fc8fdb04f30bdc57521640f740405f5acbe", 640 * MB, Some(6.01), Some(91.6), CSTR_NOTE),
+                gguf("q4_k", "Q4_K (最軽量)", 283_641_920, COHERE_NANO_REPO, "cohere-transcribe-2-nano-q4_k.gguf", "8371a9b6f043166d2775094de78bf070f949959abb5739be247c5300b8deb3b6", 500 * MB, None, None, CSTR_NOTE_NANO_Q4),
             ],
-            companion_files: COHERE_COMPANIONS,
-            reference_url: Some("https://huggingface.co/mlx-community/cohere-transcribe-2.0-nano-8bit"),
-            notes: "Lightweight ASR for low-memory machines (SPEC-01 §2, §4). Runs through the optional `mlx-audio` worker runtime.",
-        },
-        CatalogEntry {
-            model_id: "faster-whisper-large-v3",
-            display_name: "faster-whisper large-v3 (plugin)",
-            kind: ModelKind::Asr,
-            family: "whisper",
-            parameters: "1.55B",
-            recommended_ram_gb: Some(8),
-            low_memory: false,
-            install_method: InstallMethod::DirectDownload,
-            default_quantization: "turbo",
-            quantizations: &[
-                hf("turbo", "large-v3-turbo (推奨 · 高速・省容量)", 1_620 * MB, "dropbox-dash/faster-whisper-large-v3-turbo", "model.bin", "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"),
-                hf("fp16", "large-v3 (標準)", 3_090 * MB, "Systran/faster-whisper-large-v3", "model.bin", "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"),
-            ],
-            companion_files: WHISPER_COMPANIONS,
-            reference_url: Some("https://huggingface.co/Systran/faster-whisper-large-v3"),
-            notes: "Plugin ASR via faster-whisper (CTranslate2). Requires the `faster-whisper` worker extra.",
+            reference_url: Some("https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF"),
+            notes: "Lightweight ASR (SPEC-01 §2, §4). Single-file GGUF run by the CrispASR runtime; recommended on the CPU variant and low-memory machines.",
         },
         CatalogEntry {
             model_id: "qwen3.5:9b",
@@ -219,7 +229,6 @@ pub fn catalog() -> &'static [CatalogEntry] {
                 ollama("q4_K_M", "Q4_K_M (推奨 · 省メモリ)", 5_800 * MB, "qwen3.5:9b"),
                 ollama("q8_0", "Q8_0 (高精度)", 10_200 * MB, "qwen3.5:9b-q8_0"),
             ],
-            companion_files: &[],
             reference_url: Some("https://ollama.com/library/qwen3.5"),
             notes: "Recommended standard local LLM for Japanese lecture summarization and assignment extraction via Ollama (SPEC-01 §5). Apple Silicon / PC with 16GB RAM.",
         },
@@ -237,7 +246,6 @@ pub fn catalog() -> &'static [CatalogEntry] {
                 ollama("q4_K_M", "Q4_K_M (推奨 · 省メモリ)", 2_700 * MB, "qwen3.5:4b"),
                 ollama("q8_0", "Q8_0 (高精度)", 4_500 * MB, "qwen3.5:4b-q8_0"),
             ],
-            companion_files: &[],
             reference_url: Some("https://ollama.com/library/qwen3.5"),
             notes: "Fast lightweight Japanese summarizer via Ollama for low-memory machines (SPEC-01 §5).",
         },
@@ -255,7 +263,6 @@ pub fn catalog() -> &'static [CatalogEntry] {
                 ollama("q4_K_M", "Q4_K_M (推奨 · 省メモリ)", 3_300 * MB, "gemma3:4b"),
                 ollama("q8_0", "Q8_0 (高精度)", 4_900 * MB, "gemma3:4b-q8_0"),
             ],
-            companion_files: &[],
             reference_url: Some("https://ollama.com/library/gemma3"),
             notes: "Natural Japanese prose, fast; low-memory alternative via Ollama (SPEC-01 §5).",
         },
@@ -270,7 +277,6 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::Ollama,
             default_quantization: "default",
             quantizations: &[ollama("default", "標準", 640 * MB, "qwen3-embedding:0.6b")],
-            companion_files: &[],
             reference_url: Some("https://ollama.com/library/qwen3-embedding"),
             notes: "Lightweight multilingual/Japanese embedding for semantic search via Ollama (SPEC-01 §5). Changing it requires re-indexing.",
         },
@@ -285,7 +291,6 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::Ollama,
             default_quantization: "default",
             quantizations: &[ollama("default", "標準", 1_200 * MB, "bge-m3")],
-            companion_files: &[],
             reference_url: Some("https://ollama.com/library/bge-m3"),
             notes: "Local multilingual embedding for semantic search via Ollama (SPEC-01 §5). Changing it requires re-indexing.",
         },
@@ -337,14 +342,26 @@ pub enum VerificationStatus {
     Missing,
     /// Integrity checked by the runtime (Ollama verifies layer digests).
     DelegatedToRuntime,
+    /// Installed in a format the current runtime no longer uses (e.g. the MLX weights from
+    /// before the CrispASR/GGUF switch); a re-download is required.
+    Outdated,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuantizationOption {
     pub id: String,
     pub label: String,
+    /// Download size (exact for pinned GGUF files).
     pub approx_bytes: u64,
     pub is_default: bool,
+    /// Approximate peak memory while running (`None` = unknown).
+    pub peak_memory_bytes: Option<u64>,
+    /// Published overall WER in percent (`None` = not published).
+    pub wer_percent: Option<f64>,
+    /// Published share of outputs identical to the fp32 reference, in percent.
+    pub same_as_reference_percent: Option<f64>,
+    /// Provenance of the numbers above (publisher-measured, not third-party verified).
+    pub source_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -417,6 +434,10 @@ impl ModelStatus {
                     label: q.label.into(),
                     approx_bytes: q.approx_bytes,
                     is_default: q.id == entry.default_quantization,
+                    peak_memory_bytes: q.peak_memory_bytes,
+                    wer_percent: q.wer_percent,
+                    same_as_reference_percent: q.same_as_reference_percent,
+                    source_note: q.source_note.map(Into::into),
                 })
                 .collect(),
             repo_id: variant.repo_id.map(Into::into),
@@ -466,19 +487,27 @@ pub struct ModelManifest {
     /// Installed quantization variant id (absent in manifests written before variants existed).
     #[serde(default)]
     pub quantization: Option<String>,
-    /// Hugging Face repository the files came from (absent for custom `source_url` installs).
+    /// Hugging Face repository the file came from (absent for custom `source_url` installs).
     #[serde(default)]
     pub repo_id: Option<String>,
-    /// Companion files installed next to the weights (config/tokenizer, ...).
-    #[serde(default)]
-    pub companion_files: Vec<ManifestFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ManifestFile {
-    pub name: String,
-    pub bytes: u64,
-    pub sha256: String,
+/// Why an installed `DirectDownload` manifest no longer matches the catalog (`None` = it does).
+/// Pre-GGUF installs (MLX `model.safetensors` + companions, quantization `8bit` / `6bit` /
+/// `bf16`) land here and must be re-downloaded.
+pub fn manifest_outdated_reason(entry: &CatalogEntry, manifest: &ModelManifest) -> Option<String> {
+    if manifest.install_method != InstallMethod::DirectDownload || entry.install_method != InstallMethod::DirectDownload {
+        return None;
+    }
+    let variant = manifest.quantization.as_deref().and_then(|q| entry.variant(q));
+    match (variant, manifest.file_name.as_deref()) {
+        (Some(v), Some(f)) if f == v.primary_file => None,
+        _ => Some(format!(
+            "installed files (quantization {}, file {}) are an old format no longer used by the ASR runtime; re-download required",
+            manifest.quantization.as_deref().unwrap_or("unknown"),
+            manifest.file_name.as_deref().unwrap_or("unknown")
+        )),
+    }
 }
 
 /// `https://huggingface.co/{repo}/resolve/main/{file}` (endpoint overridable for mirrors).
@@ -486,7 +515,7 @@ pub fn hf_resolve_url(endpoint: &str, repo_id: &str, file: &str) -> String {
     format!("{}/{}/resolve/main/{}", endpoint.trim_end_matches('/'), repo_id, file)
 }
 
-/// Companion / primary names must be plain file names (no traversal out of the model dir).
+/// Weights file names must be plain file names (no traversal out of the model dir).
 fn safe_file_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
@@ -933,6 +962,23 @@ pub(crate) fn write_json_atomic(path: &Path, value: &impl Serialize) -> io::Resu
     fs::rename(&tmp, path)
 }
 
+/// Remove everything in `dir` except the named entries (files or directories).
+fn remove_other_entries(dir: &Path, keep: &[&str]) -> io::Result<()> {
+    for it in fs::read_dir(dir)? {
+        let it = it?;
+        if keep.iter().any(|k| it.file_name() == *k) {
+            continue;
+        }
+        let path = it.path();
+        if it.file_type()?.is_dir() {
+            fs::remove_dir_all(&path)?;
+        } else {
+            fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn sha256_file(path: &Path) -> io::Result<(String, u64)> {
     let mut f = File::open(path)?;
     let mut hasher = Sha256::new();
@@ -957,18 +1003,17 @@ struct Slot {
     handle: Option<JoinHandle<()>>,
 }
 
-/// One file of a direct download. Companions are fetched first; everything lands in `.part`
-/// files and is renamed into place only after the primary file's SHA-256 is verified, so a
-/// failed (re-)download never leaves a half-replaced model directory.
+/// The single weights file of a direct download. It lands in a `.part` file and is renamed into
+/// place only after its SHA-256 is verified, so a failed (re-)download never leaves a
+/// half-replaced model directory.
 #[derive(Debug, Clone)]
 struct FileJob {
     name: String,
     url: String,
-    primary: bool,
 }
 
 enum Plan {
-    Direct { files: Vec<FileJob>, display: String, repo_id: Option<String> },
+    Direct { file: FileJob, display: String, repo_id: Option<String> },
     Ollama { tag: String },
 }
 
@@ -1089,6 +1134,14 @@ impl ModelManager {
         else {
             return st;
         };
+        if let Some(reason) = manifest_outdated_reason(entry, &manifest) {
+            // Describe the catalog default so "Download" fetches the current format.
+            st.state = ModelState::Failed;
+            st.verification = VerificationStatus::Outdated;
+            st.installed_at = Some(manifest.installed_at.clone());
+            st.error = Some(reason);
+            return st;
+        }
         // Describe the installed variant (manifests from before variants map to the default).
         let variant = manifest
             .quantization
@@ -1123,13 +1176,6 @@ impl ModelManager {
                 st.error = Some(format!("weights file '{}' is missing; re-download or delete", file));
             }
         }
-        if st.state == ModelState::Installed {
-            if let Some(missing) = manifest.companion_files.iter().find(|c| !dir.join(&c.name).is_file()) {
-                st.state = ModelState::Failed;
-                st.verification = VerificationStatus::Missing;
-                st.error = Some(format!("companion file '{}' is missing; re-download or delete", missing.name));
-            }
-        }
         st
     }
 
@@ -1160,10 +1206,10 @@ impl ModelManager {
     /// Invalid input (unknown model / quantization, non-HTTPS URL, malformed hash) is an `Err`;
     /// runtime failures become a `failed` status.
     ///
-    /// Without `source_url`, a `DirectDownload` model fetches every companion file and then the
-    /// primary weights of the selected quantization from its pinned Hugging Face repository,
-    /// verifying the primary file against `expected_sha256` or the variant's pinned hash. An
-    /// explicit `source_url` (mirror, local test server) downloads that single file instead.
+    /// Without `source_url`, a `DirectDownload` model fetches the single weights file of the
+    /// selected quantization from its pinned Hugging Face repository, verifying it against
+    /// `expected_sha256` or the variant's pinned hash. An explicit `source_url` (mirror, local
+    /// test server) downloads that file from there instead.
     pub fn start_download(
         self: &Arc<Self>,
         model_id: &str,
@@ -1188,27 +1234,23 @@ impl ModelManager {
             Some(_) => user_expected,
             None => user_expected.or_else(|| variant.primary_sha256.map(str::to_string)),
         };
+        if !safe_file_name(variant.primary_file) {
+            return Err(format!("catalog file name '{}' is not a plain file name", variant.primary_file));
+        }
         let plan = match (source, entry.install_method, variant.ollama_tag, variant.repo_id) {
             (Some(url), _, _, _) => Some(Plan::Direct {
                 display: display_url(&url),
-                files: vec![FileJob { name: variant.primary_file.into(), url, primary: true }],
+                file: FileJob { name: variant.primary_file.into(), url },
                 repo_id: None,
             }),
             (None, InstallMethod::Ollama, Some(tag), _) => Some(Plan::Ollama { tag: tag.into() }),
             (None, InstallMethod::DirectDownload, _, Some(repo)) => {
-                let endpoint = self.hf_endpoint();
-                let mut files = Vec::with_capacity(entry.companion_files.len() + 1);
-                for name in entry.companion_files.iter().chain(std::iter::once(&variant.primary_file)) {
-                    if !safe_file_name(name) {
-                        return Err(format!("catalog file name '{}' is not a plain file name", name));
-                    }
-                    files.push(FileJob {
-                        name: (*name).into(),
-                        url: hf_resolve_url(&endpoint, repo, name),
-                        primary: *name == variant.primary_file,
-                    });
-                }
-                Some(Plan::Direct { display: hf_resolve_url(&endpoint, repo, variant.primary_file), files, repo_id: Some(repo.into()) })
+                let url = hf_resolve_url(&self.hf_endpoint(), repo, variant.primary_file);
+                Some(Plan::Direct {
+                    display: url.clone(),
+                    file: FileJob { name: variant.primary_file.into(), url },
+                    repo_id: Some(repo.into()),
+                })
             }
             _ => None,
         };
@@ -1255,8 +1297,8 @@ impl ModelManager {
         let id = model_id.to_string();
         slot.handle = Some(thread::spawn(move || {
             let result = match &plan {
-                Plan::Direct { files, display, repo_id } => {
-                    me.run_direct(entry, variant, files, display, repo_id.as_deref(), expected.as_deref(), &cancel)
+                Plan::Direct { file, display, repo_id } => {
+                    me.run_direct(entry, variant, file, display, repo_id.as_deref(), expected.as_deref(), &cancel)
                 }
                 Plan::Ollama { tag } => me.run_ollama(entry, variant, tag, &cancel),
             };
@@ -1306,7 +1348,7 @@ impl ModelManager {
         &self,
         entry: &CatalogEntry,
         variant: &QuantizationVariant,
-        files: &[FileJob],
+        job: &FileJob,
         display: &str,
         repo_id: Option<&str>,
         expected: Option<&str>,
@@ -1316,65 +1358,44 @@ impl ModelManager {
         let dir = self.model_dir(id);
         fs::create_dir_all(&dir).map_err(|e| Failure::failed(format!("cannot create {}: {}", dir.display(), e)))?;
 
-        // (part, final) pairs of every file started so far.
-        let mut staged: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(files.len());
-        let cleanup = |staged: &[(PathBuf, PathBuf)]| {
-            for (part, _) in staged {
-                let _ = fs::remove_file(part);
-            }
+        let part = dir.join(format!("{}.part", job.name));
+        let final_path = dir.join(&job.name);
+        let cleanup = || {
+            let _ = fs::remove_file(&part);
             // remove the model dir if nothing else is left in it
             if fs::read_dir(&dir).map(|mut d| d.next().is_none()).unwrap_or(false) {
                 let _ = fs::remove_dir(&dir);
             }
         };
 
-        let mut done_bytes = 0u64;
-        let mut companions = Vec::new();
-        let mut primary: Option<(String, u64, PathBuf)> = None;
-        for job in files {
-            let part = dir.join(format!("{}.part", job.name));
-            let final_path = dir.join(&job.name);
-            staged.push((part.clone(), final_path.clone()));
-            match self.fetch_part(id, variant, job, &part, done_bytes, cancel) {
-                Ok((sha, bytes)) => {
-                    done_bytes += bytes;
-                    if job.primary {
-                        primary = Some((sha, bytes, final_path));
-                    } else {
-                        companions.push(ManifestFile { name: job.name.clone(), bytes, sha256: sha });
-                    }
-                }
-                Err(f) => {
-                    cleanup(&staged);
-                    return Err(f);
-                }
+        let (actual, bytes) = match self.fetch_part(id, variant, job, &part, cancel) {
+            Ok(v) => v,
+            Err(f) => {
+                cleanup();
+                return Err(f);
             }
-        }
+        };
         if cancel.load(Ordering::SeqCst) {
-            cleanup(&staged);
+            cleanup();
             return Err(Failure::cancelled());
         }
-        let Some((actual, _primary_bytes, primary_path)) = primary else {
-            cleanup(&staged);
-            return Err(Failure::failed("download plan has no primary weights file"));
-        };
 
         self.update(id, |s| {
             s.state = ModelState::Verifying;
-            s.downloaded_bytes = done_bytes;
-            s.total_bytes = Some(done_bytes);
+            s.downloaded_bytes = bytes;
+            s.total_bytes = Some(bytes);
             s.total_is_estimate = false;
             s.progress = 1.0;
         });
         let verification = match expected {
             Some(exp) if exp != actual => {
-                cleanup(&staged);
+                cleanup();
                 self.update(id, |s| s.sha256 = Some(actual.clone()));
                 return Err(Failure {
                     state: ModelState::Failed,
                     verification: VerificationStatus::Mismatch,
                     message: format!(
-                        "SHA-256 mismatch for '{}': expected {}, got {}; partial files removed",
+                        "SHA-256 mismatch for '{}': expected {}, got {}; partial file removed",
                         variant.primary_file, exp, actual
                     ),
                 });
@@ -1383,23 +1404,21 @@ impl ModelManager {
             None => VerificationStatus::Unpinned,
         };
 
-        // Atomic install: companions first, the verified weights last, then the manifest.
-        for (part, final_path) in &staged {
-            if let Err(e) = fs::rename(part, final_path) {
-                cleanup(&staged);
-                return Err(Failure::failed(format!("atomic install failed: {}", e)));
-            }
+        // Atomic install: the verified weights, then the manifest.
+        if let Err(e) = fs::rename(&part, &final_path) {
+            cleanup();
+            return Err(Failure::failed(format!("atomic install failed: {}", e)));
         }
         let installed_at = now();
         let manifest = ModelManifest {
-            schema_version: 2,
+            schema_version: 3,
             model_id: id.into(),
             kind: entry.kind,
             install_method: InstallMethod::DirectDownload,
             file_name: Some(variant.primary_file.into()),
             source_url: Some(display.to_string()),
             ollama_tag: None,
-            bytes: done_bytes,
+            bytes,
             sha256: Some(actual.clone()),
             expected_sha256: expected.map(Into::into),
             verification,
@@ -1407,38 +1426,39 @@ impl ModelManager {
             verified_at: Some(installed_at.clone()),
             quantization: Some(variant.id.into()),
             repo_id: repo_id.map(Into::into),
-            companion_files: companions,
         };
         if let Err(e) = write_json_atomic(&dir.join(MANIFEST_FILE), &manifest) {
-            let _ = fs::remove_file(&primary_path);
-            cleanup(&staged);
+            let _ = fs::remove_file(&final_path);
+            cleanup();
             return Err(Failure::failed(format!("cannot write manifest: {}", e)));
+        }
+        // Each quantization has its own file name, and pre-GGUF installs left MLX weights and
+        // companions here: once the new manifest is in place, nothing else in the dir is used.
+        let mut notice = (verification == VerificationStatus::Unpinned)
+            .then(|| "no expected SHA-256 was pinned; the computed hash was recorded for re-verification".to_string());
+        if let Err(e) = remove_other_entries(&dir, &[job.name.as_str(), MANIFEST_FILE]) {
+            notice = Some(format!("installed, but old files could not be removed from {}: {}", dir.display(), e));
         }
         self.update(id, |s| {
             s.state = ModelState::Installed;
             s.sha256 = Some(actual);
             s.verification = verification;
-            s.local_path = Some(primary_path.to_string_lossy().into_owned());
+            s.local_path = Some(final_path.to_string_lossy().into_owned());
             s.installed_at = Some(installed_at);
             s.error = None;
-            s.notice = if verification == VerificationStatus::Unpinned {
-                Some("no expected SHA-256 was pinned; the computed hash was recorded for re-verification".into())
-            } else {
-                None
-            };
+            s.notice = notice;
         });
         Ok(())
     }
 
-    /// Stream one file into `part`, hashing as it goes. Returns `(sha256, bytes)`. The caller
-    /// removes `part` on failure. `base` is the byte count of files already fetched (progress).
+    /// Stream the file into `part`, hashing as it goes. Returns `(sha256, bytes)`. The caller
+    /// removes `part` on failure.
     fn fetch_part(
         &self,
         id: &str,
         variant: &QuantizationVariant,
         job: &FileJob,
         part: &Path,
-        base: u64,
         cancel: &AtomicBool,
     ) -> Result<(String, u64), Failure> {
         let mut body = self
@@ -1450,12 +1470,11 @@ impl ModelManager {
             return Err(Failure::cancelled());
         }
         let content_length = body.content_length();
-        // Disk check against the real size when known, otherwise the variant estimate.
-        let fallback = if job.primary { variant.approx_bytes } else { 0 };
-        self.check_disk(content_length.unwrap_or(fallback))?;
-        if let (true, Some(len)) = (job.primary, content_length) {
+        // Disk check against the real size when known, otherwise the catalog size.
+        self.check_disk(content_length.unwrap_or(variant.approx_bytes))?;
+        if let Some(len) = content_length {
             self.update(id, |s| {
-                s.total_bytes = Some(base + len);
+                s.total_bytes = Some(len);
                 s.total_is_estimate = false;
             });
         }
@@ -1488,7 +1507,7 @@ impl ModelManager {
             }
             if last_update.elapsed() >= Duration::from_millis(100) {
                 last_update = Instant::now();
-                let done = base + written;
+                let done = written;
                 self.update(id, |s| {
                     s.downloaded_bytes = done;
                     let total = s.total_bytes.unwrap_or(0).max(done);
@@ -1510,7 +1529,7 @@ impl ModelManager {
         if written == 0 {
             return Err(Failure::failed(format!("download returned an empty file ({})", job.name)));
         }
-        self.update(id, |s| s.downloaded_bytes = base + written);
+        self.update(id, |s| s.downloaded_bytes = written);
         Ok((hex::encode(hasher.finalize()), written))
     }
 
@@ -1616,7 +1635,6 @@ impl ModelManager {
             verified_at: Some(installed_at.clone()),
             quantization: Some(variant.id.into()),
             repo_id: None,
-            companion_files: Vec::new(),
         };
         write_json_atomic(&dir.join(MANIFEST_FILE), &manifest).map_err(|e| Failure::failed(format!("cannot write manifest: {}", e)))?;
         self.update(id, |s| {
@@ -1759,35 +1777,18 @@ impl ModelManager {
             return self.status(model_id);
         }
 
-        let file = manifest.file_name.clone().unwrap_or_else(|| entry.default_variant().primary_file.into());
-        let path = dir.join(&file);
-        // Companion files (config / tokenizer): must exist and match the hash recorded at install.
-        let mut companion_bytes = 0u64;
-        let mut companion_problem: Option<(VerificationStatus, String)> = None;
-        for c in &manifest.companion_files {
-            match sha256_file(&dir.join(&c.name)) {
-                Err(_) => {
-                    companion_problem = Some((VerificationStatus::Missing, format!("companion file '{}' is missing", c.name)));
-                    break;
-                }
-                Ok((h, _)) if h != c.sha256 => {
-                    companion_problem = Some((
-                        VerificationStatus::Mismatch,
-                        format!("companion file '{}' changed since install; delete and re-download", c.name),
-                    ));
-                    break;
-                }
-                Ok((_, n)) => companion_bytes += n,
-            }
-        }
-        if let Some((verification, message)) = companion_problem {
+        if let Some(reason) = manifest_outdated_reason(entry, &manifest) {
             self.update(model_id, |s| {
+                s.reset_to_not_installed(entry, &self.models_dir);
                 s.state = ModelState::Failed;
-                s.verification = verification;
-                s.error = Some(message);
+                s.verification = VerificationStatus::Outdated;
+                s.installed_at = Some(manifest.installed_at.clone());
+                s.error = Some(reason);
             });
             return self.status(model_id);
         }
+        let file = manifest.file_name.clone().unwrap_or_else(|| entry.default_variant().primary_file.into());
+        let path = dir.join(&file);
         match sha256_file(&path) {
             Err(_) => self.update(model_id, |s| {
                 s.state = ModelState::Failed;
@@ -1812,7 +1813,7 @@ impl ModelManager {
                 }
                 self.update(model_id, |s| {
                     s.sha256 = Some(actual.clone());
-                    s.downloaded_bytes = bytes + companion_bytes;
+                    s.downloaded_bytes = bytes;
                     s.verification = verification;
                     s.local_path = Some(path.to_string_lossy().into_owned());
                     if ok {

@@ -236,8 +236,17 @@ export interface AsrRuntimeStatus {
 export interface QuantizationOption {
   id: string;
   label: string;
+  /** Download size in bytes (exact for pinned GGUF files). */
   approx_bytes: number;
   is_default: boolean;
+  /** Approximate peak memory while running, in bytes (null = unknown). */
+  peak_memory_bytes: number | null;
+  /** Published overall WER in percent (null = not published). */
+  wer_percent: number | null;
+  /** Published share of outputs identical to the fp32 reference, in percent (null = not published). */
+  same_as_reference_percent: number | null;
+  /** Provenance of the numbers (publisher-measured, not third-party verified). */
+  source_note: string | null;
 }
 
 export interface ModelItem {
@@ -475,24 +484,27 @@ let demoSettings: LocalSettingsState = {
   retentionDays: 365,
 };
 
+const DEMO_CSTR_NOTE = "配布者(cstr)による計測。第三者検証ではない";
+
 let demoModels: ModelItem[] = [
   {
     model_id: "cohere-transcribe-2.0",
     display_name: "Cohere Transcribe 2.0 (2B)",
     category: "asr",
-    runtime: "MLX Audio",
-    description: "高精度なローカル文字起こしモデル（日本語・英語 Verbatim 対応）",
+    runtime: "Hugging Face",
+    description: "高精度なローカル文字起こしモデル（CrispASR / GGUF。GPU 環境で推奨）",
     recommended_profile: "RAM 16GB+",
     is_default_recommended: true,
-    total_bytes: 2_570_000_000,
+    total_bytes: 2_313_732_064,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    selected_quantization: "8bit",
+    selected_quantization: "q8_0",
     available_quantizations: [
-      { id: "8bit", label: "8-bit (推奨)", approx_bytes: 2_570_000_000, is_default: true },
-      { id: "6bit", label: "6-bit (省容量)", approx_bytes: 2_100_000_000, is_default: false },
-      { id: "bf16", label: "BF16 (非量子化)", approx_bytes: 4_340_000_000, is_default: false },
+      { id: "q8_0", label: "Q8_0 (推奨 · 基準とほぼ同一)", approx_bytes: 2_313_732_064, is_default: true, peak_memory_bytes: 2_500_000_000, wer_percent: 4.98, same_as_reference_percent: 99.0, source_note: DEMO_CSTR_NOTE },
+      { id: "q6_k", label: "Q6_K", approx_bytes: 1_799_415_776, is_default: false, peak_memory_bytes: 2_000_000_000, wer_percent: 4.99, same_as_reference_percent: 96.6, source_note: DEMO_CSTR_NOTE },
+      { id: "q5_k", label: "Q5_K", approx_bytes: 1_517_371_360, is_default: false, peak_memory_bytes: 1_800_000_000, wer_percent: 4.98, same_as_reference_percent: 94.8, source_note: DEMO_CSTR_NOTE },
+      { id: "q4_k", label: "Q4_K (省容量)", approx_bytes: 1_251_917_792, is_default: false, peak_memory_bytes: 1_500_000_000, wer_percent: 5.0, same_as_reference_percent: 89.2, source_note: DEMO_CSTR_NOTE },
     ],
     has_default_source: true,
   },
@@ -500,38 +512,19 @@ let demoModels: ModelItem[] = [
     model_id: "cohere-transcribe-2.0-nano",
     display_name: "Cohere Transcribe 2.0 Nano (450M)",
     category: "asr",
-    runtime: "MLX Audio",
-    description: "軽量・省メモリ向けのローカル文字起こしモデル",
+    runtime: "Hugging Face",
+    description: "軽量・省メモリ向けのローカル文字起こしモデル（CrispASR / GGUF。CPU 環境で推奨）",
     recommended_profile: "省メモリ",
     is_default_recommended: false,
-    total_bytes: 570_000_000,
+    total_bytes: 504_498_240,
     downloaded_bytes: 0,
     progress: 0,
     state: "not_installed",
-    selected_quantization: "8bit",
+    selected_quantization: "q8_0",
     available_quantizations: [
-      { id: "8bit", label: "8-bit (推奨)", approx_bytes: 570_000_000, is_default: true },
-      { id: "6bit", label: "6-bit (超軽量)", approx_bytes: 470_000_000, is_default: false },
-      { id: "bf16", label: "BF16 (非量子化)", approx_bytes: 940_000_000, is_default: false },
-    ],
-    has_default_source: true,
-  },
-  {
-    model_id: "faster-whisper-large-v3",
-    display_name: "faster-whisper",
-    category: "asr",
-    runtime: "CTranslate2",
-    description: "プラグイン式ASR（モデル比較・再認識対応）",
-    recommended_profile: "RAM 8GB+",
-    is_default_recommended: false,
-    total_bytes: 1_620_000_000,
-    downloaded_bytes: 0,
-    progress: 0,
-    state: "not_installed",
-    selected_quantization: "turbo",
-    available_quantizations: [
-      { id: "turbo", label: "large-v3-turbo (推奨)", approx_bytes: 1_620_000_000, is_default: true },
-      { id: "fp16", label: "large-v3 (標準)", approx_bytes: 3_090_000_000, is_default: false },
+      { id: "q8_0", label: "Q8_0 (推奨 · 基準とほぼ同一)", approx_bytes: 504_498_240, is_default: true, peak_memory_bytes: 790_000_000, wer_percent: 5.97, same_as_reference_percent: 98.6, source_note: DEMO_CSTR_NOTE },
+      { id: "q5_k", label: "Q5_K", approx_bytes: 338_856_000, is_default: false, peak_memory_bytes: 640_000_000, wer_percent: 6.01, same_as_reference_percent: 91.6, source_note: DEMO_CSTR_NOTE },
+      { id: "q4_k", label: "Q4_K (最軽量)", approx_bytes: 283_641_920, is_default: false, peak_memory_bytes: 500_000_000, wer_percent: null, same_as_reference_percent: null, source_note: `${DEMO_CSTR_NOTE}。WER は未公表（CER 0.72%）` },
     ],
     has_default_source: true,
   },
@@ -549,8 +542,8 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_K_M",
     available_quantizations: [
-      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 5_800_000_000, is_default: true },
-      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 10_200_000_000, is_default: false },
+      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 5_800_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 10_200_000_000, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
     ],
     has_default_source: true,
   },
@@ -568,8 +561,8 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_K_M",
     available_quantizations: [
-      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 2_700_000_000, is_default: true },
-      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_500_000_000, is_default: false },
+      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 2_700_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_500_000_000, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
     ],
     has_default_source: true,
   },
@@ -587,8 +580,8 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_K_M",
     available_quantizations: [
-      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 3_300_000_000, is_default: true },
-      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_900_000_000, is_default: false },
+      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 3_300_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_900_000_000, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
     ],
     has_default_source: true,
   },
@@ -605,7 +598,7 @@ let demoModels: ModelItem[] = [
     progress: 0,
     state: "not_installed",
     selected_quantization: "default",
-    available_quantizations: [{ id: "default", label: "標準", approx_bytes: 640_000_000, is_default: true }],
+    available_quantizations: [{ id: "default", label: "標準", approx_bytes: 640_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null }],
     has_default_source: true,
   },
   {
@@ -621,7 +614,7 @@ let demoModels: ModelItem[] = [
     progress: 0,
     state: "not_installed",
     selected_quantization: "default",
-    available_quantizations: [{ id: "default", label: "標準", approx_bytes: 1_200_000_000, is_default: true }],
+    available_quantizations: [{ id: "default", label: "標準", approx_bytes: 1_200_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null }],
     has_default_source: true,
   },
 ];

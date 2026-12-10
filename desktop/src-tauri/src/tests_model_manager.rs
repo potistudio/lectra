@@ -19,6 +19,8 @@ use std::time::Duration;
 use tempfile::tempdir;
 
 const NANO: &str = "cohere-transcribe-2.0-nano";
+/// Weights file of the Nano default quantization (q8_0 GGUF).
+const NANO_Q8_FILE: &str = "cohere-transcribe-2-nano-q8_0.gguf";
 const WAIT: Duration = Duration::from_secs(10);
 
 fn sha(bytes: &[u8]) -> String {
@@ -194,7 +196,6 @@ fn catalog_lists_all_spec_models_not_installed() {
         [
             "cohere-transcribe-2.0",
             "cohere-transcribe-2.0-nano",
-            "faster-whisper-large-v3",
             "qwen3.5:9b",
             "qwen3.5:4b",
             "gemma3:4b",
@@ -215,10 +216,9 @@ fn catalog_lists_all_spec_models_not_installed() {
     assert_eq!(by("cohere-transcribe-2.0").parameters, "2B");
     assert_eq!(by("cohere-transcribe-2.0").recommended_ram_gb, Some(16));
     // Sizes describe the default (recommended) quantization.
-    assert_eq!(by("cohere-transcribe-2.0").approx_bytes, 2_570_000_000);
+    assert_eq!(by("cohere-transcribe-2.0").approx_bytes, 2_313_732_064);
     assert!(by(NANO).low_memory);
-    assert_eq!(by(NANO).approx_bytes, 570_000_000);
-    assert_eq!(by("faster-whisper-large-v3").approx_bytes, 1_620_000_000);
+    assert_eq!(by(NANO).approx_bytes, 504_498_240);
     // Every catalog model has a pinned default source, so Download works without a URL.
     for s in &list {
         assert!(s.has_default_source, "{} has no default source", s.model_id);
@@ -292,7 +292,7 @@ fn url_policy_rejects_non_https_and_credentials() {
     assert_eq!(m.status(NANO).unwrap().state, ModelState::NotInstalled);
     // Unknown quantization is rejected up front; nothing starts.
     let e = m.start_download(NANO, Some("4bit"), None, None).unwrap_err();
-    assert!(e.contains("unknown quantization") && e.contains("8bit"), "{}", e);
+    assert!(e.contains("unknown quantization") && e.contains("q8_0"), "{}", e);
     assert!(m.start_download("gemma3:4b", Some("8bit"), None, None).is_err());
     assert_eq!(m.status(NANO).unwrap().state, ModelState::NotInstalled);
 }
@@ -321,8 +321,8 @@ fn fake_transport_download_verifies_sha_and_installs_atomically() {
     assert_eq!(st.sha256.as_deref(), Some(sha(&payload).as_str()));
 
     let mdir = m.model_dir(NANO);
-    assert_eq!(files_in(&mdir), ["model.json", "model.safetensors"]);
-    assert_eq!(fs::read(mdir.join("model.safetensors")).unwrap(), payload);
+    assert_eq!(files_in(&mdir), [NANO_Q8_FILE, "model.json"]);
+    assert_eq!(fs::read(mdir.join(NANO_Q8_FILE)).unwrap(), payload);
     let manifest: ModelManifest = serde_json::from_slice(&fs::read(mdir.join("model.json")).unwrap()).unwrap();
     assert_eq!(manifest.model_id, NANO);
     assert_eq!(manifest.sha256.as_deref(), Some(sha(&payload).as_str()));
@@ -337,11 +337,11 @@ fn fake_transport_download_verifies_sha_and_installs_atomically() {
 
     // verify_model re-hashes; tampering is detected.
     assert_eq!(m2.verify(NANO).unwrap().state, ModelState::Installed);
-    fs::write(mdir.join("model.safetensors"), b"tampered").unwrap();
+    fs::write(mdir.join(NANO_Q8_FILE), b"tampered").unwrap();
     let bad = m2.verify(NANO).unwrap();
     assert_eq!(bad.state, ModelState::Failed);
     assert_eq!(bad.verification, VerificationStatus::Mismatch);
-    fs::remove_file(mdir.join("model.safetensors")).unwrap();
+    fs::remove_file(mdir.join(NANO_Q8_FILE)).unwrap();
     assert_eq!(m2.verify(NANO).unwrap().verification, VerificationStatus::Missing);
 }
 
@@ -431,14 +431,14 @@ fn local_mock_http_server_streaming_download() {
     let st = m.wait(NANO, WAIT).unwrap();
     assert_eq!(st.state, ModelState::Installed, "{:?}", st.error);
     assert_eq!(st.verification, VerificationStatus::Verified);
-    assert_eq!(fs::read(m.model_dir(NANO).join("model.safetensors")).unwrap(), payload);
+    assert_eq!(fs::read(m.model_dir(NANO).join(NANO_Q8_FILE)).unwrap(), payload);
 
     // 404 -> failed, nothing installed
-    m.start_download("faster-whisper-large-v3", None, Some(&format!("{}/missing.bin", base)), None).unwrap();
-    let st = m.wait("faster-whisper-large-v3", WAIT).unwrap();
+    m.start_download("cohere-transcribe-2.0", None, Some(&format!("{}/missing.bin", base)), None).unwrap();
+    let st = m.wait("cohere-transcribe-2.0", WAIT).unwrap();
     assert_eq!(st.state, ModelState::Failed);
     assert!(st.error.unwrap().contains("HTTP 404"));
-    assert!(!m.model_dir("faster-whisper-large-v3").exists());
+    assert!(!m.model_dir("cohere-transcribe-2.0").exists());
     stop_server(&base, h);
 }
 
@@ -456,7 +456,7 @@ fn cancellation_and_delete_cleanup() {
     while m.status(NANO).unwrap().downloaded_bytes == 0 && std::time::Instant::now() < deadline {
         thread::sleep(Duration::from_millis(5));
     }
-    let partial = m.model_dir(NANO).join("model.safetensors.part");
+    let partial = m.model_dir(NANO).join(format!("{}.part", NANO_Q8_FILE));
     assert!(partial.exists(), "partial file should exist mid-download");
     let st = m.cancel(NANO).unwrap();
     assert_eq!(st.state, ModelState::Cancelled);
@@ -499,12 +499,12 @@ fn failed_redownload_keeps_previous_install_and_stale_part_is_cleaned() {
     let st = m.wait(NANO, WAIT).unwrap();
     assert_eq!(st.state, ModelState::Installed);
     assert!(st.notice.unwrap().contains("previous installation kept"));
-    assert_eq!(fs::read(m.model_dir(NANO).join("model.safetensors")).unwrap(), b"good weights");
+    assert_eq!(fs::read(m.model_dir(NANO).join(NANO_Q8_FILE)).unwrap(), b"good weights");
 
     // A crash leaves a stale .part; the next start removes it.
-    fs::write(m.model_dir(NANO).join("model.safetensors.part"), b"stale").unwrap();
+    fs::write(m.model_dir(NANO).join(format!("{}.part", NANO_Q8_FILE)), b"stale").unwrap();
     let _ = manager(dir.path(), FakeDownloader::new(b""));
-    assert_eq!(files_in(&m.model_dir(NANO)), ["model.json", "model.safetensors"]);
+    assert_eq!(files_in(&m.model_dir(NANO)), [NANO_Q8_FILE, "model.json"]);
 }
 
 #[test]
@@ -846,20 +846,13 @@ fn curl_transport_uses_absolute_system_path_and_stall_limits() {
     assert!(d.max_filesize_bytes > 0);
 }
 
-// ---------------------------------------------------------------- quantization + HF multi-file
+// ---------------------------------------------------------------- quantization + GGUF single file
 
-const COHERE_FILES: [&str; 8] = [
-    "config.json",
-    "generation_config.json",
-    "model.safetensors.index.json",
-    "processor_config.json",
-    "special_tokens_map.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "chat_template.jinja",
-];
-const NANO_6BIT_SHA: &str = "fe11567f40ac85715018c0f1cef9c47d864b1dc6c6a3eb1203452d5a6fc381a4";
-const NANO_8BIT_SHA: &str = "f2f6c7d47702ff49b4b17d94f1876d92e136d6abfd74cc2364ddf0769764790f";
+const NANO_REPO: &str = "cstr/cohere-transcribe-2.0-nano-GGUF";
+const COHERE_2B_REPO: &str = "cstr/cohere-transcribe-2.0-GGUF";
+const NANO_Q5_FILE: &str = "cohere-transcribe-2-nano-q5_k.gguf";
+const NANO_Q5_SHA: &str = "3382370e11f8bc6bf69e98873af20fc8fdb04f30bdc57521640f740405f5acbe";
+const NANO_Q8_SHA: &str = "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037";
 
 /// Transport serving a body per exact URL (404-style open error otherwise) and recording the
 /// URLs that were opened, in order.
@@ -891,14 +884,6 @@ fn hf_url(repo: &str, file: &str) -> String {
     format!("https://huggingface.co/{}/resolve/main/{}", repo, file)
 }
 
-/// Companion bodies + primary body for one repo.
-fn repo_files(repo: &str, companions: &[&str], primary: &str, weights: &[u8]) -> Vec<(String, Vec<u8>)> {
-    let mut v: Vec<(String, Vec<u8>)> =
-        companions.iter().map(|f| (hf_url(repo, f), format!("{{\"file\":\"{}\",\"repo\":\"{}\"}}", f, repo).into_bytes())).collect();
-    v.push((hf_url(repo, primary), weights.to_vec()));
-    v
-}
-
 fn map_manager(dir: &Path, d: Arc<MapDownloader>) -> Arc<ModelManager> {
     let m = ModelManager::new(dir.join("models"), d);
     m.set_disk_reserve_bytes(0);
@@ -907,230 +892,187 @@ fn map_manager(dir: &Path, d: Arc<MapDownloader>) -> Arc<ModelManager> {
 }
 
 #[test]
-fn quantization_variants_are_listed_with_pinned_sources() {
-    let entry = catalog_entry("cohere-transcribe-2.0").unwrap();
-    let ids: Vec<&str> = entry.quantizations.iter().map(|q| q.id).collect();
-    assert_eq!(ids, ["8bit", "6bit", "bf16"]);
-    assert_eq!(entry.default_quantization, "8bit");
-    assert_eq!(entry.companion_files, COHERE_FILES);
-    let bf16 = entry.variant("bf16").unwrap();
-    assert_eq!(bf16.repo_id, Some("mlx-community/cohere-transcribe-2.0-bf16"));
-    assert_eq!(bf16.primary_sha256, Some("3aea0f0a85df41caa8b7d44f9d684fa350a1cf2c6aac21327c8976c26561c0b3"));
-    assert_eq!(bf16.approx_bytes, 4_340_000_000);
-    assert_eq!(bf16.label, "BF16 (非量子化・フル精度)");
-
-    let fw = catalog_entry("faster-whisper-large-v3").unwrap();
-    assert_eq!(fw.default_variant().id, "turbo");
-    assert_eq!(fw.default_variant().repo_id, Some("dropbox-dash/faster-whisper-large-v3-turbo"));
-    assert_eq!(fw.variant("fp16").unwrap().repo_id, Some("Systran/faster-whisper-large-v3"));
-    assert_eq!(fw.companion_files, ["config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"]);
+fn asr_catalog_pins_gguf_files_and_metrics_from_design_doc() {
+    const NOTE: &str = "配布者(cstr)による計測。第三者検証ではない";
+    // (id, file, bytes, sha256, peak memory, WER %, same-as-fp32 %)
+    type Row = (&'static str, &'static str, u64, &'static str, u64, Option<f64>, Option<f64>);
+    let two_b: [Row; 4] = [
+        ("q8_0", "cohere-transcribe-2-q8_0.gguf", 2_313_732_064, "4f9e7fa9b5af1f4f993d6984f2218ffa38502a8578dc821f99aecefbea561820", 2_500_000_000, Some(4.98), Some(99.0)),
+        ("q6_k", "cohere-transcribe-2-q6_k.gguf", 1_799_415_776, "ec82474c15aaa0b071b58fdb94fb989224fd4d44b1916dbcd0038b8d11a35fc9", 2_000_000_000, Some(4.99), Some(96.6)),
+        ("q5_k", "cohere-transcribe-2-q5_k.gguf", 1_517_371_360, "f13ebce25f139a2cff7055b185a54238bc63f47f849ca41cedc5592a9761bb41", 1_800_000_000, Some(4.98), Some(94.8)),
+        ("q4_k", "cohere-transcribe-2-q4_k.gguf", 1_251_917_792, "1d20179c4e6a1025b88be8b688e0fd3889064d81e78ba035c5dc9d1e1a722960", 1_500_000_000, Some(5.00), Some(89.2)),
+    ];
+    let nano: [Row; 3] = [
+        ("q8_0", NANO_Q8_FILE, 504_498_240, NANO_Q8_SHA, 790_000_000, Some(5.97), Some(98.6)),
+        ("q5_k", NANO_Q5_FILE, 338_856_000, NANO_Q5_SHA, 640_000_000, Some(6.01), Some(91.6)),
+        ("q4_k", "cohere-transcribe-2-nano-q4_k.gguf", 283_641_920, "8371a9b6f043166d2775094de78bf070f949959abb5739be247c5300b8deb3b6", 500_000_000, None, None),
+    ];
+    for (model_id, repo, rows) in [("cohere-transcribe-2.0", COHERE_2B_REPO, &two_b[..]), (NANO, NANO_REPO, &nano[..])] {
+        let entry = catalog_entry(model_id).unwrap();
+        assert_eq!(entry.default_quantization, "q8_0");
+        assert_eq!(entry.install_method, InstallMethod::DirectDownload);
+        assert_eq!(entry.quantizations.len(), rows.len(), "{}", model_id);
+        for (q, (id, file, bytes, sha256, peak, wer, same)) in entry.quantizations.iter().zip(rows) {
+            assert_eq!((q.id, q.primary_file, q.approx_bytes, q.primary_sha256), (*id, *file, *bytes, Some(*sha256)), "{} {}", model_id, id);
+            assert_eq!(q.repo_id, Some(repo));
+            assert_eq!((q.peak_memory_bytes, q.wer_percent, q.same_as_reference_percent), (Some(*peak), *wer, *same), "{} {}", model_id, id);
+            assert!(q.source_note.unwrap().starts_with(NOTE));
+        }
+    }
+    assert!(catalog_entry(NANO).unwrap().variant("q4_k").unwrap().source_note.unwrap().contains("CER 0.72%"));
+    assert!(catalog_entry("faster-whisper-large-v3").is_none());
 
     let q9 = catalog_entry("qwen3.5:9b").unwrap();
     assert_eq!(q9.default_variant().ollama_tag, Some("qwen3.5:9b"));
     assert_eq!(q9.variant("q8_0").unwrap().ollama_tag, Some("qwen3.5:9b-q8_0"));
     assert_eq!(q9.variant("q8_0").unwrap().approx_bytes, 10_200_000_000);
+    assert_eq!(q9.variant("q8_0").unwrap().wer_percent, None);
     assert_eq!(catalog_entry("bge-m3").unwrap().quantizations.len(), 1);
     assert!(catalog_entry("gemma3:4b").unwrap().resolve_variant(Some("q2")).is_err());
     assert_eq!(catalog_entry("gemma3:4b").unwrap().resolve_variant(Some(" ")).unwrap().id, "q4_K_M");
 
+    // The numbers reach the UI through ModelStatus::available_quantizations.
     let dir = tempdir().unwrap();
     let m = manager(dir.path(), FakeDownloader::new(b""));
     let st = m.status(NANO).unwrap();
     let opts: Vec<(&str, u64, bool)> =
         st.available_quantizations.iter().map(|q| (q.id.as_str(), q.approx_bytes, q.is_default)).collect();
-    assert_eq!(opts, [("8bit", 570_000_000, true), ("6bit", 470_000_000, false), ("bf16", 940_000_000, false)]);
-    assert_eq!(st.available_quantizations[0].label, "8-bit (推奨 · 軽量)");
-    assert_eq!(st.expected_sha256.as_deref(), Some(NANO_8BIT_SHA));
+    assert_eq!(opts, [("q8_0", 504_498_240, true), ("q5_k", 338_856_000, false), ("q4_k", 283_641_920, false)]);
+    let json = serde_json::to_value(&st.available_quantizations[0]).unwrap();
+    assert_eq!(json["peak_memory_bytes"], 790_000_000u64);
+    assert_eq!(json["wer_percent"], 5.97);
+    assert_eq!(json["same_as_reference_percent"], 98.6);
+    assert_eq!(json["source_note"], NOTE);
+    assert!(serde_json::to_value(&st.available_quantizations[2]).unwrap()["wer_percent"].is_null());
+    assert_eq!(st.expected_sha256.as_deref(), Some(NANO_Q8_SHA));
     assert_eq!(hf_resolve_url("https://huggingface.co/", "a/b", "c.json"), "https://huggingface.co/a/b/resolve/main/c.json");
 }
 
 #[test]
-fn hf_download_fetches_companions_then_primary_for_selected_quantization() {
-    let repo = "mlx-community/cohere-transcribe-2.0-nano-6bit";
+fn hf_download_fetches_single_gguf_for_selected_quantization() {
     let weights: Vec<u8> = (0..5_000u32).map(|i| (i % 97) as u8).collect();
-    let d = Arc::new(MapDownloader::new(repo_files(repo, &COHERE_FILES, "model.safetensors", &weights)));
+    let d = Arc::new(MapDownloader::new(vec![(hf_url(NANO_REPO, NANO_Q5_FILE), weights.clone())]));
     let dir = tempdir().unwrap();
     let m = map_manager(dir.path(), d.clone());
 
     // The fake weights cannot match the pinned LFS hash, so the caller pins the test bytes.
-    let started = m.start_download(NANO, Some("6bit"), None, Some(&sha(&weights))).unwrap();
+    let started = m.start_download(NANO, Some("q5_k"), None, Some(&sha(&weights))).unwrap();
     assert_eq!(started.state, ModelState::Downloading);
-    assert_eq!(started.selected_quantization, "6bit");
-    assert_eq!(started.approx_bytes, 470_000_000);
-    assert_eq!(started.repo_id.as_deref(), Some(repo));
-    assert_eq!(started.source_url.as_deref(), Some(hf_url(repo, "model.safetensors").as_str()));
+    assert_eq!(started.selected_quantization, "q5_k");
+    assert_eq!(started.approx_bytes, 338_856_000);
+    assert_eq!(started.repo_id.as_deref(), Some(NANO_REPO));
+    assert_eq!(started.source_url.as_deref(), Some(hf_url(NANO_REPO, NANO_Q5_FILE).as_str()));
 
     let st = m.wait(NANO, WAIT).unwrap();
     assert_eq!(st.state, ModelState::Installed, "{:?}", st.error);
     assert_eq!(st.verification, VerificationStatus::Verified);
-    assert_eq!(st.selected_quantization, "6bit");
-
-    // Companions first (catalog order), primary last.
-    let mut want: Vec<String> = COHERE_FILES.iter().map(|f| hf_url(repo, f)).collect();
-    want.push(hf_url(repo, "model.safetensors"));
-    assert_eq!(d.opened(), want);
+    assert_eq!(st.downloaded_bytes, weights.len() as u64);
+    assert_eq!(d.opened(), [hf_url(NANO_REPO, NANO_Q5_FILE)]);
 
     let mdir = m.model_dir(NANO);
-    let mut expect_files: Vec<String> = COHERE_FILES.iter().map(|s| s.to_string()).collect();
-    expect_files.extend(["model.json".to_string(), "model.safetensors".to_string()]);
-    expect_files.sort();
-    assert_eq!(files_in(&mdir), expect_files);
-    assert_eq!(fs::read(mdir.join("model.safetensors")).unwrap(), weights);
-    assert!(String::from_utf8(fs::read(mdir.join("tokenizer.json")).unwrap()).unwrap().contains(repo));
-    let companion_total: u64 = COHERE_FILES.iter().map(|f| fs::metadata(mdir.join(f)).unwrap().len()).sum();
-    assert_eq!(st.downloaded_bytes, companion_total + weights.len() as u64);
-
+    assert_eq!(files_in(&mdir), [NANO_Q5_FILE, "model.json"]);
     let manifest: ModelManifest = serde_json::from_slice(&fs::read(mdir.join(MANIFEST_FILE)).unwrap()).unwrap();
-    assert_eq!(manifest.quantization.as_deref(), Some("6bit"));
-    assert_eq!(manifest.repo_id.as_deref(), Some(repo));
-    assert_eq!(manifest.file_name.as_deref(), Some("model.safetensors"));
-    assert_eq!(manifest.companion_files.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), COHERE_FILES);
+    assert_eq!(manifest.quantization.as_deref(), Some("q5_k"));
+    assert_eq!(manifest.repo_id.as_deref(), Some(NANO_REPO));
+    assert_eq!(manifest.file_name.as_deref(), Some(NANO_Q5_FILE));
+    assert!(manifest_outdated_reason(catalog_entry(NANO).unwrap(), &manifest).is_none());
 
     // Restart: the installed variant is restored from model.json.
     let m2 = map_manager(dir.path(), Arc::new(MapDownloader::new(vec![])));
     let st2 = m2.status(NANO).unwrap();
     assert_eq!(st2.state, ModelState::Installed);
-    assert_eq!(st2.selected_quantization, "6bit");
-    assert_eq!(st2.approx_bytes, 470_000_000);
+    assert_eq!(st2.selected_quantization, "q5_k");
+    assert_eq!(st2.approx_bytes, 338_856_000);
     assert_eq!(m2.verify(NANO).unwrap().verification, VerificationStatus::Verified);
-
-    // A tampered companion is detected by verify; a missing one after restart.
-    fs::write(mdir.join("config.json"), b"{}").unwrap();
-    let bad = m2.verify(NANO).unwrap();
-    assert_eq!((bad.state, bad.verification), (ModelState::Failed, VerificationStatus::Mismatch));
-    fs::remove_file(mdir.join("config.json")).unwrap();
-    let st3 = map_manager(dir.path(), Arc::new(MapDownloader::new(vec![]))).status(NANO).unwrap();
-    assert_eq!((st3.state, st3.verification), (ModelState::Failed, VerificationStatus::Missing));
-    assert!(st3.error.unwrap().contains("config.json"));
 }
 
 #[test]
 fn selected_variant_pinned_sha256_is_enforced_and_everything_cleaned_up() {
-    let repo = "mlx-community/cohere-transcribe-2.0-nano-6bit";
-    let d = Arc::new(MapDownloader::new(repo_files(repo, &COHERE_FILES, "model.safetensors", b"not the real weights")));
+    let d = Arc::new(MapDownloader::new(vec![(hf_url(NANO_REPO, NANO_Q5_FILE), b"not the real weights".to_vec())]));
     let dir = tempdir().unwrap();
     let m = map_manager(dir.path(), d);
-    let started = m.start_download(NANO, Some("6bit"), None, None).unwrap();
-    assert_eq!(started.expected_sha256.as_deref(), Some(NANO_6BIT_SHA));
+    let started = m.start_download(NANO, Some("q5_k"), None, None).unwrap();
+    assert_eq!(started.expected_sha256.as_deref(), Some(NANO_Q5_SHA));
     let st = m.wait(NANO, WAIT).unwrap();
     assert_eq!(st.state, ModelState::Failed);
     assert_eq!(st.verification, VerificationStatus::Mismatch);
     let err = st.error.unwrap();
-    assert!(err.contains("SHA-256 mismatch") && err.contains(NANO_6BIT_SHA), "{}", err);
-    // No companion, .part or manifest is left behind.
+    assert!(err.contains("SHA-256 mismatch") && err.contains(NANO_Q5_SHA), "{}", err);
+    // No .part or manifest is left behind.
     assert!(!m.model_dir(NANO).exists(), "{:?}", files_in(&m.model_dir(NANO)));
 
-    // Default quantization (8bit) pins the 8bit hash and repo.
+    // Default quantization (q8_0) pins the q8_0 hash and file.
     let d8 = Arc::new(MapDownloader::new(vec![]));
     let dir8 = tempdir().unwrap();
     let m8 = map_manager(dir8.path(), d8.clone());
     let st = m8.start_download(NANO, None, None, None).unwrap();
-    assert_eq!(st.selected_quantization, "8bit");
-    assert_eq!(st.expected_sha256.as_deref(), Some(NANO_8BIT_SHA));
+    assert_eq!(st.selected_quantization, "q8_0");
+    assert_eq!(st.expected_sha256.as_deref(), Some(NANO_Q8_SHA));
     let st = m8.wait(NANO, WAIT).unwrap();
     assert_eq!(st.state, ModelState::Failed);
     assert!(st.error.unwrap().contains("HTTP 404"));
-    assert_eq!(d8.opened(), [hf_url("mlx-community/cohere-transcribe-2.0-nano-8bit", "config.json")]);
+    assert_eq!(d8.opened(), [hf_url(NANO_REPO, NANO_Q8_FILE)]);
 }
 
 #[test]
-fn missing_companion_fails_cleanly_and_redownload_of_other_variant_keeps_previous_install() {
-    let r8 = "mlx-community/cohere-transcribe-2.0-nano-8bit";
-    let r6 = "mlx-community/cohere-transcribe-2.0-nano-6bit";
-    let mut files = repo_files(r8, &COHERE_FILES, "model.safetensors", b"eight-bit weights");
-    // 6bit repo is missing tokenizer.json (companion fetch fails after others were staged).
-    files.extend(repo_files(r6, &COHERE_FILES, "model.safetensors", b"six-bit weights").into_iter().filter(|(u, _)| !u.ends_with("/tokenizer.json")));
+fn switching_quantization_replaces_the_old_file_and_failed_switch_keeps_install() {
+    let files = vec![
+        (hf_url(NANO_REPO, NANO_Q8_FILE), b"q8 weights".to_vec()),
+        (hf_url(NANO_REPO, NANO_Q5_FILE), b"q5 weights".to_vec()),
+    ];
     let dir = tempdir().unwrap();
     let m = map_manager(dir.path(), Arc::new(MapDownloader::new(files)));
-
-    m.start_download(NANO, Some("8bit"), None, Some(&sha(b"eight-bit weights"))).unwrap();
-    assert_eq!(m.wait(NANO, WAIT).unwrap().state, ModelState::Installed);
     let mdir = m.model_dir(NANO);
-    let config_before = fs::read(mdir.join("config.json")).unwrap();
 
-    m.start_download(NANO, Some("6bit"), None, Some(&sha(b"six-bit weights"))).unwrap();
+    m.start_download(NANO, Some("q8_0"), None, Some(&sha(b"q8 weights"))).unwrap();
+    assert_eq!(m.wait(NANO, WAIT).unwrap().state, ModelState::Installed);
+    m.start_download(NANO, Some("q5_k"), None, Some(&sha(b"q5 weights"))).unwrap();
+    let st = m.wait(NANO, WAIT).unwrap();
+    assert_eq!((st.state, st.selected_quantization.as_str()), (ModelState::Installed, "q5_k"));
+    // Distinct file names per quantization: the q8_0 file must not linger (2.3 GB for 2B).
+    assert_eq!(files_in(&mdir), [NANO_Q5_FILE, "model.json"]);
+
+    // q4_k is not served → the switch fails and the q5_k install survives untouched.
+    m.start_download(NANO, Some("q4_k"), None, None).unwrap();
     let st = m.wait(NANO, WAIT).unwrap();
     assert_eq!(st.state, ModelState::Installed, "previous install must survive");
-    assert_eq!(st.selected_quantization, "8bit");
+    assert_eq!(st.selected_quantization, "q5_k");
     assert!(st.notice.unwrap().contains("previous installation kept"));
-    // Staged 6bit companions were never renamed over the 8bit ones.
-    assert_eq!(fs::read(mdir.join("config.json")).unwrap(), config_before);
-    assert_eq!(fs::read(mdir.join("model.safetensors")).unwrap(), b"eight-bit weights");
-    assert!(files_in(&mdir).iter().all(|f| !f.ends_with(".part")));
-
-    // Fresh dir: the failing companion leaves nothing behind.
-    let dir2 = tempdir().unwrap();
-    let files6 = repo_files(r6, &COHERE_FILES, "model.safetensors", b"x").into_iter().filter(|(u, _)| !u.ends_with("/tokenizer.json")).collect();
-    let m2 = map_manager(dir2.path(), Arc::new(MapDownloader::new(files6)));
-    m2.start_download(NANO, Some("6bit"), None, None).unwrap();
-    let st = m2.wait(NANO, WAIT).unwrap();
-    assert_eq!(st.state, ModelState::Failed);
-    assert!(st.error.unwrap().contains("tokenizer.json"));
-    assert!(!m2.model_dir(NANO).exists());
+    assert_eq!(files_in(&mdir), [NANO_Q5_FILE, "model.json"]);
+    assert_eq!(fs::read(mdir.join(NANO_Q5_FILE)).unwrap(), b"q5 weights");
 }
 
 #[test]
-fn cancel_during_companion_phase_removes_all_partials() {
-    let repo = "dropbox-dash/faster-whisper-large-v3-turbo";
-    let companions = ["config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"];
-    let mut files = repo_files(repo, &companions, "model.bin", &[3u8; 4_000]);
-    for (u, body) in files.iter_mut() {
-        if u.ends_with("/tokenizer.json") {
-            *body = vec![1u8; 20_000];
-        }
-    }
-    let mut d = MapDownloader::new(files);
-    d.delay = Duration::from_millis(5);
-    let dir = tempdir().unwrap();
-    let m = map_manager(dir.path(), Arc::new(d));
-    m.start_download("faster-whisper-large-v3", None, None, None).unwrap();
-    let mdir = m.model_dir("faster-whisper-large-v3");
-    let deadline = std::time::Instant::now() + WAIT;
-    while !mdir.join("tokenizer.json.part").exists() && std::time::Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(2));
-    }
-    assert!(mdir.join("config.json.part").exists(), "{:?}", files_in(&mdir));
-    let st = m.cancel("faster-whisper-large-v3").unwrap();
-    assert_eq!(st.state, ModelState::Cancelled);
-    assert_eq!(st.selected_quantization, "turbo");
-    assert!(!mdir.exists(), "{:?}", files_in(&mdir));
-}
-
-#[test]
-fn hf_endpoint_mock_server_multi_file_download() {
-    let repo = "Systran/faster-whisper-large-v3";
+fn hf_endpoint_mock_server_download() {
+    let file = "cohere-transcribe-2-q4_k.gguf";
     let weights: Vec<u8> = (0..200_000u32).map(|i| (i * 13 % 256) as u8).collect();
     let served = weights.clone();
-    let prefix = format!("GET /{}/resolve/main/", repo);
-    let (base, h) = mock_server(move |line, _| match line.strip_prefix(prefix.as_str()).and_then(|r| r.split(' ').next()) {
-        Some("model.bin") => http_ok(&served),
-        Some(f @ ("config.json" | "preprocessor_config.json" | "tokenizer.json" | "vocabulary.json")) => {
-            http_ok(format!("{{\"name\":\"{}\"}}", f).as_bytes())
+    let path = format!("GET /{}/resolve/main/{} ", COHERE_2B_REPO, file);
+    let (base, h) = mock_server(move |line, _| {
+        if line.starts_with(path.as_str()) {
+            http_ok(&served)
+        } else {
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
         }
-        _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
     });
     let dir = tempdir().unwrap();
     let m = ModelManager::new(dir.path().join("models"), Arc::new(HttpDownloader::default()));
     m.set_disk_reserve_bytes(0);
     assert!(m.set_hf_endpoint("http://example.com").is_err());
     m.set_hf_endpoint(&format!("{}/", base)).unwrap();
-    m.start_download("faster-whisper-large-v3", Some("fp16"), None, Some(&sha(&weights))).unwrap();
-    let st = m.wait("faster-whisper-large-v3", WAIT).unwrap();
+    m.start_download("cohere-transcribe-2.0", Some("q4_k"), None, Some(&sha(&weights))).unwrap();
+    let st = m.wait("cohere-transcribe-2.0", WAIT).unwrap();
     assert_eq!(st.state, ModelState::Installed, "{:?}", st.error);
-    assert_eq!(st.selected_quantization, "fp16");
-    let mdir = m.model_dir("faster-whisper-large-v3");
-    assert_eq!(
-        files_in(&mdir),
-        ["config.json", "model.bin", "model.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"]
-    );
-    assert_eq!(fs::read(mdir.join("model.bin")).unwrap(), weights);
-    assert_eq!(fs::read(mdir.join("vocabulary.json")).unwrap(), br#"{"name":"vocabulary.json"}"#);
+    assert_eq!(st.selected_quantization, "q4_k");
+    let mdir = m.model_dir("cohere-transcribe-2.0");
+    assert_eq!(files_in(&mdir), [file, "model.json"]);
+    assert_eq!(fs::read(mdir.join(file)).unwrap(), weights);
 
-    // turbo variant is not on this server -> 404 on the first companion; fp16 install kept.
-    m.start_download("faster-whisper-large-v3", Some("turbo"), None, None).unwrap();
-    let st = m.wait("faster-whisper-large-v3", WAIT).unwrap();
+    // q8_0 is not on this server -> 404; q4_k install kept.
+    m.start_download("cohere-transcribe-2.0", Some("q8_0"), None, None).unwrap();
+    let st = m.wait("cohere-transcribe-2.0", WAIT).unwrap();
     assert_eq!(st.state, ModelState::Installed);
-    assert_eq!(st.selected_quantization, "fp16");
+    assert_eq!(st.selected_quantization, "q4_k");
     assert!(st.notice.unwrap().contains("HTTP 404"));
     stop_server(&base, h);
 }
@@ -1168,24 +1110,54 @@ fn ollama_pull_uses_selected_quantization_tag() {
     stop_server(&base, h);
 }
 
-#[test]
-fn manifest_without_quantization_fields_still_loads() {
-    let dir = tempdir().unwrap();
-    let mdir = dir.path().join("models").join(model_dir_name(NANO));
-    fs::create_dir_all(&mdir).unwrap();
+/// Pre-GGUF install as written by the MLX catalog (`8bit` + companions, or schema v1).
+fn write_mlx_install(mdir: &Path, quantization: Option<&str>) {
+    fs::create_dir_all(mdir).unwrap();
     fs::write(mdir.join("model.safetensors"), b"legacy").unwrap();
-    fs::write(
-        mdir.join(MANIFEST_FILE),
-        serde_json::to_vec(&serde_json::json!({
-            "schema_version": 1, "model_id": NANO, "kind": "asr", "install_method": "direct_download",
-            "file_name": "model.safetensors", "source_url": "https://example.invalid/m", "ollama_tag": null,
-            "bytes": 6, "sha256": sha(b"legacy"), "expected_sha256": null, "verification": "unpinned",
-            "installed_at": "2026-12-01T00:00:00Z", "verified_at": null
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let st = manager(dir.path(), FakeDownloader::new(b"")).status(NANO).unwrap();
-    assert_eq!(st.state, ModelState::Installed);
-    assert_eq!(st.selected_quantization, "8bit");
+    fs::write(mdir.join("config.json"), b"{}").unwrap();
+    let mut manifest = serde_json::json!({
+        "schema_version": 2, "model_id": NANO, "kind": "asr", "install_method": "direct_download",
+        "file_name": "model.safetensors", "source_url": "https://huggingface.co/mlx-community/x/resolve/main/model.safetensors",
+        "ollama_tag": null, "bytes": 6, "sha256": sha(b"legacy"), "expected_sha256": sha(b"legacy"),
+        "verification": "verified", "installed_at": "2026-12-01T00:00:00Z", "verified_at": null,
+        "repo_id": "mlx-community/cohere-transcribe-2.0-nano-8bit",
+        "companion_files": [{"name": "config.json", "bytes": 2, "sha256": sha(b"{}")}]
+    });
+    match quantization {
+        Some(q) => manifest["quantization"] = q.into(),
+        None => {
+            let o = manifest.as_object_mut().unwrap();
+            o.remove("repo_id");
+            o.remove("companion_files");
+            o.insert("schema_version".into(), 1.into());
+        }
+    }
+    fs::write(mdir.join(MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
+}
+
+#[test]
+fn old_mlx_installs_are_reported_as_outdated_and_replaced_on_redownload() {
+    for quantization in [Some("8bit"), None] {
+        let dir = tempdir().unwrap();
+        let mdir = dir.path().join("models").join(model_dir_name(NANO));
+        write_mlx_install(&mdir, quantization);
+
+        let files = vec![(hf_url(NANO_REPO, NANO_Q8_FILE), b"gguf weights".to_vec())];
+        let m = map_manager(dir.path(), Arc::new(MapDownloader::new(files)));
+        let st = m.status(NANO).unwrap();
+        assert_eq!((st.state, st.verification), (ModelState::Failed, VerificationStatus::Outdated), "{:?}", quantization);
+        assert!(st.error.as_deref().unwrap().contains("re-download required"));
+        assert_eq!(st.selected_quantization, "q8_0");
+        assert!(st.local_path.is_none());
+        assert!(!m.installed_ids().contains(&NANO.to_string()));
+        // verify does not bless the old weights even though their hash still matches.
+        let v = m.verify(NANO).unwrap();
+        assert_eq!((v.state, v.verification), (ModelState::Failed, VerificationStatus::Outdated));
+
+        m.start_download(NANO, None, None, Some(&sha(b"gguf weights"))).unwrap();
+        let st = m.wait(NANO, WAIT).unwrap();
+        assert_eq!(st.state, ModelState::Installed, "{:?}", st.error);
+        // The MLX weights and companions are gone.
+        assert_eq!(files_in(&mdir), [NANO_Q8_FILE, "model.json"]);
+    }
 }
