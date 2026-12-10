@@ -51,6 +51,18 @@ lectra/                      pnpm workspace（shared/schema, desktop, server/web
 - **i18n**: UI 文字列は `i18n.ts` の `ja` / `en` 両方に追加する（ハードコードしない）。
 - **OS 差分**: macOS/Windows 両対応。OS 固有処理は `#[cfg(target_os = ...)]` で分岐し、もう一方の OS でもビルドが通ること。
 
+## UI / デザインシステム（Serendie Design System）
+
+`desktop/` および `server/web/` の UI を追加・変更する際は、**Serendie Design System**（`@serendie/ui`, `@serendie/design-token`, `@serendie/symbols`）を使用する。
+
+- **テーマ固定**: ルートは `<SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>` を使用し、`index.html` の `data-panda-theme="tsutsuji"` を維持する。
+- **コンポーネント優先**: ボタン・入力・セレクト・タブ・スイッチ・ステップ・ラジオ・バッジ・バナー・プログレス等は `@serendie/ui` のコンポーネントを使用する（`desktop/` では [SerendieControls.tsx](./desktop/src/components/SerendieControls.tsx) の共通ラッパーを活用）。アイコンは `@serendie/symbols`（`SerendieSymbol` / `SymIcon`）を使う。
+- **Props 事前確認**: `@serendie/ui` コンポーネントを使う前は必ず Serendie MCP の `get-component-detail`（または型定義）で独自 Prop 名を確認する（例: `Button` は `variant` ではなく `styleType`、`Badge` は `styleColor`、`Select` は `value: string[]` / `onValueChange`、`Switch` は `onCheckedChange`）。
+- **CSS レイヤーとトークン厳守**:
+  - `app.css` 先頭の `@layer reset, base, tokens, recipes, utilities;` と `@import "@serendie/ui/styles.css";` の順序を変えない（Reset CSS は同梱済みのため自前リセットを追加しない）。
+  - 色・余白・文字サイズ・角丸・枠線・影はすべて Serendie デザイントークン（`--colors-sd-system-*`, `--spacing-sd-system-*`, `--radii-sd-system-*`, `--shadows-sd-system-*`, `--font-sizes-sd-*` 等）経由のみ。hex / px の直書きは禁止（適切なトークンがない骨格幅等は `:root` に `sd` トークン由来のカスタム変数として分離定義する）。
+- **等幅数字（Tabular Numerals）**: 録音時間・再生時刻・タイムスタンプ・日付・パーセンテージ・容量・件数・KPI・テーブル数値列など数字が並ぶ箇所には `.tabular-nums` / `.mono`（`font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1;`）を適用し、Serendie 既定の `palt` による数字のガタつきを防ぐ。
+
 ## コマンド
 
 リポジトリルートで実行（パッケージマネージャは **pnpm**。`package-lock.json` は管理対象外）。
@@ -80,3 +92,4 @@ cd shared/python && uv sync --extra dev && uv run pytest    # lectra-core テス
 - 原本（元音声・未編集 ASR リビジョン）を上書き・削除するコードパス
 - ユーザー許可なしの外部ネットワーク送信、黙ったクラウドフォールバック
 - 秘密情報（.env, トークン）や録音・モデルファイルのコミット（`.gitignore` 参照）
+- UI での hex / px 直書き、`@serendie/ui` / `@serendie/symbols` を無視した素のコントロールや別アイコンライブラリ（`lucide-react` 等）の新規追加
