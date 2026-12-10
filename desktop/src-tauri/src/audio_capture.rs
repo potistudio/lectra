@@ -3,6 +3,10 @@
 //! - `CaptureSource::DefaultInput` opens the OS default input device through `cpal`
 //!   (CoreAudio on macOS, WASAPI on Windows, ALSA/Pulse on Linux) on a dedicated thread that owns
 //!   the (non-`Send`) stream.
+//! - `CaptureSource::ProcessLoopback { pid }` (Windows only) captures ONLY the audio rendered by
+//!   that process tree through WASAPI process loopback (used for Zoom). Other apps, system sounds
+//!   and the microphone are not included. Silent stretches (no packets) are filled with silence
+//!   so the recorded timeline keeps wall-clock time.
 //! - `CaptureSource::Synthetic` runs the exact same pipeline without any device; samples are fed
 //!   with [`CaptureHandle::push_samples`]. Used by headless unit tests (no microphone needed).
 //!
@@ -50,6 +54,8 @@ pub type ChunkSink = Arc<dyn Fn(PcmChunk) -> Result<(), String> + Send + Sync>;
 pub enum CaptureSource {
     /// OS default input device via cpal.
     DefaultInput,
+    /// Audio rendered by one process tree (WASAPI process loopback; Windows only).
+    ProcessLoopback { pid: u32 },
     /// No device; feed samples with `push_samples` (tests, headless environments).
     Synthetic,
 }
@@ -412,8 +418,13 @@ impl CaptureHandle {
             source,
             stopped: false,
         };
-        if source == CaptureSource::DefaultInput {
-            match device::spawn(handle.tx.clone(), Arc::clone(&handle.shared)) {
+        let started = match source {
+            CaptureSource::DefaultInput => Some(device::spawn(handle.tx.clone(), Arc::clone(&handle.shared))),
+            CaptureSource::ProcessLoopback { pid } => Some(start_process_loopback(pid, handle.tx.clone(), Arc::clone(&handle.shared))),
+            CaptureSource::Synthetic => None,
+        };
+        if let Some(started) = started {
+            match started {
                 Ok((stop, thread, name)) => {
                     handle.stop_device = Some(stop);
                     handle.device_thread = Some(thread);
@@ -513,6 +524,19 @@ impl Drop for CaptureHandle {
     }
 }
 
+#[cfg(windows)]
+fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+    process_loopback::spawn(pid, tx, shared)
+}
+
+#[cfg(not(windows))]
+fn start_process_loopback(_pid: u32, _tx: SyncSender<Msg>, _shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+    Err("Zoom 音声の取り込みはこの OS ではまだ対応していません / capturing Zoom audio is not supported on this OS yet".into())
+}
+
+/// A running device thread: stop signal, thread handle and a display name.
+type DeviceStarted = (mpsc::Sender<()>, JoinHandle<()>, String);
+
 /// Non-blocking hand-off from the realtime audio callback.
 fn offer(tx: &SyncSender<Msg>, shared: &Shared, data: Vec<f32>, sample_rate: u32, channels: u16) {
     if shared.paused.load(Ordering::Relaxed) {
@@ -532,10 +556,10 @@ mod device {
     use cpal::{SampleFormat, StreamConfig};
     use std::sync::mpsc::{self, SyncSender};
     use std::sync::Arc;
-    use std::thread::{self, JoinHandle};
+    use std::thread;
     use std::time::Duration;
 
-    type Started = (mpsc::Sender<()>, JoinHandle<()>, String);
+    type Started = super::DeviceStarted;
 
     /// Open the default input device on a dedicated thread (cpal streams are not `Send`).
     /// Returns once the stream is playing, or with a clear error.
@@ -628,6 +652,105 @@ mod device {
             .play()
             .map_err(|e| format!("cannot start audio input '{}' (microphone permission denied?): {}", name, e))?;
         Ok((stream, name))
+    }
+}
+
+#[cfg(windows)]
+mod process_loopback {
+    use super::{offer, DeviceStarted, Msg, Shared};
+    use std::collections::VecDeque;
+    use std::sync::mpsc::{self, SyncSender, TryRecvError};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+    use wasapi::{AudioCaptureClient, AudioClient, Direction, Handle, SampleType, StreamMode, WaveFormat};
+
+    const RATE: u32 = 48_000;
+    const CHANNELS: u16 = 2;
+    const BYTES_PER_FRAME: usize = 4 * CHANNELS as usize;
+    /// Fill silence once delivered audio lags wall-clock time by more than this.
+    const MAX_LAG_FRAMES: u64 = RATE as u64 / 5;
+
+    fn open(pid: u32) -> Result<(AudioClient, AudioCaptureClient, Handle), String> {
+        let ctx = |what: &str, e: wasapi::WasapiError| format!("Zoom 音声を取り込めません / cannot capture Zoom audio (pid {}): {}: {}", pid, what, e);
+        // A fresh thread: COM is not initialised yet, so the result can be ignored safely.
+        let _ = wasapi::initialize_mta();
+        let format = WaveFormat::new(32, 32, SampleType::Float, RATE as usize, CHANNELS as usize, None);
+        let mut client = AudioClient::new_application_loopback_client(pid, true).map_err(|e| ctx("activate", e))?;
+        let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 };
+        client.initialize_client(&format, Direction::Capture, mode, None).map_err(|e| ctx("initialize", e))?;
+        let event = client.set_get_eventhandle().map_err(|e| ctx("event", e))?;
+        let capture = client.get_audiocaptureclient().map_err(|e| ctx("capture client", e))?;
+        client.start_stream().map_err(|e| ctx("start", e))?;
+        Ok((client, capture, event))
+    }
+
+    fn drain(capture: &AudioCaptureClient, queue: &mut VecDeque<u8>) -> Result<(), String> {
+        while capture.get_next_packet_size().map_err(|e| e.to_string())?.unwrap_or(0) > 0 {
+            capture.read_from_device_to_deque(queue).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn spawn(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let thread = thread::Builder::new()
+            .name("lectra-audio-loopback".into())
+            .spawn(move || {
+                let (client, capture, event) = match open(pid) {
+                    Ok(v) => {
+                        let _ = ready_tx.send(Ok(()));
+                        v
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+                let started = Instant::now();
+                let mut delivered: u64 = 0;
+                let mut queue: VecDeque<u8> = VecDeque::new();
+                loop {
+                    match stop_rx.try_recv() {
+                        Ok(()) | Err(TryRecvError::Disconnected) => break,
+                        Err(TryRecvError::Empty) => {}
+                    }
+                    // A timeout just means Zoom rendered nothing (silence is never an error).
+                    let _ = event.wait_for_event(100);
+                    if let Err(e) = drain(&capture, &mut queue) {
+                        shared.set_error(format!("Zoom audio capture error: {}", e));
+                        break;
+                    }
+                    let frames = queue.len() / BYTES_PER_FRAME;
+                    if frames > 0 {
+                        let bytes: Vec<u8> = queue.drain(..frames * BYTES_PER_FRAME).collect();
+                        let samples: Vec<f32> =
+                            bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+                        delivered += frames as u64;
+                        offer(&tx, &shared, samples, RATE, CHANNELS);
+                    }
+                    let expected = (started.elapsed().as_secs_f64() * RATE as f64) as u64;
+                    if expected > delivered + MAX_LAG_FRAMES {
+                        let missing = expected - delivered;
+                        delivered = expected;
+                        offer(&tx, &shared, vec![0.0; missing as usize * CHANNELS as usize], RATE, CHANNELS);
+                    }
+                }
+                let _ = client.stop_stream();
+            })
+            .map_err(|e| format!("cannot start Zoom capture thread: {}", e))?;
+        match ready_rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(Ok(())) => Ok((stop_tx, thread, format!("Zoom (pid {})", pid))),
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                Err(e)
+            }
+            Err(_) => {
+                let _ = stop_tx.send(());
+                Err("timed out starting Zoom audio capture".into())
+            }
+        }
     }
 }
 
@@ -738,5 +861,62 @@ mod tests {
         cap.push_samples(&tone(16_000, 1, 1000, 0.1), 16_000, 1).unwrap();
         let err = cap.stop().unwrap_err();
         assert!(err.contains("disk full"));
+    }
+
+    /// Real-device check (needs audio output): a child process plays a tone; capturing ITS process
+    /// tree records the tone, capturing an unrelated silent process records only silence.
+    /// `cargo test process_loopback_records_only_the_target_process -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn process_loopback_records_only_the_target_process() {
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("tone.wav");
+        let pcm: Vec<i16> = tone(48_000, 1, 6_000, 0.5).iter().map(|s| (s * 32767.0) as i16).collect();
+        std::fs::write(&wav, encode_wav_pcm16(&pcm, 48_000, 1)).unwrap();
+        let script = format!(
+            "Start-Sleep -Milliseconds 500; (New-Object Media.SoundPlayer '{}').PlaySync()",
+            wav.display()
+        );
+        let spawn = |cmd: &str| {
+            Command::new("powershell")
+                .args(["-NoProfile", "-Command", cmd])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut player = spawn(&script);
+        let mut idle = spawn("Start-Sleep -Seconds 8");
+
+        let (sink_a, chunks_a) = collecting_sink();
+        let (sink_b, chunks_b) = collecting_sink();
+        let mut target = CaptureHandle::start(CaptureSource::ProcessLoopback { pid: player.id() }, sink_a).unwrap();
+        let mut other = CaptureHandle::start(CaptureSource::ProcessLoopback { pid: idle.id() }, sink_b).unwrap();
+        thread::sleep(Duration::from_secs(4));
+        target.stop().unwrap();
+        other.stop().unwrap();
+        let _ = player.kill();
+        let _ = idle.kill();
+
+        let peak = |chunks: &Arc<Mutex<Vec<PcmChunk>>>| {
+            let chunks = chunks.lock().unwrap();
+            let mut samples = Vec::new();
+            for c in chunks.iter() {
+                let p = parse_pcm_wav(&c.wav_bytes).unwrap();
+                samples.extend(p.data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0));
+            }
+            let dur_ms = chunks.last().map(|c| c.end_ms).unwrap_or(0);
+            (samples.iter().fold(0f32, |m, s| m.max(s.abs())), dur_ms)
+        };
+        let (peak_target, dur_target) = peak(&chunks_a);
+        let (peak_other, dur_other) = peak(&chunks_b);
+        eprintln!("target peak={peak_target:.3} dur={dur_target}ms; other peak={peak_other:.3} dur={dur_other}ms");
+        assert!(peak_target > 0.2, "tone from the target process was not captured");
+        assert!(peak_other < 0.01, "audio from another process leaked into the capture");
+        // silence is filled, so both timelines follow wall-clock time (~4 s)
+        assert!((3_500..=4_600).contains(&dur_target), "{dur_target}");
+        assert!((3_500..=4_600).contains(&dur_other), "{dur_other}");
     }
 }

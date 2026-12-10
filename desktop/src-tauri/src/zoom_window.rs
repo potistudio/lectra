@@ -1,7 +1,9 @@
 //! Zoom meeting detection from window titles, plus course auto-matching.
 //!
 //! Detection is read-only and passive: it enumerates on-screen window metadata with CoreGraphics
-//! `CGWindowListCopyWindowInfo` (no Automation/AppleScript prompt, no subprocess). Window
+//! `CGWindowListCopyWindowInfo` on macOS and `EnumWindows` on Windows (no Automation/AppleScript
+//! prompt, no subprocess). On Windows the meeting window class `ZPContentViewWndClass` also
+//! counts as a meeting. Window
 //! *titles* of other apps are only visible with Screen Recording permission; without it Zoom is
 //! still detected as running (owner name is always visible) and a `note` explains why the
 //! meeting title is unknown. Zoom merely being open (home/lobby/settings windows) never counts as
@@ -18,7 +20,7 @@ pub struct ZoomWindowStatus {
     pub suggested_title: Option<String>,
     pub matched_course_id: Option<String>,
     pub matched_course_name: Option<String>,
-    /// `"core_graphics"` on macOS, `"unsupported"` elsewhere.
+    /// `"core_graphics"` on macOS, `"win32_windows"` on Windows, `"unsupported"` elsewhere.
     pub detection_method: String,
     pub note: Option<String>,
 }
@@ -246,11 +248,142 @@ pub fn detect_zoom_meeting(courses: &[Course]) -> ZoomWindowStatus {
         let readable = macos::screen_capture_preflight();
         summarize_zoom_windows(&windows, courses, Some(readable), "core_graphics")
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        // Window titles of other processes are always readable on Windows.
+        summarize_zoom_windows(&win::list_zoom_windows(), courses, Some(true), "win32_windows")
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let mut s = summarize_zoom_windows(&[], courses, None, "unsupported");
-        s.note = Some("Zoom window detection is only available on macOS. / Zoom の検出は macOS のみ対応です。".into());
+        s.note = Some("Zoom window detection is only available on macOS and Windows. / Zoom の検出は macOS と Windows のみ対応です。".into());
         s
+    }
+}
+
+/// One running process (Windows Toolhelp snapshot; pure data so selection is testable anywhere).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessEntry {
+    pub pid: u32,
+    pub parent_pid: u32,
+    pub exe: String,
+}
+
+/// Executable name of the Zoom Workplace desktop client on Windows.
+pub const ZOOM_EXE_WINDOWS: &str = "zoom.exe";
+
+/// Window class of the Zoom meeting window on Windows (present only while in a meeting).
+pub const ZOOM_MEETING_WINDOW_CLASS: &str = "ZPContentViewWndClass";
+
+/// The root `Zoom.exe` process: the one whose parent is not itself a `Zoom.exe`. Capturing its
+/// process tree covers every Zoom helper process that renders meeting audio. Lowest PID wins
+/// when several independent roots exist (deterministic).
+pub fn pick_zoom_root_pid(procs: &[ProcessEntry]) -> Option<u32> {
+    let is_zoom = |p: &ProcessEntry| p.exe.eq_ignore_ascii_case(ZOOM_EXE_WINDOWS);
+    let zoom_pids: Vec<u32> = procs.iter().filter(|p| is_zoom(p)).map(|p| p.pid).collect();
+    procs
+        .iter()
+        .filter(|p| is_zoom(p) && !zoom_pids.contains(&p.parent_pid))
+        .map(|p| p.pid)
+        .min()
+}
+
+/// The title used for a Windows Zoom window: the meeting window class always counts as a meeting
+/// even when its title is not one we recognise (it then reads as a generic "Zoom Meeting").
+pub fn windows_window_title(title: &str, class: &str) -> String {
+    if class == ZOOM_MEETING_WINDOW_CLASS && classify_zoom_window_title(title).is_none() {
+        "Zoom Meeting".to_string()
+    } else {
+        title.to_string()
+    }
+}
+
+/// PID of the running Zoom client whose audio may be captured, if Zoom is running.
+#[cfg(windows)]
+pub fn find_zoom_pid() -> Option<u32> {
+    pick_zoom_root_pid(&win::processes())
+}
+
+#[cfg(windows)]
+mod win {
+    use super::{windows_window_title, ProcessEntry, WindowInfo, ZOOM_EXE_WINDOWS};
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    fn wide_to_string(buf: &[u16]) -> String {
+        let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..end])
+    }
+
+    pub fn processes() -> Vec<ProcessEntry> {
+        let mut out = Vec::new();
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE {
+                return out;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut ok = Process32FirstW(snap, &mut entry);
+            while ok != 0 {
+                out.push(ProcessEntry {
+                    pid: entry.th32ProcessID,
+                    parent_pid: entry.th32ParentProcessID,
+                    exe: wide_to_string(&entry.szExeFile),
+                });
+                ok = Process32NextW(snap, &mut entry);
+            }
+            CloseHandle(snap);
+        }
+        out
+    }
+
+    struct Ctx {
+        zoom_pids: Vec<u32>,
+        windows: Vec<WindowInfo>,
+    }
+
+    unsafe extern "system" fn on_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam as *mut Ctx);
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if !ctx.zoom_pids.contains(&pid) {
+            return 1;
+        }
+        let mut title = [0u16; 512];
+        let n = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+        let mut class = [0u16; 256];
+        let m = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+        let title = String::from_utf16_lossy(&title[..n.max(0) as usize]);
+        let class = String::from_utf16_lossy(&class[..m.max(0) as usize]);
+        ctx.windows.push(WindowInfo { owner: "zoom".into(), title: Some(windows_window_title(&title, &class)) });
+        1
+    }
+
+    /// Visible top-level windows owned by any `Zoom.exe` process.
+    pub fn list_zoom_windows() -> Vec<WindowInfo> {
+        let zoom_pids: Vec<u32> = processes()
+            .into_iter()
+            .filter(|p| p.exe.eq_ignore_ascii_case(ZOOM_EXE_WINDOWS))
+            .map(|p| p.pid)
+            .collect();
+        if zoom_pids.is_empty() {
+            return Vec::new();
+        }
+        let mut ctx = Ctx { zoom_pids, windows: Vec::new() };
+        unsafe {
+            EnumWindows(Some(on_window), &mut ctx as *mut Ctx as LPARAM);
+        }
+        ctx.windows
     }
 }
 
@@ -500,5 +633,33 @@ mod tests {
         if !s.zoom_running {
             assert!(!s.in_meeting);
         }
+    }
+
+    fn p(pid: u32, parent: u32, exe: &str) -> ProcessEntry {
+        ProcessEntry { pid, parent_pid: parent, exe: exe.into() }
+    }
+
+    #[test]
+    fn zoom_root_pid_skips_child_zoom_processes() {
+        let procs = [p(4, 0, "System"), p(900, 500, "Zoom.exe"), p(950, 900, "Zoom.exe"), p(960, 900, "CptHost.exe")];
+        assert_eq!(pick_zoom_root_pid(&procs), Some(900));
+        assert_eq!(pick_zoom_root_pid(&[p(1, 0, "explorer.exe")]), None);
+        // two independent roots -> lowest pid, deterministic
+        assert_eq!(pick_zoom_root_pid(&[p(30, 1, "zoom.exe"), p(20, 2, "ZOOM.EXE")]), Some(20));
+    }
+
+    #[test]
+    fn windows_meeting_window_class_counts_as_meeting() {
+        assert_eq!(windows_window_title("Zoom Workplace", ZOOM_MEETING_WINDOW_CLASS), "Zoom Meeting");
+        assert_eq!(windows_window_title("Zoom Workplace", "ZPPTMainFrmWndClassEx"), "Zoom Workplace");
+        // a recognisable lecture title is kept even on the meeting window
+        assert_eq!(windows_window_title("線形代数 第3回", ZOOM_MEETING_WINDOW_CLASS), "線形代数 第3回");
+        let s = summarize_zoom_windows(
+            &[w("zoom", Some(&windows_window_title("Zoom Workplace", ZOOM_MEETING_WINDOW_CLASS)))],
+            &[],
+            Some(true),
+            "win32_windows",
+        );
+        assert!(s.zoom_running && s.in_meeting);
     }
 }

@@ -49,6 +49,8 @@ use tauri::{AppHandle, Manager, State};
 
 /// Track id used for live microphone chunks.
 pub const MIC_TRACK_ID: &str = "mic";
+/// Track of Zoom remote audio captured through process loopback (kept separate from the mic).
+pub const ZOOM_TRACK_ID: &str = "zoom";
 
 pub struct AppState {
     /// Shared with the audio capture thread, which persists chunks while recording.
@@ -208,11 +210,15 @@ impl AppState {
         if *rec.state() != RecordingState::Idle {
             return Err(format!("cannot start: recorder is {:?}", rec.state()));
         }
+        let (session_source, track_id) = match capture {
+            Some(CaptureSource::ProcessLoopback { .. }) => (SessionSource::Zoom, ZOOM_TRACK_ID),
+            _ => (SessionSource::Manual, MIC_TRACK_ID),
+        };
         let session = lock(&self.store)
-            .create_session(title, SessionSource::Manual, course_id, tags, RecordingState::Recording)
+            .create_session(title, session_source, course_id, tags, RecordingState::Recording)
             .map_err(err)?;
         if let Some(source) = capture {
-            let sink = self.chunk_sink(session.session_id.clone());
+            let sink = self.chunk_sink(session.session_id.clone(), track_id);
             match CaptureHandle::start(source, sink) {
                 Ok(handle) => *lock(&self.capture) = Some(handle),
                 Err(e) => {
@@ -231,13 +237,13 @@ impl AppState {
     }
 
     /// Persist captured chunks into the active session (runs on the capture thread).
-    fn chunk_sink(&self, session_id: String) -> ChunkSink {
+    fn chunk_sink(&self, session_id: String, track_id: &'static str) -> ChunkSink {
         let store = Arc::clone(&self.store);
         Arc::new(move |c: PcmChunk| {
             lock(&store)
                 .persist_audio_chunk(
                     &session_id,
-                    MIC_TRACK_ID,
+                    track_id,
                     c.start_ms,
                     c.end_ms,
                     c.sample_rate as i32,
@@ -737,6 +743,10 @@ pub async fn create_course(app: AppHandle, name: String, code: Option<String>, t
 /// recorded. If no input device is available or microphone permission is denied, an error is
 /// returned and no session is left behind. Pass `capture_audio: false` to create a session that
 /// only receives chunks through `append_recording_chunk`.
+///
+/// `audio_source`: `"mic"` (default) or `"zoom"`. `"zoom"` records only the audio of the running
+/// Zoom client (Windows process loopback, track `zoom`); it fails clearly if Zoom is not running
+/// or the OS is not supported yet. The microphone is never mixed in.
 #[tauri::command]
 pub async fn start_manual_recording(
     app: AppHandle,
@@ -744,9 +754,30 @@ pub async fn start_manual_recording(
     course_id: Option<String>,
     tags: Option<Vec<String>>,
     capture_audio: Option<bool>,
+    audio_source: Option<String>,
 ) -> Result<SessionMetadata, String> {
-    let capture = if capture_audio == Some(false) { None } else { Some(CaptureSource::DefaultInput) };
+    let capture = if capture_audio == Some(false) {
+        None
+    } else {
+        match audio_source.as_deref().unwrap_or("mic") {
+            "mic" => Some(CaptureSource::DefaultInput),
+            "zoom" => Some(zoom_capture_source()?),
+            other => return Err(format!("unknown audio source {:?} (expected \"mic\" or \"zoom\")", other)),
+        }
+    };
     blocking(app, move |s| s.start_recording(&title, course_id, tags.unwrap_or_default(), capture)).await
+}
+
+#[cfg(windows)]
+fn zoom_capture_source() -> Result<CaptureSource, String> {
+    crate::zoom_window::find_zoom_pid()
+        .map(|pid| CaptureSource::ProcessLoopback { pid })
+        .ok_or_else(|| "Zoom が起動していません。Zoom を起動して会議に参加してから録音を開始してください / Zoom is not running; start Zoom and join the meeting first".to_string())
+}
+
+#[cfg(not(windows))]
+fn zoom_capture_source() -> Result<CaptureSource, String> {
+    Err("Zoom 音声の取り込みはこの OS ではまだ対応していません / capturing Zoom audio is not supported on this OS yet".into())
 }
 
 #[tauri::command]
