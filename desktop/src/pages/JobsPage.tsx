@@ -1,7 +1,8 @@
 import React from "react";
 import { Job, SessionMetadata } from "@lectra/schema";
-import { Activity, RefreshCw } from "lucide-react";
+import { Banner, Button, ProgressIndicator } from "@serendie/ui";
 import { Locale, getMessages } from "../i18n";
+import { StatusBadge, SymIcon } from "../components/SerendieControls";
 
 interface JobsPageProps {
   locale: Locale;
@@ -15,73 +16,69 @@ export const JobsPage: React.FC<JobsPageProps> = ({ locale, jobs, sessions, onRe
 
   return (
     <section className="card stack">
-      <div className="card-header" style={{ marginBottom: 4 }}>
+      <div className="card-header card-header-tight">
         <h2 className="card-title">
-          <Activity size={16} />
+          <SymIcon name="activity" size="sm" className="sd-icon-primary" />
           {t.jobs.title}
         </h2>
-        <div className="row">
-          <button className="btn btn-sm" onClick={onRefresh}>
-            <RefreshCw size={12} />
-            {t.jobs.refresh}
-          </button>
-        </div>
+        <Button
+          styleType="outlined"
+          size="small"
+          leftIcon={<SymIcon name="refresh" size="xs" />}
+          onClick={onRefresh}
+        >
+          {t.jobs.refresh}
+        </Button>
       </div>
 
       {jobs.length === 0 ? (
         <div className="empty-state">{t.jobs.empty}</div>
       ) : (
-        <div className="stack" style={{ gap: 10 }}>
+        <div className="stack-sm">
           {jobs.map((job) => {
-            const pct = Math.round((job.progress ?? 0) * 100);
+            const pct = Math.min(100, Math.max(0, Math.round((job.progress ?? 0) * 100)));
+            const tone =
+              job.status === "succeeded"
+                ? "positive"
+                : job.status === "failed"
+                  ? "negative"
+                  : "notice";
             return (
-              <div
-                key={job.job_id}
-                style={{
-                  padding: 14,
-                  borderRadius: 10,
-                  border: "1px solid var(--border)",
-                  background: "var(--bg-app)",
-                }}
-              >
-                <div className="row" style={{ justifyContent: "space-between" }}>
+              <article key={job.job_id} className="card-subtle stack-sm">
+                <div className="row-between">
                   <div className="row">
-                    <strong>{t.jobs.kinds[job.kind] ?? job.kind}</strong>
-                    <span className="tag accent">{t.jobs.statuses[job.status] ?? job.status}</span>
+                    <strong className="section-label">{t.jobs.kinds[job.kind] ?? job.kind}</strong>
+                    <StatusBadge tone={tone} size="small">
+                      {t.jobs.statuses[job.status] ?? job.status}
+                    </StatusBadge>
                     {job.execution_target && job.execution_target !== "local" && (
-                      <span className="tag">{t.jobs.onServer}</span>
+                      <StatusBadge tone="neutral" size="small">
+                        {t.jobs.onServer}
+                      </StatusBadge>
                     )}
                   </div>
-                  <span className="muted mono">{pct}%</span>
+                  <span className="muted mono tabular-nums">{pct}%</span>
                 </div>
 
-                <div
-                  style={{
-                    height: 6,
-                    borderRadius: 999,
-                    background: "var(--bg-subtle)",
-                    overflow: "hidden",
-                    margin: "10px 0 8px",
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${pct}%`,
-                      height: "100%",
-                      background: job.status === "failed" ? "var(--recording)" : "var(--accent)",
-                    }}
-                  />
-                </div>
+                <ProgressIndicator
+                  type="linear"
+                  size="small"
+                  value={pct}
+                  max={100}
+                  className="sd-progress-full"
+                />
 
                 <div className="muted">
                   {sessions.find((s) => s.session_id === job.session_id)?.title ?? ""}
                 </div>
                 {job.error && (
-                  <div className="status-pill recording" style={{ marginTop: 8, borderRadius: 6 }}>
-                    {job.error}
-                  </div>
+                  <Banner
+                    type="error"
+                    title={locale === "ja" ? "ジョブエラー" : "Job Error"}
+                    description={job.error}
+                  />
                 )}
-              </div>
+              </article>
             );
           })}
         </div>

@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Course, SearchHit, SessionMetadata, formatMsShort } from "@lectra/schema";
-import { MessageSquare, Send, ShieldAlert, Sparkles } from "lucide-react";
+import { Banner, Button, Divider, TextField } from "@serendie/ui";
 import { desktopApi } from "../api/client";
 import { Locale, getMessages } from "../i18n";
+import { SerendieSelect, SymIcon } from "../components/SerendieControls";
 
 interface ChatMessage {
   id: string;
@@ -33,10 +34,25 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     {
       id: "welcome",
       role: "assistant",
-      content:
-        "講義の内容について質問できます。",
+      content: "講義の内容について質問できます。",
     },
   ]);
+
+  const courseOptions = useMemo(
+    () => [
+      { value: "all", label: t.chat.scopeAll },
+      ...courses.map((c) => ({ value: c.course_id, label: c.name })),
+    ],
+    [courses, t.chat.scopeAll]
+  );
+
+  const providerOptions = useMemo(
+    () => [
+      { value: "local", label: t.chat.modelLocal },
+      { value: "cloud", label: t.chat.modelCloud },
+    ],
+    [t.chat.modelLocal, t.chat.modelCloud]
+  );
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,70 +95,61 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   };
 
   return (
-    <div className="card stack" style={{ minHeight: 540, justifyContent: "space-between" }}>
+    <section className="card stack chat-card">
       <div className="stack">
-        <div className="card-header" style={{ marginBottom: 4 }}>
+        <div className="card-header card-header-tight">
           <h2 className="card-title">
-            <MessageSquare size={16} />
+            <SymIcon name="chat-circle" size="sm" className="sd-icon-primary" />
             {t.chat.title}
           </h2>
           <div className="row">
-            <select
-              className="select"
-              style={{ width: 190 }}
+            <SerendieSelect
+              className="sd-select-md"
+              items={courseOptions}
               value={courseFilter}
-              onChange={(e) => setCourseFilter(e.target.value)}
-            >
-              <option value="all">{t.chat.scopeAll}</option>
-              {courses.map((c) => (
-                <option key={c.course_id} value={c.course_id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <select
-              className="select"
-              style={{ width: 250 }}
+              onChange={setCourseFilter}
+              ariaLabel={t.chat.scopeAll}
+            />
+            <SerendieSelect
+              className="sd-select-lg"
+              items={providerOptions}
               value={provider}
-              onChange={(e) => setProvider(e.target.value as "local" | "cloud")}
-            >
-              <option value="local">{t.chat.modelLocal}</option>
-              <option value="cloud">{t.chat.modelCloud}</option>
-            </select>
+              onChange={(val) => setProvider(val as "local" | "cloud")}
+              ariaLabel="Provider"
+            />
           </div>
         </div>
 
-        <div className="stack" style={{ gap: 12, maxHeight: 420, overflowY: "auto", paddingRight: 4 }}>
+        <div className="stack-sm chat-scroll">
           {messages.map((m) => (
             <div
               key={m.id}
-              style={{
-                alignSelf: m.role === "user" ? "flex-end" : "stretch",
-                maxWidth: m.role === "user" ? "76%" : "100%",
-                padding: "12px 14px",
-                borderRadius: 10,
-                border: "1px solid var(--border)",
-                background: m.role === "user" ? "var(--accent-soft)" : "var(--bg-app)",
-              }}
+              className={`chat-bubble stack-xs ${
+                m.role === "user" ? "chat-bubble-user" : "chat-bubble-assistant"
+              }`}
             >
-              <div className="row" style={{ marginBottom: 4, fontSize: 12, fontWeight: 600 }}>
-                {m.role === "assistant" && <Sparkles size={13} />}
-                {m.role === "user" ? "You" : "Lectra RAG"}
+              <div className="row section-label">
+                {m.role === "assistant" && (
+                  <SymIcon name="star" size="xs" className="sd-icon-primary" />
+                )}
+                <span>{m.role === "user" ? "You" : "Lectra RAG"}</span>
               </div>
               {m.policyNote && (
-                <div className="status-pill warning" style={{ marginBottom: 8, borderRadius: 6 }}>
-                  <ShieldAlert size={13} />
-                  {m.policyNote}
-                </div>
+                <Banner
+                  type="warning"
+                  title={locale === "ja" ? "ポリシー制限" : "Policy Restricted"}
+                  description={m.policyNote}
+                />
               )}
-              <div style={{ whiteSpace: "pre-wrap" }}>{m.content}</div>
+              <div className="chat-body">{m.content}</div>
               {m.citations && m.citations.length > 0 && (
-                <div className="row" style={{ marginTop: 10 }}>
+                <div className="row">
                   <span className="muted">{t.chat.citationsLabel}:</span>
                   {m.citations.map((c) => (
                     <button
                       key={c.segment_id}
-                      className="ts-chip mono"
+                      type="button"
+                      className="ts-chip mono tabular-nums"
                       onClick={() => onOpenSession(c.session_id, c.start_ms)}
                     >
                       ▶ {formatMsShort(c.start_ms)} · {c.title.slice(0, 18)}
@@ -155,19 +162,27 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         </div>
       </div>
 
-      <form className="row" onSubmit={handleSend} style={{ paddingTop: 8, borderTop: "1px solid var(--border)" }}>
-        <input
-          className="input"
-          style={{ flex: 1 }}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={t.chat.placeholder}
-        />
-        <button type="submit" className="btn btn-primary">
-          <Send size={14} />
-          {t.chat.send}
-        </button>
-      </form>
-    </div>
+      <div className="stack-sm">
+        <Divider color="light" />
+        <form className="row" onSubmit={(e) => void handleSend(e)}>
+          <div className="sd-field-flex">
+            <TextField
+              fullWidth
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={t.chat.placeholder}
+            />
+          </div>
+          <Button
+            type="submit"
+            styleType="filled"
+            size="small"
+            leftIcon={<SymIcon name="send" size="xs" />}
+          >
+            {t.chat.send}
+          </Button>
+        </form>
+      </div>
+    </section>
   );
 };

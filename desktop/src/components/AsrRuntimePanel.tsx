@@ -1,19 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
-import {
-  AlertCircle,
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Cpu,
-  Download,
-  Info,
-  PlayCircle,
-  RefreshCw,
-  ShieldCheck,
-  X,
-  XCircle,
-} from "lucide-react";
+import { Banner, Button, ProgressIndicator, RadioButton, RadioGroup } from "@serendie/ui";
 import {
   AsrRuntimeDetection,
   AsrRuntimeInstallState,
@@ -22,6 +8,7 @@ import {
 } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { formatDownloadBytes } from "./QuantizationSelector";
+import { StatusBadge, StatusTone, SymIcon, SymbolName } from "./SerendieControls";
 
 interface AsrRuntimePanelProps {
   locale: Locale;
@@ -62,7 +49,6 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState<AsrRuntimeVariant | null>(null);
 
-  // Sync default selected variant when detection arrives or changes (never overrides an explicit pick).
   useEffect(() => {
     if (!detection) return;
     setSelectedVariant((prev) => {
@@ -78,7 +64,6 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
     Boolean(actionError) ||
     Boolean(selfTest && !selfTest.passed);
 
-  // Automatically reveal manual variant selection when install or self-test fails; never auto-switch.
   useEffect(() => {
     if (hasFailure) {
       setShowAdvanced(true);
@@ -100,29 +85,25 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
       ? detection.variants.find((v) => v.variant === activeChosenVariant) ?? null
       : null;
 
-  const statusTone = (): "local" | "recording" | "warning" | "" => {
+  const statusTone = (): StatusTone => {
     if (state === "installed") {
-      if (selfTest && !selfTest.passed) return "recording";
-      return "local";
+      if (selfTest && !selfTest.passed) return "negative";
+      return "positive";
     }
-    if (state === "failed") return "recording";
-    if (busy || state === "cancelled") return "warning";
-    return "";
+    if (state === "failed") return "negative";
+    if (busy || state === "cancelled") return "notice";
+    return "neutral";
   };
 
-  const statusIcon = () => {
+  const statusIconName = (): SymbolName => {
     if (state === "installed") {
-      return selfTest && !selfTest.passed ? (
-        <AlertCircle size={13} aria-hidden="true" />
-      ) : (
-        <CheckCircle2 size={13} aria-hidden="true" />
-      );
+      return selfTest && !selfTest.passed ? "alert-circle" : "check-circle";
     }
-    if (state === "failed") return <AlertCircle size={13} aria-hidden="true" />;
-    if (state === "cancelled") return <XCircle size={13} aria-hidden="true" />;
-    if (state === "verifying") return <ShieldCheck size={13} aria-hidden="true" />;
-    if (busy) return <Download size={13} aria-hidden="true" />;
-    return <Info size={13} aria-hidden="true" />;
+    if (state === "failed") return "alert-circle";
+    if (state === "cancelled") return "close-circle";
+    if (state === "verifying") return "check-shield";
+    if (busy) return "download";
+    return "information";
   };
 
   const statusText =
@@ -136,13 +117,12 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
       : t.asrRuntime.threadsUnknown;
 
   const advancedPanelId = `asr-runtime-advanced-${reactId}`;
-  const variantGroupName = `asr-runtime-variant-${reactId}`;
 
   const renderGpuSummary = () => {
     if (!detection) return <span className="muted">{t.asrRuntime.detecting}</span>;
     if (detection.gpus.length > 0) {
       return (
-        <div className="stack" style={{ gap: 4 }}>
+        <div className="stack-xs">
           {detection.gpus.map((gpu, idx) => (
             <div key={`${gpu.name}-${idx}`}>
               <div className="runtime-meta-value">{gpu.name}</div>
@@ -176,46 +156,40 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
   };
 
   return (
-    <div className="stack" style={{ gap: 12 }}>
+    <div className="stack-sm">
       {/* Header Row */}
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-        <div>
+      <div className="row-between row-start">
+        <div className="stack-xs">
           <h3 className="card-title">
-            <Cpu size={16} aria-hidden="true" />
+            <SymIcon name="cpu" size="sm" className="sd-icon-primary" />
             {mode === "settings" ? t.settings.asrEngineTitle : t.asrRuntime.sectionTitle}
           </h3>
-          {mode !== "settings" && (
-            <div className="muted" style={{ marginTop: 3 }}>
-              {t.asrRuntime.subtitleOnboarding}
-            </div>
-          )}
+          {mode !== "settings" && <div className="muted">{t.asrRuntime.subtitleOnboarding}</div>}
         </div>
         <div className="row">
-          <span className={`status-pill ${statusTone()}`}>
-            {statusIcon()}
-            <span>{statusText}</span>
-          </span>
-          <button
+          <StatusBadge tone={statusTone()} icon={statusIconName()}>
+            {statusText}
+          </StatusBadge>
+          <Button
             type="button"
-            className="btn btn-sm"
+            styleType="outlined"
+            size="small"
             disabled={detecting || busy}
+            leftIcon={<SymIcon name="refresh" size="xs" />}
             onClick={onDetect}
           >
-            <RefreshCw size={13} aria-hidden="true" />
             {detecting ? t.asrRuntime.detecting : t.asrRuntime.redetect}
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Detection Error */}
       {detectError && (
-        <div className="callout error" role="alert">
-          <AlertCircle size={15} aria-hidden="true" />
-          <div>
-            <strong>{t.asrRuntime.detectFailed}</strong>
-            <div className="callout-body">{detectError}</div>
-          </div>
-        </div>
+        <Banner
+          type="error"
+          title={t.asrRuntime.detectFailed}
+          description={detectError}
+        />
       )}
 
       {/* Environment & Status Grid */}
@@ -225,17 +199,19 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
             <div className="runtime-meta-cell">
               <div className="runtime-meta-label">{t.asrRuntime.installedEngineLabel}</div>
               <div className="runtime-meta-value">
-                {status?.variant ? variantLabel(status.variant) : t.asrRuntime.states.not_installed}
+                {status?.variant
+                  ? variantLabel(status.variant)
+                  : t.asrRuntime.states.not_installed}
               </div>
               {status?.variant && (
-                <div className="muted mono">
+                <div className="muted mono tabular-nums">
                   CrispASR v{status.version} · {status.variant}
                 </div>
               )}
             </div>
             <div className="runtime-meta-cell">
               <div className="runtime-meta-label">{t.asrRuntime.threadsLabel}</div>
-              <div className="runtime-meta-value">{threadsText}</div>
+              <div className="runtime-meta-value tabular-nums">{threadsText}</div>
               {detection?.performance_cores_error && (
                 <div className="muted">{detection.performance_cores_error}</div>
               )}
@@ -247,12 +223,12 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
             <div className="runtime-meta-cell">
               <div className="runtime-meta-label">{t.asrRuntime.chosenEngineLabel}</div>
               {detection && detectedVariantInfo ? (
-                <>
-                  <div className="runtime-meta-value">
-                    {variantLabel(detection.variant)} ·{" "}
-                    <span className="mono">{formatDownloadBytes(detectedVariantInfo.download_bytes)}</span>
-                  </div>
-                </>
+                <div className="runtime-meta-value">
+                  {variantLabel(detection.variant)} ·{" "}
+                  <span className="mono tabular-nums">
+                    {formatDownloadBytes(detectedVariantInfo.download_bytes)}
+                  </span>
+                </div>
               ) : (
                 <div className="muted">{t.asrRuntime.detecting}</div>
               )}
@@ -268,10 +244,8 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
               <div className="runtime-meta-label">{t.asrRuntime.chosenEngineLabel}</div>
               {detection && detectedVariantInfo ? (
                 <>
-                  <div className="runtime-meta-value">
-                    {variantLabel(detection.variant)}
-                  </div>
-                  <div className="muted mono">
+                  <div className="runtime-meta-value">{variantLabel(detection.variant)}</div>
+                  <div className="muted mono tabular-nums">
                     CrispASR v{detection.version} · {t.asrRuntime.downloadSizeLabel}{" "}
                     {formatDownloadBytes(detectedVariantInfo.download_bytes)}
                   </div>
@@ -284,24 +258,18 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
         )}
       </div>
 
-      {/* Progress Bar (downloading / verifying / extracting) */}
+      {/* Progress Bar */}
       {busy && status && (
-        <div className="stack" style={{ gap: 6 }} aria-live="polite">
-          <div
-            className="progress-track"
-            role="progressbar"
+        <div className="stack-xs" aria-live="polite">
+          <ProgressIndicator
+            type="linear"
+            size="small"
+            value={pct}
+            max={100}
+            className="sd-progress-full"
             aria-label={t.asrRuntime.progressAriaLabel}
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuetext={`${t.asrRuntime.states[state]} ${pct}%`}
-          >
-            <div
-              className={`progress-fill ${state === "verifying" || state === "extracting" ? "verifying" : ""}`}
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-          <div className="row muted mono" style={{ justifyContent: "space-between" }}>
+          />
+          <div className="row-between muted mono tabular-nums">
             <span>
               {t.asrRuntime.states[state]}
               {status.variant ? ` (${variantLabel(status.variant)})` : ""}
@@ -317,8 +285,8 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
       {/* Running Self-Test Indicator */}
       {runningSelfTest && !busy && (
         <div className="callout" aria-live="polite">
-          <RefreshCw size={15} aria-hidden="true" />
-          <div className="callout-body">{t.asrRuntime.runningSelfTest}</div>
+          <SymIcon name="refresh" size="sm" />
+          <div>{t.asrRuntime.runningSelfTest}</div>
         </div>
       )}
 
@@ -329,94 +297,95 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
           role={selfTest.passed ? "status" : "alert"}
           aria-live="polite"
         >
-          {selfTest.passed ? (
-            <ShieldCheck size={16} aria-hidden="true" />
-          ) : (
-            <AlertCircle size={16} aria-hidden="true" />
-          )}
-          <div className="stack" style={{ gap: 3 }}>
-            <div style={{ fontWeight: 600 }}>
+          <SymIcon
+            name={selfTest.passed ? "check-shield" : "alert-circle"}
+            size="sm"
+            className={selfTest.passed ? "sd-icon-positive" : "sd-icon-negative"}
+          />
+          <div className="stack-xs">
+            <div className="section-label">
               {selfTest.passed ? t.asrRuntime.selfTestPassed : t.asrRuntime.selfTestFailed}
               {" · "}
               <span className="mono">{variantLabel(selfTest.variant)}</span>
               {" · "}
-              <span className="mono">{selfTest.duration_ms} ms</span>
+              <span className="mono tabular-nums">{selfTest.duration_ms} ms</span>
             </div>
-            <div className="callout-body">
-              {selfTest.passed ? selfTest.summary : selfTest.error ?? selfTest.summary}
-            </div>
-            {!selfTest.passed && <div className="callout-body muted">{t.asrRuntime.failureHint}</div>}
+            <div>{selfTest.passed ? selfTest.summary : selfTest.error ?? selfTest.summary}</div>
+            {!selfTest.passed && <div className="muted">{t.asrRuntime.failureHint}</div>}
           </div>
         </div>
       )}
 
-      {/* Notice (e.g. re-install cancelled/failed while keeping previous runtime) */}
+      {/* Notice */}
       {!busy && status?.notice && (
-        <div className="callout warning" role="status">
-          <AlertTriangle size={15} aria-hidden="true" />
-          <div className="callout-body">{status.notice}</div>
-        </div>
+        <Banner
+          type="warning"
+          title={locale === "ja" ? "注意" : "Notice"}
+          description={status.notice}
+        />
       )}
 
       {/* Install / Action Error */}
       {!busy && (actionError || (status?.error && (!selfTest || selfTest.passed))) && (
-        <div className="callout error" role="alert">
-          <AlertCircle size={15} aria-hidden="true" />
-          <div className="stack" style={{ gap: 3 }}>
-            <div className="callout-body">{actionError ?? status?.error}</div>
-            <div className="callout-body muted">{t.asrRuntime.failureHint}</div>
-          </div>
-        </div>
+        <Banner
+          type="error"
+          title={t.asrRuntime.failureHint}
+          description={actionError ?? status?.error ?? ""}
+        />
       )}
 
       {/* Primary Action Row */}
       <div className="row">
         {!busy && state !== "installed" && detection && detectedVariantInfo && (
-          <button
+          <Button
             type="button"
-            className="btn btn-primary"
+            styleType="filled"
+            size="small"
             disabled={detecting}
+            leftIcon={<SymIcon name="download" size="xs" />}
             onClick={() => onInstall(detection.variant)}
           >
-            <Download size={14} aria-hidden="true" />
             {t.asrRuntime.installPrimary
               .replace("{engine}", variantLabel(detection.variant))
               .replace("{size}", formatDownloadBytes(detectedVariantInfo.download_bytes))}
-          </button>
+          </Button>
         )}
 
         {busy && (
-          <button type="button" className="btn" onClick={onCancelInstall}>
-            <X size={14} aria-hidden="true" />
+          <Button
+            type="button"
+            styleType="outlined"
+            size="small"
+            leftIcon={<SymIcon name="close" size="xs" />}
+            onClick={onCancelInstall}
+          >
             {t.asrRuntime.cancelInstall}
-          </button>
+          </Button>
         )}
 
         {!busy && state === "installed" && (
-          <button
+          <Button
             type="button"
-            className="btn btn-sm"
+            styleType="outlined"
+            size="small"
             disabled={runningSelfTest}
+            leftIcon={<SymIcon name="play-circle" size="xs" />}
             onClick={onRunSelfTest}
           >
-            <PlayCircle size={13} aria-hidden="true" />
             {runningSelfTest ? t.asrRuntime.runningSelfTest : t.asrRuntime.runSelfTest}
-          </button>
+          </Button>
         )}
 
         {detection && detection.variants.length > 0 && (
-          <button
+          <Button
             type="button"
-            className="btn btn-sm"
+            styleType="outlined"
+            size="small"
             aria-expanded={showAdvanced}
             aria-controls={advancedPanelId}
+            leftIcon={<SymIcon name={showAdvanced ? "chevron-up" : "chevron-down"} size="xs" />}
             onClick={() => setShowAdvanced((v) => !v)}
           >
-            {showAdvanced ? (
-              <ChevronUp size={13} aria-hidden="true" />
-            ) : (
-              <ChevronDown size={13} aria-hidden="true" />
-            )}
             {mode === "settings"
               ? showAdvanced
                 ? t.asrRuntime.advancedToggleSettingsHide
@@ -424,77 +393,78 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
               : showAdvanced
                 ? t.asrRuntime.advancedToggleHide
                 : t.asrRuntime.advancedToggleShow}
-          </button>
+          </Button>
         )}
       </div>
 
-      {/* Advanced Disclosure: Pick Another Variant / Reinstall */}
+      {/* Advanced Disclosure */}
       {showAdvanced && detection && detection.variants.length > 0 && (
-        <div
-          id={advancedPanelId}
-          className="card stack"
-          style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}
-        >
+        <div id={advancedPanelId} className="card-subtle stack-sm">
           <fieldset className="variant-fieldset" disabled={busy}>
             <legend className="variant-legend">{t.asrRuntime.variantGroupLabel}</legend>
-            <div className="variant-list">
+            <RadioGroup
+              value={activeChosenVariant ?? undefined}
+              disabled={busy}
+              onValueChange={(details) => {
+                if (details.value) {
+                  setSelectedVariant(details.value as AsrRuntimeVariant);
+                }
+              }}
+              className="variant-list"
+            >
               {detection.variants.map((v) => {
                 const isSelected = activeChosenVariant === v.variant;
                 const isInstalledVariant = state === "installed" && status?.variant === v.variant;
-                const inputId = `${variantGroupName}-${v.variant}`;
                 return (
-                  <label
+                  <div
                     key={v.variant}
-                    htmlFor={inputId}
                     className={`variant-option ${isSelected ? "selected" : ""}`}
+                    onClick={() => {
+                      if (!busy) setSelectedVariant(v.variant);
+                    }}
                   >
-                    <span className="row" style={{ gap: 8 }}>
-                      <input
-                        id={inputId}
-                        type="radio"
-                        name={variantGroupName}
+                    <div className="row">
+                      <RadioButton
                         value={v.variant}
-                        checked={isSelected}
+                        label={variantLabel(v.variant)}
                         disabled={busy}
-                        onChange={() => setSelectedVariant(v.variant)}
                       />
-                      <span style={{ fontWeight: isSelected ? 700 : 600 }}>
-                        {variantLabel(v.variant)}
-                      </span>
-                      <span className="tag">
+                      <StatusBadge tone="neutral" size="small">
                         {v.gpu ? t.asrRuntime.gpuBadge : t.asrRuntime.cpuBadge}
-                      </span>
+                      </StatusBadge>
                       {v.recommended && (
-                        <span className="tag accent">{t.asrRuntime.recommendedBadge}</span>
+                        <StatusBadge tone="primary" size="small">
+                          {t.asrRuntime.recommendedBadge}
+                        </StatusBadge>
                       )}
                       {isInstalledVariant && (
-                        <span className="status-pill local" style={{ padding: "1px 7px", fontSize: 11 }}>
-                          <CheckCircle2 size={11} aria-hidden="true" />
+                        <StatusBadge tone="positive" size="small" icon="check-circle">
                           {t.asrRuntime.installedBadge}
-                        </span>
+                        </StatusBadge>
                       )}
                       <span className="muted mono">{v.variant}</span>
-                    </span>
-                    <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>
+                    </div>
+                    <span className="mono tabular-nums section-label">
                       {formatDownloadBytes(v.download_bytes)}
                     </span>
-                  </label>
+                  </div>
                 );
               })}
-            </div>
+            </RadioGroup>
           </fieldset>
 
           {activeChosenVariant && chosenVariantInfo && (
             <div className="row">
-              <button
+              <Button
                 type="button"
-                className="btn btn-primary btn-sm"
+                styleType="filled"
+                size="small"
                 disabled={busy}
+                leftIcon={<SymIcon name="download" size="xs" />}
                 onClick={() => onInstall(activeChosenVariant)}
               >
-                <Download size={13} aria-hidden="true" />
                 {renderSelectedActionLabel()}
-              </button>
+              </Button>
             </div>
           )}
         </div>

@@ -1,18 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  CheckCircle2,
-  Cpu,
-  ExternalLink,
-  Mic,
-  PlayCircle,
-  RefreshCw,
-  ShieldCheck,
-  Sliders,
-  Sparkles,
-} from "lucide-react";
+import { Banner, Button, Divider, Steps, Switch } from "@serendie/ui";
 import {
   AiProfile,
   AsrRuntimeDetection,
@@ -31,6 +18,7 @@ import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
 import { OllamaSetupProgress, SummaryEngineCard } from "../components/SummaryEngineCard";
 import { useOllamaSetup } from "../hooks/useOllamaSetup";
+import { StatusBadge, SymIcon, SymbolName } from "../components/SerendieControls";
 
 interface OnboardingPageProps {
   /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
@@ -140,14 +128,20 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         defaultLlmModel: expectedLlm,
       });
     }
-  }, [profileTouched, recommendedAsrModelId, settings.aiProfile, settings.defaultAsrModel, onUpdateSettings]);
+  }, [
+    profileTouched,
+    recommendedAsrModelId,
+    settings.aiProfile,
+    settings.defaultAsrModel,
+    onUpdateSettings,
+  ]);
 
-  const steps = [
-    { id: 1 as const, label: precheck.is_macos ? t.onboarding.step1 : t.onboarding.step1NoPermissions },
-    { id: 2 as const, label: t.onboarding.step2 },
-    { id: 3 as const, label: t.onboarding.step3 },
-    { id: 4 as const, label: t.onboarding.step4 },
-    { id: 5 as const, label: t.onboarding.step5 },
+  const stepItems = [
+    { title: precheck.is_macos ? t.onboarding.step1 : t.onboarding.step1NoPermissions },
+    { title: t.onboarding.step2 },
+    { title: t.onboarding.step3 },
+    { title: t.onboarding.step4 },
+    { title: t.onboarding.step5 },
   ];
 
   const selectProfile = (profile: AiProfile) => {
@@ -175,12 +169,13 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       : selectedProfile === "local_light"
         ? "cohere-transcribe-2.0-nano"
         : null;
-  // "Recording only" downloads nothing; otherwise the ASR model plus, for Ollama summaries,
-  // the chosen LLM and the embedding model.
+
   const targetBundleIds = activeBundleAsrId
     ? [
         activeBundleAsrId,
-        ...(settings.summaryEngine === "ollama" ? [settings.defaultLlmModel, OLLAMA_EMBEDDING_MODEL] : []),
+        ...(settings.summaryEngine === "ollama"
+          ? [settings.defaultLlmModel, OLLAMA_EMBEDDING_MODEL]
+          : []),
       ]
     : [];
   const activeBundleAsrModel = activeBundleAsrId
@@ -192,14 +187,14 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       recommendedQuant
     : recommendedQuant;
 
-  // Ollama models can only be pulled once Ollama runs: install/start it first, then pull them.
   const bundleOllamaIds = targetBundleIds.filter((id) => id !== activeBundleAsrId);
   const pendingOllamaIds = useRef<string[]>([]);
   const ollamaSetup = useOllamaSetup(() => {
     if (pendingOllamaIds.current.length > 0) onDownloadPreset(pendingOllamaIds.current);
     pendingOllamaIds.current = [];
   });
-  const needsOllama = bundleOllamaIds.length > 0 && ollamaSetup.status !== null && !ollamaSetup.status.running;
+  const needsOllama =
+    bundleOllamaIds.length > 0 && ollamaSetup.status !== null && !ollamaSetup.status.running;
   const startBundle = async () => {
     const quants = activeBundleAsrId ? { [activeBundleAsrId]: activeBundleAsrQuant } : undefined;
     if (needsOllama && ollamaSetup.status?.supported) {
@@ -217,178 +212,212 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     return id === "local_standard";
   };
 
+  const profileCards: {
+    id: AiProfile;
+    title: string;
+    badge: string;
+    desc: string;
+    icon: SymbolName;
+    iconTone: string;
+  }[] = [
+    {
+      id: "local_standard",
+      title: isJa ? "標準" : "Standard",
+      badge: isRecommendedProfile("local_standard")
+        ? t.onboarding.recommendedByEngine
+        : "GPU / RAM 8GB+",
+      desc: t.onboarding.standardDesc,
+      icon: "star",
+      iconTone: "sd-icon-primary",
+    },
+    {
+      id: "local_light",
+      title: isJa ? "軽量" : "Light",
+      badge: isRecommendedProfile("local_light")
+        ? t.onboarding.recommendedByEngine
+        : isJa
+          ? "CPU・省メモリ"
+          : "CPU / Low RAM",
+      desc: t.onboarding.lightDesc,
+      icon: "cpu",
+      iconTone: "sd-icon-positive",
+    },
+    {
+      id: "recording_only",
+      title: isJa ? "録音のみ" : "Recording Only",
+      badge: "",
+      desc: isJa ? "文字起こしモデルは後で取得します。" : "Get a transcription model later.",
+      icon: "mic",
+      iconTone: "sd-icon-muted",
+    },
+  ];
+
   return (
-    <div className="stack" style={{ maxWidth: 920, margin: "0 auto" }}>
+    <div className="stack">
       {/* Stepper Header: only allow going BACK to completed steps, never skipping forward */}
-      <section className="card">
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 14 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 18 }}>{t.onboarding.title}</h2>
-          </div>
+      <section className="card stack">
+        <div className="row-between">
+          <h2 className="page-heading">{t.onboarding.title}</h2>
           {onCloseReopen && (
-            <button type="button" className="btn btn-sm" onClick={onCloseReopen}>
+            <Button styleType="outlined" size="small" onClick={onCloseReopen}>
               {t.onboarding.backToApp}
-            </button>
+            </Button>
           )}
         </div>
 
-        <div className="grid-4">
-          {steps.map((s) => {
-            const isCurrent = step === s.id;
-            const isCompleted = step > s.id;
-            const canClick = isCompleted; // strictly disallow skipping ahead
-            return (
-              <button
-                key={s.id}
-                type="button"
-                disabled={!canClick && !isCurrent}
-                aria-current={isCurrent ? "step" : undefined}
-                onClick={() => canClick && setStep(s.id)}
-                className="btn btn-sm"
-                style={{
-                  justifyContent: "flex-start",
-                  borderColor: isCurrent ? "var(--accent)" : "var(--border)",
-                  background: isCurrent ? "var(--accent-soft)" : "var(--bg-app)",
-                  color: isCurrent
-                    ? "var(--accent-text)"
-                    : isCompleted
-                      ? "var(--text-primary)"
-                      : "var(--text-muted)",
-                  fontWeight: isCurrent ? 600 : 500,
-                  cursor: canClick ? "pointer" : "default",
-                  opacity: !canClick && !isCurrent ? 0.6 : 1,
-                }}
-              >
-                {isCompleted && <CheckCircle2 size={13} aria-hidden="true" style={{ color: "var(--success)" }} />}
-                <span>{s.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <Steps
+          items={stepItems}
+          direction="horizontal"
+          type="default"
+          step={step - 1}
+          onStepChange={(details) => {
+            const targetStep = (details.step + 1) as Step;
+            if (targetStep < step) {
+              setStep(targetStep);
+            }
+          }}
+        />
       </section>
 
       {/* Step 1: Language/Theme + Environment & Native Permission Request */}
       {step === 1 && (
         <section className="card stack">
-          <div className="row" style={{ justifyContent: "space-between" }}>
+          <div className="row-between">
             <h3 className="card-title">
-              <Cpu size={16} />
-              {precheck.is_macos ? t.onboarding.envCheckTitle : t.onboarding.envCheckTitleNoPermissions}
+              <SymIcon name="cpu" size="sm" className="sd-icon-primary" />
+              {precheck.is_macos
+                ? t.onboarding.envCheckTitle
+                : t.onboarding.envCheckTitleNoPermissions}
             </h3>
-            <button className="btn btn-sm" onClick={onRefreshPrecheck}>
-              <RefreshCw size={13} />
+            <Button
+              styleType="outlined"
+              size="small"
+              leftIcon={<SymIcon name="refresh" size="xs" />}
+              onClick={onRefreshPrecheck}
+            >
               {isJa ? "再チェック" : "Re-check"}
-            </button>
+            </Button>
           </div>
 
           <div className="grid-2">
-            {/* macOS-only: microphone dialog + audio capture / screen recording panes */}
             {precheck.is_macos && (
-            <>
-            {/* Microphone Permission + Direct Request Button */}
-            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong>
-                  <Mic size={14} style={{ verticalAlign: "-2px", marginRight: 5 }} />
-                  {isJa ? "マイク" : "Microphone"}
-                </strong>
-                <span
-                  className={`status-pill ${
-                    permissionResult?.status === "granted" || precheck.audio_permission_ok
-                      ? "local"
-                      : "warning"
-                  }`}
-                >
-                  {permissionResult?.status === "granted" || precheck.audio_permission_ok
-                    ? t.onboarding.micGranted
-                    : t.onboarding.micUnchecked}
-                </span>
-              </div>
-              {permissionResult && permissionResult.status !== "granted" && (
-                <div className="muted">{t.onboarding.micReasons[permissionResult.reason] ?? ""}</div>
-              )}
-              <div className="row">
-                <button className="btn btn-primary btn-sm" onClick={onRequestMicPermission}>
-                  <Mic size={13} />
-                  {isJa ? "許可する" : "Allow"}
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => onOpenPrivacySettings("microphone")}
-                >
-                  <ExternalLink size={12} />
-                  {isJa ? "システム設定を開く" : "Open System Settings"}
-                </button>
-              </div>
-            </div>
+              <>
+                <div className="card-subtle stack-sm">
+                  <div className="row-between">
+                    <span className="row section-label">
+                      <SymIcon name="mic" size="sm" className="sd-icon-primary" />
+                      {isJa ? "マイク" : "Microphone"}
+                    </span>
+                    <StatusBadge
+                      tone={
+                        permissionResult?.status === "granted" || precheck.audio_permission_ok
+                          ? "positive"
+                          : "notice"
+                      }
+                      size="small"
+                    >
+                      {permissionResult?.status === "granted" || precheck.audio_permission_ok
+                        ? t.onboarding.micGranted
+                        : t.onboarding.micUnchecked}
+                    </StatusBadge>
+                  </div>
+                  {permissionResult && permissionResult.status !== "granted" && (
+                    <div className="muted">
+                      {t.onboarding.micReasons[permissionResult.reason] ?? ""}
+                    </div>
+                  )}
+                  <div className="row">
+                    <Button
+                      styleType="filled"
+                      size="small"
+                      leftIcon={<SymIcon name="mic" size="xs" />}
+                      onClick={onRequestMicPermission}
+                    >
+                      {isJa ? "許可する" : "Allow"}
+                    </Button>
+                    <Button
+                      styleType="outlined"
+                      size="small"
+                      leftIcon={<SymIcon name="external-link" size="xs" />}
+                      onClick={() => onOpenPrivacySettings("microphone")}
+                    >
+                      {isJa ? "システム設定を開く" : "Open System Settings"}
+                    </Button>
+                  </div>
+                </div>
 
-            {/* System Audio / Screen Recording for Zoom Capture & Window Titles */}
-            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong>{isJa ? "システム音声・画面収録" : "System Audio & Screen Recording"}</strong>
-                <span className="status-pill">{precheck.platform_label}</span>
-              </div>
-              <div className="muted">
-                {isJa
-                  ? "Zoom の音声と会議名の取得に使います。"
-                  : "Used to capture Zoom audio and the meeting name."}
-              </div>
-              <div className="row">
-                <button
-                  className="btn btn-sm"
-                  onClick={() => onOpenPrivacySettings("audio_capture")}
-                >
-                  <ExternalLink size={12} />
-                  {isJa ? "システム音声の設定" : "System Audio Settings"}
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => onOpenPrivacySettings("screen_recording")}
-                >
-                  <ExternalLink size={12} />
-                  {isJa ? "画面収録の設定" : "Screen Recording Settings"}
-                </button>
-              </div>
-            </div>
-            </>
+                <div className="card-subtle stack-sm">
+                  <div className="row-between">
+                    <span className="section-label">
+                      {isJa ? "システム音声・画面収録" : "System Audio & Screen Recording"}
+                    </span>
+                    <StatusBadge tone="neutral" size="small">
+                      {precheck.platform_label}
+                    </StatusBadge>
+                  </div>
+                  <div className="muted">
+                    {isJa
+                      ? "Zoom の音声と会議名の取得に使います。"
+                      : "Used to capture Zoom audio and the meeting name."}
+                  </div>
+                  <div className="row">
+                    <Button
+                      styleType="outlined"
+                      size="small"
+                      leftIcon={<SymIcon name="external-link" size="xs" />}
+                      onClick={() => onOpenPrivacySettings("audio_capture")}
+                    >
+                      {isJa ? "システム音声の設定" : "System Audio Settings"}
+                    </Button>
+                    <Button
+                      styleType="outlined"
+                      size="small"
+                      leftIcon={<SymIcon name="external-link" size="xs" />}
+                      onClick={() => onOpenPrivacySettings("screen_recording")}
+                    >
+                      {isJa ? "画面収録の設定" : "Screen Recording Settings"}
+                    </Button>
+                  </div>
+                </div>
+              </>
             )}
 
-            {/* Storage locations (recordings / models), changeable */}
             <StorageLocationsCard locale={locale} />
 
-            {/* Display Preferences */}
-            <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>
-              <strong style={{ display: "block", marginBottom: 8 }}>
-                {isJa ? "表示設定" : "Appearance"}
-              </strong>
-              <div className="row" style={{ justifyContent: "space-between" }}>
+            <div className="card-subtle stack-sm">
+              <div className="section-label">{isJa ? "表示設定" : "Appearance"}</div>
+              <div className="row-between">
                 <div className="row">
-                  <button
-                    className={`btn btn-sm ${locale === "ja" ? "btn-primary" : ""}`}
+                  <Button
+                    styleType={locale === "ja" ? "filled" : "outlined"}
+                    size="small"
                     onClick={() => onChangeLocale("ja")}
                   >
                     日本語
-                  </button>
-                  <button
-                    className={`btn btn-sm ${locale === "en" ? "btn-primary" : ""}`}
+                  </Button>
+                  <Button
+                    styleType={locale === "en" ? "filled" : "outlined"}
+                    size="small"
                     onClick={() => onChangeLocale("en")}
                   >
                     English
-                  </button>
+                  </Button>
                 </div>
                 <div className="row">
-                  <button
-                    className={`btn btn-sm ${theme === "light" ? "btn-primary" : ""}`}
+                  <Button
+                    styleType={theme === "light" ? "filled" : "outlined"}
+                    size="small"
                     onClick={() => onChangeTheme("light")}
                   >
                     Light
-                  </button>
-                  <button
-                    className={`btn btn-sm ${theme === "dark" ? "btn-primary" : ""}`}
+                  </Button>
+                  <Button
+                    styleType={theme === "dark" ? "filled" : "outlined"}
+                    size="small"
                     onClick={() => onChangeTheme("dark")}
                   >
                     Dark
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
@@ -416,46 +445,16 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         </section>
       )}
 
-      {/* Step 3: 4-Option Profile Selection + ASR Quantization Numbers + Custom Model Picker */}
+      {/* Step 3: Profile Selection + ASR Quantization + Custom Model Picker */}
       {step === 3 && (
         <section className="card stack">
           <h3 className="card-title">
-            <Sparkles size={16} aria-hidden="true" />
+            <SymIcon name="star" size="sm" className="sd-icon-primary" />
             {t.onboarding.asrModelTitle}
           </h3>
 
-          <div className="grid-2" style={{ gap: 12 }}>
-            {(
-              [
-                {
-                  id: "local_standard" as AiProfile,
-                  title: isJa ? "標準" : "Standard",
-                  badge: isRecommendedProfile("local_standard")
-                    ? t.onboarding.recommendedByEngine
-                    : "GPU / RAM 8GB+",
-                  desc: t.onboarding.standardDesc,
-                  icon: <Sparkles size={15} aria-hidden="true" style={{ color: "var(--accent)" }} />,
-                },
-                {
-                  id: "local_light" as AiProfile,
-                  title: isJa ? "軽量" : "Light",
-                  badge: isRecommendedProfile("local_light")
-                    ? t.onboarding.recommendedByEngine
-                    : isJa
-                      ? "CPU・省メモリ"
-                      : "CPU / Low RAM",
-                  desc: t.onboarding.lightDesc,
-                  icon: <Cpu size={15} aria-hidden="true" style={{ color: "var(--success)" }} />,
-                },
-                {
-                  id: "recording_only" as AiProfile,
-                  title: isJa ? "録音のみ" : "Recording Only",
-                  badge: "",
-                  desc: isJa ? "文字起こしモデルは後で取得します。" : "Get a transcription model later.",
-                  icon: <Mic size={15} aria-hidden="true" style={{ color: "var(--text-muted)" }} />,
-                },
-              ] as const
-            ).map((card) => {
+          <div className="grid-3">
+            {profileCards.map((card) => {
               const active = selectedProfile === card.id;
               const recommended = isRecommendedProfile(card.id);
               return (
@@ -463,22 +462,19 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   key={card.id}
                   type="button"
                   aria-pressed={active}
-                  className="card"
+                  className={`card-interactive stack-xs${active ? " selected" : ""}`}
                   onClick={() => selectProfile(card.id)}
-                  style={{
-                    textAlign: "left",
-                    padding: 15,
-                    cursor: "pointer",
-                    borderColor: active ? "var(--accent)" : "var(--border)",
-                    background: active ? "var(--accent-soft)" : "var(--bg-app)",
-                  }}
                 >
-                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                    <span className="row" style={{ fontWeight: 700, fontSize: 14 }}>
-                      {card.icon}
+                  <div className="row-between">
+                    <span className="row section-label">
+                      <SymIcon name={card.icon} size="sm" className={card.iconTone} />
                       {card.title}
                     </span>
-                    {card.badge && <span className={`tag ${recommended ? "accent" : ""}`}>{card.badge}</span>}
+                    {card.badge && (
+                      <StatusBadge tone={recommended ? "primary" : "neutral"} size="small">
+                        {card.badge}
+                      </StatusBadge>
+                    )}
                   </div>
                   <div className="muted">{card.desc}</div>
                 </button>
@@ -487,28 +483,32 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           </div>
 
           {activeBundleAsrModel && activeBundleAsrModel.available_quantizations.length > 1 && (
-            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
-              <strong style={{ fontSize: 13 }}>
-                {activeBundleAsrModel.display_name}
-              </strong>
+            <div className="card-subtle stack-sm">
+              <strong className="section-label">{activeBundleAsrModel.display_name}</strong>
               <QuantizationSelector
                 locale={locale}
                 modelId={`onboarding-${activeBundleAsrModel.model_id}`}
                 options={activeBundleAsrModel.available_quantizations}
                 value={activeBundleAsrQuant}
                 onChange={(quantId) =>
-                  setAsrQuantByModel((prev) => ({ ...prev, [activeBundleAsrModel.model_id]: quantId }))
+                  setAsrQuantByModel((prev) => ({
+                    ...prev,
+                    [activeBundleAsrModel.model_id]: quantId,
+                  }))
                 }
               />
             </div>
           )}
 
-          {/* Custom Model Picker Toggle at Bottom */}
-          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-            <button
+          <Divider color="light" />
+
+          <div>
+            <Button
               type="button"
-              className="btn btn-sm"
+              styleType="outlined"
+              size="small"
               aria-expanded={showCustomModels}
+              leftIcon={<SymIcon name="slider-horizontal" size="xs" />}
               onClick={() => {
                 setShowCustomModels((v) => !v);
                 if (!showCustomModels) {
@@ -517,7 +517,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 }
               }}
             >
-              <Sliders size={13} aria-hidden="true" />
               {showCustomModels
                 ? isJa
                   ? "閉じる"
@@ -525,34 +524,32 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 : isJa
                   ? "モデルを個別に選ぶ"
                   : "Pick Models Individually"}
-            </button>
+            </Button>
           </div>
 
           {showCustomModels && (
-            <div style={{ marginTop: 4 }}>
-              <ModelDownloaderPanel
-                locale={locale}
-                models={models}
-                selfTestByModel={selfTestByModel}
-                testingModelId={testingModelId}
-                initialCategory="asr"
-                recommendedAsrModelId={recommendedAsrModelId}
-                onDownload={onDownloadModel}
-                onCancel={onCancelDownload}
-                onVerify={onVerifyModel}
-                onDelete={onDeleteModel}
-                onSelfTest={onSelfTestModel}
-              />
-            </div>
+            <ModelDownloaderPanel
+              locale={locale}
+              models={models}
+              selfTestByModel={selfTestByModel}
+              testingModelId={testingModelId}
+              initialCategory="asr"
+              recommendedAsrModelId={recommendedAsrModelId}
+              onDownload={onDownloadModel}
+              onCancel={onCancelDownload}
+              onVerify={onVerifyModel}
+              onDelete={onDeleteModel}
+              onSelfTest={onSelfTestModel}
+            />
           )}
         </section>
       )}
 
-      {/* Step 4: Summary engine (Ollama / cloud API / none) */}
+      {/* Step 4: Summary engine */}
       {step === 4 && (
         <section className="card stack">
           <h3 className="card-title">
-            <Sparkles size={16} aria-hidden="true" />
+            <SymIcon name="star" size="sm" className="sd-icon-primary" />
             {t.summaryEngine.title}
           </h3>
           <SummaryEngineCard
@@ -569,24 +566,31 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       {step === 5 && (
         <section className="card stack">
           <h3 className="card-title">
-            <CheckCircle2 size={16} aria-hidden="true" />
+            <SymIcon name="check-circle" size="sm" className="sd-icon-positive" />
             {isJa ? "仕上げ" : "Finish"}
           </h3>
 
           {asrRuntimeStatus?.state !== "installed" &&
             (selectedProfile === "local_standard" || selectedProfile === "local_light") && (
-              <div className="callout warning" role="status">
-                <AlertTriangle size={15} aria-hidden="true" />
-                <span className="callout-body">{t.onboarding.engineNotReadyNote}</span>
-              </div>
+              <Banner
+                type="warning"
+                title={isJa ? "音声認識エンジン未導入" : "ASR Engine Not Ready"}
+                description={t.onboarding.engineNotReadyNote}
+              />
             )}
 
           {targetBundleIds.length > 0 && (
-            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <div>
-                  <strong>
-                    {selectedProfile === "local_standard" ? (isJa ? "標準" : "Standard") : isJa ? "軽量" : "Light"}
+            <div className="card-subtle stack-sm">
+              <div className="row-between">
+                <div className="stack-xs">
+                  <strong className="section-label">
+                    {selectedProfile === "local_standard"
+                      ? isJa
+                        ? "標準"
+                        : "Standard"
+                      : isJa
+                        ? "軽量"
+                        : "Light"}
                   </strong>
                   <div className="muted mono">
                     {targetBundleIds
@@ -596,16 +600,20 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                       .join(" · ")}
                   </div>
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="btn btn-primary btn-sm"
+                  styleType="filled"
+                  size="small"
                   disabled={ollamaSetup.active}
+                  leftIcon={<SymIcon name="download" size="xs" />}
                   onClick={() => void startBundle()}
                 >
                   {isJa ? "まとめて取得" : "Download All"}
-                </button>
+                </Button>
               </div>
-              {needsOllama && ollamaSetup.status && <OllamaSetupProgress locale={locale} setup={ollamaSetup} />}
+              {needsOllama && ollamaSetup.status && (
+                <OllamaSetupProgress locale={locale} setup={ollamaSetup} />
+              )}
               {needsOllama && <div className="muted">{t.summaryEngine.bundleNoteOllama}</div>}
             </div>
           )}
@@ -615,108 +623,112 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               {models
                 .filter((m) => m.state === "installed")
                 .map((m) => (
-                  <button
+                  <Button
                     key={m.model_id}
-                    className="btn btn-sm"
+                    styleType="outlined"
+                    size="small"
                     disabled={testingModelId === m.model_id}
+                    leftIcon={<SymIcon name="play-circle" size="xs" />}
                     onClick={() => onSelfTestModel(m.model_id)}
                   >
-                    <PlayCircle size={13} />
                     {m.display_name} {isJa ? "動作チェック" : "Check"}
-                  </button>
+                  </Button>
                 ))}
             </div>
           )}
 
           {Object.entries(selfTestByModel).map(([modelId, res]) =>
             res ? (
-              <div
-                key={modelId}
-                className={`status-pill ${res.ok ? "local" : "warning"}`}
-                style={{ borderRadius: 8 }}
-              >
-                <ShieldCheck size={14} />
-                <span className="mono">{modelId}:</span> {res.message} ({res.elapsed_ms} ms)
+              <div key={modelId} className="row">
+                <StatusBadge
+                  tone={res.ok ? "positive" : "notice"}
+                  icon="check-shield"
+                  tabular
+                >
+                  {modelId}: {res.message} ({res.elapsed_ms} ms)
+                </StatusBadge>
               </div>
             ) : null
           )}
 
-          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-            <label className="toggle-row" style={{ cursor: "pointer" }}>
-              <div>
-                <div style={{ fontWeight: 500 }}>
-                  {isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"}
-                </div>
-              </div>
-              <input
-                type="checkbox"
+          <Divider color="light" />
+
+          <div>
+            <div className="switch-row">
+              <Switch
+                label={
+                  isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"
+                }
                 checked={settings.zoomAutoFillTitle}
-                onChange={() => onUpdateSettings({ zoomAutoFillTitle: !settings.zoomAutoFillTitle })}
+                onCheckedChange={(details) =>
+                  onUpdateSettings({ zoomAutoFillTitle: details.checked })
+                }
               />
-            </label>
-            <label className="toggle-row" style={{ cursor: zoomCaptureSupported ? "pointer" : "not-allowed" }}>
-              <div>
-                <div style={{ fontWeight: 500 }}>{t.zoomAuto.autoStartLabel}</div>
-                <div className="muted">
-                  {zoomCaptureSupported ? t.zoomAuto.autoStartHint : t.zoomAuto.unsupportedNote}
-                </div>
-              </div>
-              <input
-                type="checkbox"
+            </div>
+            <div className="switch-row">
+              <Switch
+                label={t.zoomAuto.autoStartLabel}
+                helperText={
+                  zoomCaptureSupported ? t.zoomAuto.autoStartHint : t.zoomAuto.unsupportedNote
+                }
                 disabled={!zoomCaptureSupported}
                 checked={settings.zoomAutoStart}
-                onChange={() =>
+                onCheckedChange={(details) =>
                   onUpdateSettings({
-                    zoomAutoStart: !settings.zoomAutoStart,
-                    autoRecordZoom: !settings.zoomAutoStart,
+                    zoomAutoStart: details.checked,
+                    autoRecordZoom: details.checked,
                   })
                 }
               />
-            </label>
-            <label className="toggle-row" style={{ cursor: zoomCaptureSupported ? "pointer" : "not-allowed" }}>
-              <div>
-                <div style={{ fontWeight: 500 }}>{t.zoomAuto.micTrackLabel}</div>
-                <div className="muted">
-                  {zoomCaptureSupported ? t.zoomAuto.micTrackHint : t.zoomAuto.unsupportedNote}
-                </div>
-              </div>
-              <input
-                type="checkbox"
+            </div>
+            <div className="switch-row">
+              <Switch
+                label={t.zoomAuto.micTrackLabel}
+                helperText={
+                  zoomCaptureSupported ? t.zoomAuto.micTrackHint : t.zoomAuto.unsupportedNote
+                }
                 disabled={!zoomCaptureSupported}
                 checked={settings.captureMic}
-                onChange={() => onUpdateSettings({ captureMic: !settings.captureMic })}
+                onCheckedChange={(details) => onUpdateSettings({ captureMic: details.checked })}
               />
-            </label>
+            </div>
           </div>
         </section>
       )}
 
       {/* Footer Navigation */}
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <button
+      <div className="row-between">
+        <Button
           type="button"
-          className="btn"
+          styleType="outlined"
+          size="small"
           disabled={step === 1}
+          leftIcon={<SymIcon name="arrow-left" size="xs" />}
           onClick={() => setStep((s) => Math.max(1, s - 1) as Step)}
         >
-          <ArrowLeft size={14} aria-hidden="true" />
           {isJa ? "戻る" : "Back"}
-        </button>
+        </Button>
 
         {step < 5 ? (
-          <button
+          <Button
             type="button"
-            className="btn btn-primary"
+            styleType="filled"
+            size="small"
+            rightIcon={<SymIcon name="arrow-right" size="xs" />}
             onClick={() => setStep((s) => Math.min(5, s + 1) as Step)}
           >
             {isJa ? "次へ" : "Next"}
-            <ArrowRight size={14} aria-hidden="true" />
-          </button>
+          </Button>
         ) : (
-          <button type="button" className="btn btn-primary" onClick={onComplete}>
-            <CheckCircle2 size={14} aria-hidden="true" />
+          <Button
+            type="button"
+            styleType="filled"
+            size="small"
+            leftIcon={<SymIcon name="check-circle" size="xs" />}
+            onClick={onComplete}
+          >
             {isJa ? "完了" : "Done"}
-          </button>
+          </Button>
         )}
       </div>
     </div>

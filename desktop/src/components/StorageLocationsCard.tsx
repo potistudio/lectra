@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { FolderOpen, HardDrive } from "lucide-react";
+import { Banner, Button } from "@serendie/ui";
 import { StorageLocationKind, StorageLocations, desktopApi } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { formatDownloadBytes } from "./QuantizationSelector";
+import { StatusBadge, SymIcon } from "./SerendieControls";
 
 interface StorageLocationsCardProps {
   locale: Locale;
@@ -10,7 +11,7 @@ interface StorageLocationsCardProps {
   style?: React.CSSProperties;
 }
 
-/** Where recordings and models are stored, with free space and a "change" flow (copy → restart). */
+/** Where recordings and models are stored, with free space and a "change" flow (copy -> restart). */
 export const StorageLocationsCard: React.FC<StorageLocationsCardProps> = ({ locale, style }) => {
   const t = getMessages(locale).storage;
   const [locations, setLocations] = useState<StorageLocations | null>(null);
@@ -26,7 +27,9 @@ export const StorageLocationsCard: React.FC<StorageLocationsCardProps> = ({ loca
   const pick = async (kind: StorageLocationKind) => {
     setError(null);
     try {
-      const path = await desktopApi.pickFolder(kind === "recordings" ? t.pickRecordings : t.pickModels);
+      const path = await desktopApi.pickFolder(
+        kind === "recordings" ? t.pickRecordings : t.pickModels
+      );
       if (path) setPending({ kind, path });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -50,63 +53,90 @@ export const StorageLocationsCard: React.FC<StorageLocationsCardProps> = ({ loca
     bytes === null ? t.freeUnknown : t.free.replace("{gb}", (bytes / 1_000_000_000).toFixed(1));
 
   const row = (kind: StorageLocationKind, label: string, dir: string, freeBytes: number | null) => (
-    <div className="stack" style={{ gap: 4 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <span style={{ fontWeight: 500 }}>{label}</span>
+    <div className="stack-xs">
+      <div className="row-between">
+        <span className="section-label">{label}</span>
         <div className="row">
-          <span className={`status-pill ${freeBytes === null || freeBytes >= 12e9 ? "local" : "warning"}`}>
+          <StatusBadge
+            tone={freeBytes === null || freeBytes >= 12e9 ? "positive" : "notice"}
+            size="small"
+            tabular
+          >
             {free(freeBytes)}
-          </span>
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void pick(kind)}>
-            <FolderOpen size={12} />
+          </StatusBadge>
+          <Button
+            type="button"
+            styleType="outlined"
+            size="small"
+            disabled={busy}
+            leftIcon={<SymIcon name="folder" size="xs" />}
+            onClick={() => void pick(kind)}
+          >
             {t.change}
-          </button>
+          </Button>
         </div>
       </div>
-      <div className="muted mono" style={{ wordBreak: "break-all" }}>
-        {dir}
-      </div>
+      <div className="muted mono break-all">{dir}</div>
     </div>
   );
 
   return (
-    <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 12, ...style }}>
-      <strong>
-        <HardDrive size={14} style={{ verticalAlign: "-2px", marginRight: 5 }} />
-        {t.title}
-      </strong>
+    <div className="card-subtle stack-sm" style={style}>
+      <div className="row section-label">
+        <SymIcon name="hard-drive" size="sm" className="sd-icon-primary" />
+        <span>{t.title}</span>
+      </div>
       {locations && (
         <>
-          {row("recordings", t.recordings, locations.recordings_dir, locations.recordings_free_bytes)}
+          {row(
+            "recordings",
+            t.recordings,
+            locations.recordings_dir,
+            locations.recordings_free_bytes
+          )}
           {row("models", t.models, locations.models_dir, locations.models_free_bytes)}
         </>
       )}
       {pending && !done && (
         <div className="callout" role="status">
-          <div className="stack" style={{ gap: 8 }}>
+          <div className="stack-sm">
             <div>{busy ? t.moving : t.confirm.replace("{path}", pending.path)}</div>
             {!busy && (
               <div className="row">
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => void move()}>
+                <Button
+                  type="button"
+                  styleType="filled"
+                  size="small"
+                  onClick={() => void move()}
+                >
                   {t.move}
-                </button>
-                <button type="button" className="btn btn-sm" onClick={() => setPending(null)}>
+                </Button>
+                <Button
+                  type="button"
+                  styleType="outlined"
+                  size="small"
+                  onClick={() => setPending(null)}
+                >
                   {t.cancel}
-                </button>
+                </Button>
               </div>
             )}
           </div>
         </div>
       )}
       {done && (
-        <div className="callout" role="status">
-          {done}
-        </div>
+        <Banner
+          type="information"
+          title={locale === "ja" ? "完了" : "Completed"}
+          description={done}
+        />
       )}
       {error && (
-        <div className="callout error" role="alert">
-          {error}
-        </div>
+        <Banner
+          type="error"
+          title={locale === "ja" ? "エラー" : "Error"}
+          description={error}
+        />
       )}
     </div>
   );

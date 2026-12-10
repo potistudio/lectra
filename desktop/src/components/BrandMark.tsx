@@ -1,7 +1,7 @@
 import React, { useId } from "react";
 
 interface BrandMarkProps {
-  size?: number;
+  size?: "sm" | "lg";
 }
 
 /**
@@ -9,19 +9,18 @@ interface BrandMarkProps {
  * architectural "L", and recessed vermilion REC indicator).
  * Crops the outer 64px OS-icon margin via viewBox so the squircle fills UI badges cleanly.
  */
-export const BrandMark: React.FC<BrandMarkProps> = ({ size = 30 }) => {
+export const BrandMark: React.FC<BrandMarkProps> = ({ size = "sm" }) => {
   const uid = useId().replace(/:/g, "");
   const bgId = `lectra-bg-${uid}`;
   const rimId = `lectra-rim-${uid}`;
 
   return (
-    <span className="brand-mark" style={{ width: size, height: size }} aria-hidden="true">
+    <span className={`brand-mark brand-mark-${size}`} aria-hidden="true">
       <svg
         xmlns="http://www.w3.org/2000/svg"
         viewBox="64 64 896 896"
-        width={size}
-        height={size}
-        style={{ display: "block" }}
+        width="100%"
+        height="100%"
       >
         <defs>
           <linearGradient id={bgId} x1="0%" y1="0%" x2="0%" y2="100%">

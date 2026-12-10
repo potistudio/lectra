@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { Course, SessionMetadata, formatMsShort } from "@lectra/schema";
-import { Filter, Lock, Plus, Radio, Search, Trash2 } from "lucide-react";
+import { Button, Divider, IconButton, TextField } from "@serendie/ui";
 import { Locale, getMessages } from "../i18n";
+import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
 
 interface LibraryPageProps {
   locale: Locale;
@@ -32,12 +33,32 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     [sessions]
   );
 
+  const courseOptions = useMemo(
+    () => [
+      { value: "all", label: t.library.allCourses },
+      ...courses.map((c) => ({ value: c.course_id, label: c.name })),
+    ],
+    [courses, t.library.allCourses]
+  );
+
+  const tagOptions = useMemo(
+    () => [
+      { value: "all", label: t.library.allTags },
+      ...allTags.map((tg) => ({ value: tg, label: `#${tg}` })),
+    ],
+    [allTags, t.library.allTags]
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sessions.filter((s) => {
       if (courseFilter !== "all" && s.course_id !== courseFilter) return false;
       if (tagFilter !== "all" && !s.tags.includes(tagFilter)) return false;
-      if (q && !s.title.toLowerCase().includes(q) && !s.tags.some((tg) => tg.toLowerCase().includes(q))) {
+      if (
+        q &&
+        !s.title.toLowerCase().includes(q) &&
+        !s.tags.some((tg) => tg.toLowerCase().includes(q))
+      ) {
         return false;
       }
       return true;
@@ -54,133 +75,131 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
   return (
     <div className="stack">
-      <div className="card stack" style={{ gap: 10 }}>
-        <div className="row" style={{ gap: 10 }}>
-          <div style={{ position: "relative", flex: 1, minWidth: 220 }}>
-            <Search
-              size={15}
-              style={{
-                position: "absolute",
-                left: 10,
-                top: "50%",
-                transform: "translateY(-50%)",
-                color: "var(--text-muted)",
-              }}
-            />
-            <input
-              className="input"
-              style={{ paddingLeft: 32 }}
+      <section className="card stack-sm">
+        <div className="row-md">
+          <div className="sd-field-flex">
+            <TextField
+              fullWidth
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t.library.searchPlaceholder}
+              leftContent={<SymIcon name="magnifying-glass" size="sm" className="sd-icon-muted" />}
             />
           </div>
 
-          <Filter size={15} style={{ color: "var(--text-muted)" }} />
-          <select
-            className="select"
-            style={{ width: 200 }}
+          <SymIcon name="filter" size="sm" className="sd-icon-muted" />
+          <SerendieSelect
+            className="sd-select-md"
+            items={courseOptions}
             value={courseFilter}
-            onChange={(e) => setCourseFilter(e.target.value)}
-          >
-            <option value="all">{t.library.allCourses}</option>
-            {courses.map((c) => (
-              <option key={c.course_id} value={c.course_id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            className="select"
-            style={{ width: 150 }}
+            onChange={setCourseFilter}
+            ariaLabel={t.library.allCourses}
+          />
+          <SerendieSelect
+            className="sd-select-sm"
+            items={tagOptions}
             value={tagFilter}
-            onChange={(e) => setTagFilter(e.target.value)}
-          >
-            <option value="all">{t.library.allTags}</option>
-            {allTags.map((tg) => (
-              <option key={tg} value={tg}>
-                #{tg}
-              </option>
-            ))}
-          </select>
+            onChange={setTagFilter}
+            ariaLabel={t.library.allTags}
+          />
         </div>
 
-        <form className="row" onSubmit={handleAddCourse} style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-          <input
-            className="input"
-            style={{ maxWidth: 220 }}
-            value={newCourseName}
-            onChange={(e) => setNewCourseName(e.target.value)}
-            placeholder={locale === "ja" ? "科目名" : "Course name"}
-          />
-          <input
-            className="input mono"
-            style={{ maxWidth: 120 }}
-            value={newCourseCode}
-            onChange={(e) => setNewCourseCode(e.target.value)}
-            placeholder="Code"
-          />
-          <button type="submit" className="btn btn-sm" disabled={!newCourseName.trim()}>
-            <Plus size={13} />
-            {locale === "ja" ? "科目を追加" : "Add Course"}
-          </button>
-        </form>
-      </div>
+        <Divider color="light" className="section-divider" />
 
-      <div className="stack" style={{ gap: 10 }}>
+        <form className="row" onSubmit={handleAddCourse}>
+          <div className="sd-select-md">
+            <TextField
+              fullWidth
+              value={newCourseName}
+              onChange={(e) => setNewCourseName(e.target.value)}
+              placeholder={locale === "ja" ? "科目名" : "Course name"}
+            />
+          </div>
+          <div className="sd-field-number">
+            <TextField
+              fullWidth
+              className="mono"
+              value={newCourseCode}
+              onChange={(e) => setNewCourseCode(e.target.value)}
+              placeholder="Code"
+            />
+          </div>
+          <Button
+            type="submit"
+            styleType="outlined"
+            size="small"
+            disabled={!newCourseName.trim()}
+            leftIcon={<SymIcon name="plus" size="xs" />}
+          >
+            {locale === "ja" ? "科目を追加" : "Add Course"}
+          </Button>
+        </form>
+      </section>
+
+      <div className="stack-sm">
         {filtered.map((session) => {
           const course = courses.find((c) => c.course_id === session.course_id);
           return (
-            <div key={session.session_id} className="card" style={{ padding: 14 }}>
-              <div className="row" style={{ alignItems: "flex-start" }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <button
-                      className="btn btn-ghost"
-                      style={{ padding: 0, fontWeight: 600, fontSize: 15, color: "var(--text-primary)" }}
-                      onClick={() => onOpenSession(session.session_id)}
-                    >
-                      {session.title}
-                    </button>
-                    <div className="row">
-                      <span className="mono muted">
-                        {session.started_at.slice(0, 10)} · {formatMsShort(session.duration_ms)}
-                      </span>
-                      <button
-                        className="btn btn-ghost btn-sm"
-                        style={{ color: "var(--recording)" }}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `「${session.title}」を削除しますか？元に戻せません。`
-                            )
-                          ) {
-                            onDeleteSession(session.session_id, "soft");
-                          }
-                        }}
-                        aria-label="Delete session"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="row" style={{ marginTop: 8 }}>
-                    {course && <span className="tag accent">{course.name}</span>}
-                    {session.tags.map((tg) => (
-                      <span key={tg} className="tag">
-                        #{tg}
-                      </span>
-                    ))}
-                    <span className="tag" style={{ marginLeft: "auto" }}>
-                      {session.policy.server_sync_allowed ? <Radio size={11} /> : <Lock size={11} />}
-                      {session.policy.server_sync_allowed ? t.library.syncedBadge : t.library.localBadge}
-                    </span>
-                    {session.policy.mcp_allowed && <span className="tag accent">{t.library.mcpBadge}</span>}
-                  </div>
+            <article key={session.session_id} className="card stack-sm">
+              <div className="row-between">
+                <Button
+                  styleType="ghost"
+                  size="small"
+                  className="title-link-btn"
+                  onClick={() => onOpenSession(session.session_id)}
+                >
+                  {session.title}
+                </Button>
+                <div className="row">
+                  <span className="muted mono tabular-nums">
+                    {session.started_at.slice(0, 10)} · {formatMsShort(session.duration_ms)}
+                  </span>
+                  <IconButton
+                    shape="circle"
+                    styleType="ghost"
+                    size="small"
+                    className="sd-btn-ghost-danger"
+                    icon={<SymIcon name="trash" size="xs" />}
+                    onClick={() => {
+                      if (
+                        window.confirm(`「${session.title}」を削除しますか？元に戻せません。`)
+                      ) {
+                        onDeleteSession(session.session_id, "soft");
+                      }
+                    }}
+                    aria-label="Delete session"
+                  />
                 </div>
               </div>
-            </div>
+
+              <div className="row">
+                {course && (
+                  <StatusBadge tone="primary" size="small">
+                    {course.name}
+                  </StatusBadge>
+                )}
+                {session.tags.map((tg) => (
+                  <StatusBadge key={tg} tone="neutral" size="small">
+                    #{tg}
+                  </StatusBadge>
+                ))}
+                <StatusBadge
+                  tone={session.policy.server_sync_allowed ? "positive" : "neutral"}
+                  size="small"
+                  icon={session.policy.server_sync_allowed ? "radio" : "lock"}
+                  className="ml-auto"
+                >
+                  {session.policy.server_sync_allowed
+                    ? t.library.syncedBadge
+                    : t.library.localBadge}
+                </StatusBadge>
+                {session.policy.mcp_allowed && (
+                  <StatusBadge tone="primary" size="small">
+                    {t.library.mcpBadge}
+                  </StatusBadge>
+                )}
+              </div>
+            </article>
           );
         })}
         {filtered.length === 0 && <div className="card empty-state">{t.home.noHits}</div>}

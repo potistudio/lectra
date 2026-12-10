@@ -7,17 +7,16 @@ import {
   formatMsShort,
 } from "@lectra/schema";
 import {
-  AudioLines,
-  Edit3,
-  History,
-  Pause,
-  Play,
-  RotateCcw,
-  Shield,
-  Sparkles,
-  Volume2,
-} from "lucide-react";
+  Banner,
+  Button,
+  IconButton,
+  Switch,
+  TabItem,
+  Tabs,
+  TextArea,
+} from "@serendie/ui";
 import { Locale, getMessages } from "../i18n";
+import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
 
 interface SessionDetailPageProps {
   locale: Locale;
@@ -38,6 +37,13 @@ interface SessionDetailPageProps {
 const WAVEFORM_BARS = [
   18, 32, 48, 25, 64, 72, 40, 52, 85, 62, 30, 44, 76, 88, 55, 42, 68, 90, 58, 36,
   24, 50, 74, 82, 46, 38, 66, 78, 54, 40, 28, 60, 84, 70, 48, 34, 62, 52, 36, 22,
+];
+
+const SUMMARY_TEMPLATES = [
+  { value: "講義要約", label: "講義要約" },
+  { value: "重要語句", label: "重要語句" },
+  { value: "課題・試験情報", label: "課題・試験情報" },
+  { value: "復習問題", label: "復習問題" },
 ];
 
 export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
@@ -88,6 +94,15 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     [revisions]
   );
 
+  const revisionOptions = useMemo(
+    () =>
+      revisions.map((r, idx) => ({
+        value: r.revision_id,
+        label: `Rev #${idx + 1} · ${r.origin} (${r.created_at.slice(11, 19)})`,
+      })),
+    [revisions]
+  );
+
   if (!session) {
     return <div className="card empty-state">セッションを選んでください。</div>;
   }
@@ -102,7 +117,10 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
       return;
     }
     if (el.paused) {
-      void el.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+      void el
+        .play()
+        .then(() => setPlaying(true))
+        .catch(() => setPlaying(false));
     } else {
       el.pause();
       setPlaying(false);
@@ -114,12 +132,15 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     const el = audioRef.current;
     if (el && audioDataUrl) {
       el.currentTime = ms / 1000;
-      void el.play().then(() => setPlaying(true)).catch(() => {});
+      void el
+        .play()
+        .then(() => setPlaying(true))
+        .catch(() => {});
     }
   };
 
-  const togglePolicyField = (key: keyof SessionPolicy) => {
-    onUpdatePolicy({ ...session.policy, [key]: !session.policy[key] });
+  const setPolicyField = (key: keyof SessionPolicy, checked: boolean) => {
+    onUpdatePolicy({ ...session.policy, [key]: checked });
   };
 
   return (
@@ -136,22 +157,25 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         onEnded={() => setPlaying(false)}
       />
 
-      <section className="card">
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 17 }}>{session.title}</h2>
-            <div className="muted mono" style={{ marginTop: 2 }}>
+      {/* Audio Player & Header Card */}
+      <section className="card stack-sm">
+        <div className="row-between row-start">
+          <div className="stack-xs">
+            <h2 className="page-heading">{session.title}</h2>
+            <div className="muted mono tabular-nums">
               {new Date(session.started_at).toLocaleString(locale === "ja" ? "ja-JP" : "en-US")} ·{" "}
               {activeRevision?.model_id ?? (locale === "ja" ? "未文字起こし" : "Not transcribed")}
             </div>
           </div>
           <div className="row">
-            <button
-              className="btn btn-primary btn-sm"
+            <Button
+              styleType="filled"
+              size="small"
+              isLoading={transcribing}
               disabled={transcribing || loading}
+              leftIcon={<SymIcon name="music" size="xs" />}
               onClick={onTranscribe}
             >
-              <AudioLines size={13} />
               {transcribing
                 ? locale === "ja"
                   ? "文字起こし中..."
@@ -159,40 +183,45 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                 : locale === "ja"
                   ? "文字起こし"
                   : "Transcribe"}
-            </button>
+            </Button>
             {activeRevision && (
-              <span className="tag accent">
-                {activeRevision.origin === "manual" ? t.detail.editedBadge : t.detail.originalBadge}
-              </span>
+              <StatusBadge tone="primary" size="small">
+                {activeRevision.origin === "manual"
+                  ? t.detail.editedBadge
+                  : t.detail.originalBadge}
+              </StatusBadge>
             )}
-            {originalRevision && activeRevision && originalRevision.revision_id !== activeRevision.revision_id && (
-              <button
-                className="btn btn-sm"
-                onClick={() => onRestoreRevision(originalRevision.revision_id)}
-              >
-                <RotateCcw size={13} />
-                {t.detail.restoreOriginal}
-              </button>
-            )}
+            {originalRevision &&
+              activeRevision &&
+              originalRevision.revision_id !== activeRevision.revision_id && (
+                <Button
+                  styleType="outlined"
+                  size="small"
+                  leftIcon={<SymIcon name="refresh" size="xs" />}
+                  onClick={() => onRestoreRevision(originalRevision.revision_id)}
+                >
+                  {t.detail.restoreOriginal}
+                </Button>
+              )}
           </div>
         </div>
 
-        <div className="row" style={{ gap: 14 }}>
-          <button
-            className="btn btn-primary"
+        <div className="row-md">
+          <IconButton
+            shape="circle"
+            styleType="filled"
+            size="medium"
             onClick={togglePlay}
             disabled={!audioDataUrl}
             title={audioDataUrl ? "Play / Pause" : "音声がありません"}
             aria-label={playing ? "Pause" : "Play"}
-          >
-            {playing ? <Pause size={15} /> : <Play size={15} />}
-          </button>
-          <span className="mono" style={{ minWidth: 106, fontSize: 13 }}>
+            icon={<SymIcon name={playing ? "pause" : "play"} size="sm" />}
+          />
+          <span className="mono tabular-nums text-strong">
             {formatMsShort(playMs)} / {formatMsShort(totalMs)}
           </span>
           <div
             className="waveform"
-            style={{ flex: 1 }}
             role="slider"
             aria-label="Audio timeline"
             aria-valuemin={0}
@@ -209,137 +238,147 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
               <div
                 key={i}
                 className={`waveform-bar ${i / WAVEFORM_BARS.length <= progressRatio ? "played" : ""}`}
-                style={{ height: `${Math.round((h / 100) * 44)}px` }}
+                style={{ height: `${h}%` }}
               />
             ))}
           </div>
-          <Volume2 size={16} style={{ color: audioDataUrl ? "var(--accent)" : "var(--text-muted)" }} />
+          <SymIcon
+            name="volume-high"
+            size="sm"
+            className={audioDataUrl ? "sd-icon-primary" : "sd-icon-muted"}
+          />
         </div>
-        {!audioDataUrl && (
-          <div className="muted" style={{ marginTop: 6 }}>
-            音声がありません。
-          </div>
-        )}
+        {!audioDataUrl && <div className="muted">音声がありません。</div>}
       </section>
 
-      <div className="row">
-        <button
-          className={`btn ${tab === "transcript" ? "btn-primary" : ""}`}
-          onClick={() => setTab("transcript")}
+      {/* Tabs + Revision Selector */}
+      <div className="row-between">
+        <Tabs
+          value={tab}
+          onValueChange={(details) => {
+            if (
+              details.value === "transcript" ||
+              details.value === "summary" ||
+              details.value === "policy"
+            ) {
+              setTab(details.value);
+            }
+          }}
         >
-          <History size={14} />
-          {t.detail.transcriptTab}
-        </button>
-        <button
-          className={`btn ${tab === "summary" ? "btn-primary" : ""}`}
-          onClick={() => setTab("summary")}
-        >
-          <Sparkles size={14} />
-          {t.detail.summaryTab}
-        </button>
-        <button
-          className={`btn ${tab === "policy" ? "btn-primary" : ""}`}
-          onClick={() => setTab("policy")}
-        >
-          <Shield size={14} />
-          {t.detail.policyTab}
-        </button>
+          <TabItem title={t.detail.transcriptTab} value="transcript" />
+          <TabItem
+            title={t.detail.summaryTab}
+            value="summary"
+            badge={summaries.length > 0 ? summaries.length : undefined}
+          />
+          <TabItem title={t.detail.policyTab} value="policy" />
+        </Tabs>
 
         {revisions.length > 1 && tab === "transcript" && (
-          <select
-            className="select"
-            style={{ width: 250, marginLeft: "auto" }}
+          <SerendieSelect
+            className="sd-select-lg"
+            items={revisionOptions}
             value={activeRevision?.revision_id ?? ""}
-            onChange={(e) => onRestoreRevision(e.target.value)}
-            aria-label="Revision selector"
-          >
-            {revisions.map((r, idx) => (
-              <option key={r.revision_id} value={r.revision_id}>
-                Rev #{idx + 1} · {r.origin} ({r.created_at.slice(11, 19)})
-              </option>
-            ))}
-          </select>
+            onChange={onRestoreRevision}
+            ariaLabel="Revision selector"
+          />
         )}
       </div>
 
       {loading && <div className="card muted">読み込み中...</div>}
 
+      {/* Transcript Tab */}
       {!loading && tab === "transcript" && (
         <section className="card">
           {!activeRevision || activeRevision.segments.length === 0 ? (
-            <div className="empty-state">
-              まだ文字起こししていません。
-            </div>
+            <div className="empty-state">まだ文字起こししていません。</div>
           ) : (
-            <div className="stack" style={{ gap: 6 }}>
+            <div className="stack-xs">
               {activeRevision.segments.map((seg) => {
                 const active = playMs >= seg.start_ms && playMs < seg.end_ms;
                 const isEditing = editingSegId === seg.segment_id;
                 const text = seg.edited ?? seg.verbatim;
                 return (
-                  <div key={seg.segment_id} className={`segment-row ${active ? "highlighted" : ""}`}>
+                  <div
+                    key={seg.segment_id}
+                    className={`segment-row ${active ? "highlighted" : ""}`}
+                  >
                     <button
-                      className="ts-chip mono"
+                      type="button"
+                      className="ts-chip mono tabular-nums"
                       onClick={() => seekTo(seg.start_ms)}
                       title={t.detail.jumpToSegment}
                     >
                       {formatMsShort(seg.start_ms)}
                     </button>
-                    <div>
-                      <div className="row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-                        <span className="muted" style={{ fontWeight: 600 }}>
-                          {seg.speaker_id ?? (seg.speaker_kind === "self" ? "Me" : "Unknown")}{" "}
-                          <span className="tag">{seg.speaker_kind}</span>
+                    <div className="stack-xs">
+                      <div className="row-between">
+                        <span className="row muted">
+                          <span className="text-strong">
+                            {seg.speaker_id ?? (seg.speaker_kind === "self" ? "Me" : "Unknown")}
+                          </span>
+                          <StatusBadge tone="neutral" size="small">
+                            {seg.speaker_kind}
+                          </StatusBadge>
                           {seg.edited && (
-                            <span className="tag accent" style={{ marginLeft: 4 }}>
+                            <StatusBadge tone="primary" size="small">
                               edited
-                            </span>
+                            </StatusBadge>
                           )}
                         </span>
                         {!isEditing && (
-                          <button
-                            className="btn btn-ghost btn-sm"
+                          <Button
+                            styleType="ghost"
+                            size="small"
+                            leftIcon={<SymIcon name="edit" size="xs" />}
                             onClick={() => {
                               setEditingSegId(seg.segment_id);
                               setDraftText(text);
                             }}
                           >
-                            <Edit3 size={12} />
                             {t.detail.editSegment}
-                          </button>
+                          </Button>
                         )}
                       </div>
 
                       {isEditing ? (
-                        <div className="stack" style={{ gap: 8 }}>
-                          <textarea
-                            className="textarea"
+                        <div className="stack-sm">
+                          <TextArea
+                            fullWidth
+                            autoAdjustHeight
                             rows={3}
                             value={draftText}
                             onChange={(e) => setDraftText(e.target.value)}
                           />
                           <div className="row">
-                            <button
-                              className="btn btn-primary btn-sm"
+                            <Button
+                              styleType="filled"
+                              size="small"
                               onClick={() => {
-                                onSaveDerivedEdit(activeRevision.revision_id, seg.segment_id, draftText);
+                                onSaveDerivedEdit(
+                                  activeRevision.revision_id,
+                                  seg.segment_id,
+                                  draftText
+                                );
                                 setEditingSegId(null);
                               }}
                             >
                               {t.detail.saveRevision}
-                            </button>
-                            <button className="btn btn-sm" onClick={() => setEditingSegId(null)}>
+                            </Button>
+                            <Button
+                              styleType="outlined"
+                              size="small"
+                              onClick={() => setEditingSegId(null)}
+                            >
                               {t.detail.cancel}
-                            </button>
+                            </Button>
                           </div>
                         </div>
                       ) : (
-                        <div>
-                          <div>{text}</div>
+                        <div className="stack-xs">
+                          <div className="text-body">{text}</div>
                           {seg.edited && seg.edited !== seg.verbatim && (
-                            <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
-                              原文：{seg.verbatim}
-                            </div>
+                            <div className="muted">原文：{seg.verbatim}</div>
                           )}
                         </div>
                       )}
@@ -352,65 +391,54 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         </section>
       )}
 
+      {/* Summary Tab */}
       {!loading && tab === "summary" && (
         <section className="card stack">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <div className="row">
-              <select
-                className="select"
-                style={{ width: 200 }}
-                value={templateId}
-                onChange={(e) => setTemplateId(e.target.value)}
-              >
-                <option value="講義要約">講義要約</option>
-                <option value="重要語句">重要語句</option>
-                <option value="課題・試験情報">課題・試験情報</option>
-                <option value="復習問題">復習問題</option>
-              </select>
-              <button
-                className="btn btn-primary"
-                disabled={!activeRevision}
-                onClick={() => onGenerateSummary(templateId)}
-              >
-                <Sparkles size={14} />
-                {t.detail.generateSummary}
-              </button>
-            </div>
+          <div className="row">
+            <SerendieSelect
+              className="sd-select-md"
+              items={SUMMARY_TEMPLATES}
+              value={templateId}
+              onChange={setTemplateId}
+              ariaLabel="Summary template"
+            />
+            <Button
+              styleType="filled"
+              size="small"
+              disabled={!activeRevision}
+              leftIcon={<SymIcon name="star" size="xs" />}
+              onClick={() => onGenerateSummary(templateId)}
+            >
+              {t.detail.generateSummary}
+            </Button>
           </div>
 
-          <div className="status-pill warning" style={{ borderRadius: 8 }}>
-            {t.detail.aiDisclaimer}
-          </div>
+          <Banner
+            type="warning"
+            title={locale === "ja" ? "AI 要約について" : "AI Summary Notice"}
+            description={t.detail.aiDisclaimer}
+          />
 
           {summaries.length === 0 ? (
             <div className="empty-state">まだ要約がありません。</div>
           ) : (
             summaries.map((sum) => (
-              <div
-                key={sum.summary_id}
-                style={{
-                  padding: 16,
-                  borderRadius: 10,
-                  border: "1px solid var(--border)",
-                  background: "var(--bg-app)",
-                }}
-              >
-                <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                  <strong>{sum.template_id}</strong>
-                  <span className="muted mono">
+              <article key={sum.summary_id} className="card-subtle stack-sm">
+                <div className="row-between">
+                  <strong className="section-label">{sum.template_id}</strong>
+                  <span className="muted mono tabular-nums">
                     {sum.provider} · {sum.model_id}
                   </span>
                 </div>
-                <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontFamily: "inherit", lineHeight: 1.65 }}>
-                  {sum.markdown}
-                </pre>
+                <pre className="summary-prose">{sum.markdown}</pre>
                 {sum.citations.length > 0 && (
-                  <div className="row" style={{ marginTop: 12 }}>
+                  <div className="row">
                     <span className="muted">根拠:</span>
                     {sum.citations.map((c) => (
                       <button
                         key={c.segment_id}
-                        className="ts-chip mono"
+                        type="button"
+                        className="ts-chip mono tabular-nums"
                         onClick={() => {
                           setTab("transcript");
                           seekTo(c.start_ms);
@@ -421,40 +449,42 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                     ))}
                   </div>
                 )}
-              </div>
+              </article>
             ))
           )}
         </section>
       )}
 
+      {/* Policy Tab */}
       {!loading && tab === "policy" && (
         <section className="card stack">
-          <div className="status-pill local" style={{ borderRadius: 8 }}>
-            <Shield size={14} />
-            {t.detail.policyNotice}
-          </div>
-          {(
-            [
-              ["server_sync_allowed", "サーバーに同期"],
-              ["remote_audio_allowed", "音声をサーバーに送信"],
-              ["remote_transcript_allowed", "文字起こしをサーバーに送信"],
-              ["remote_summary_allowed", "要約をサーバーに送信"],
-              ["cloud_ai_allowed", "クラウド AI に送信"],
-              ["cloud_storage_allowed", "Google Drive などに保存"],
-              ["mcp_allowed", "MCP で公開"],
-            ] as [keyof SessionPolicy, string][]
-          ).map(([key, label]) => (
-            <label key={key} className="toggle-row" style={{ cursor: "pointer" }}>
-              <div>
-                <div style={{ fontWeight: 500 }}>{label}</div>
+          <Banner
+            type="information"
+            title={locale === "ja" ? "既定拒否ポリシー (Default Deny)" : "Default Deny Policy"}
+            description={t.detail.policyNotice}
+            icon={<SymIcon name="shield" size="md" />}
+          />
+          <div>
+            {(
+              [
+                ["server_sync_allowed", "サーバーに同期"],
+                ["remote_audio_allowed", "音声をサーバーに送信"],
+                ["remote_transcript_allowed", "文字起こしをサーバーに送信"],
+                ["remote_summary_allowed", "要約をサーバーに送信"],
+                ["cloud_ai_allowed", "クラウド AI に送信"],
+                ["cloud_storage_allowed", "Google Drive などに保存"],
+                ["mcp_allowed", "MCP で公開"],
+              ] as [keyof SessionPolicy, string][]
+            ).map(([key, label]) => (
+              <div key={key} className="switch-row">
+                <Switch
+                  label={label}
+                  checked={session.policy[key]}
+                  onCheckedChange={(details) => setPolicyField(key, details.checked)}
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={session.policy[key]}
-                onChange={() => togglePolicyField(key)}
-              />
-            </label>
-          ))}
+            ))}
+          </div>
         </section>
       )}
     </div>

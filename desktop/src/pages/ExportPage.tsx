@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ExportFormat,
   ExportOptions,
@@ -7,9 +7,10 @@ import {
   TimestampStyle,
   TranscriptRevision,
 } from "@lectra/schema";
-import { AlertTriangle, Check, Copy, Download, FileCode } from "lucide-react";
+import { Banner, Button, Switch } from "@serendie/ui";
 import { EXPORT_PRESETS, ExportPreviewResult, desktopApi, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
+import { SerendieSelect, SymIcon } from "../components/SerendieControls";
 
 interface ExportPageProps {
   locale: Locale;
@@ -22,6 +23,22 @@ interface ExportPageProps {
   onNotice: (msg: string) => void;
   onError: (msg: string) => void;
 }
+
+const FORMAT_OPTIONS = [
+  { value: "md", label: "Markdown (.md)" },
+  { value: "txt", label: "Plain Text (.txt)" },
+  { value: "json", label: "JSON (.json)" },
+  { value: "srt", label: "SubRip (.srt)" },
+  { value: "vtt", label: "WebVTT (.vtt)" },
+  { value: "csv", label: "CSV (.csv)" },
+];
+
+const TIMESTAMP_OPTIONS = [
+  { value: "none", label: "なし" },
+  { value: "start", label: "開始時刻" },
+  { value: "start_end", label: "開始・終了" },
+  { value: "word", label: "単語ごと" },
+];
 
 export const ExportPage: React.FC<ExportPageProps> = ({
   locale,
@@ -40,6 +57,11 @@ export const ExportPage: React.FC<ExportPageProps> = ({
   const [preview, setPreview] = useState<ExportPreviewResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const sessionOptions = useMemo(() => {
+    if (sessions.length === 0) return [{ value: "", label: "セッションがありません" }];
+    return sessions.map((s) => ({ value: s.session_id, label: s.title }));
+  }, [sessions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,7 +97,11 @@ export const ExportPage: React.FC<ExportPageProps> = ({
     if (!preview || !selectedSession || detailLoading) return;
     if (isTauriRuntime()) {
       try {
-        const res = await desktopApi.writeExportFile(selectedSession, options, preview.suggestedFilename);
+        const res = await desktopApi.writeExportFile(
+          selectedSession,
+          options,
+          preview.suggestedFilename
+        );
         if (res) onNotice(`書き出しました：${res.path}`);
       } catch (err) {
         onError(`書き出せませんでした：${String(err)}`);
@@ -102,136 +128,128 @@ export const ExportPage: React.FC<ExportPageProps> = ({
     <div className="grid-split">
       <div className="stack">
         <section className="card stack">
-          <div className="card-header" style={{ marginBottom: 4 }}>
-            <h2 className="card-title">{t.export.presetsTitle}</h2>
+          <div className="card-header card-header-tight">
+            <h2 className="card-title">
+              <SymIcon name="file-text" size="sm" className="sd-icon-primary" />
+              {t.export.presetsTitle}
+            </h2>
           </div>
-          <select
-            className="select"
-            value={selectedSession?.session_id ?? ""}
-            onChange={(e) => onSelectSession(e.target.value)}
-            aria-label="Target session"
-          >
-            {sessions.length === 0 && <option value="">セッションがありません</option>}
-            {sessions.map((s) => (
-              <option key={s.session_id} value={s.session_id}>
-                {s.title}
-              </option>
-            ))}
-          </select>
 
-          <div className="grid-2" style={{ gap: 10 }}>
-            {EXPORT_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                className="card"
-                style={{
-                  textAlign: "left",
-                  padding: 12,
-                  cursor: "pointer",
-                  borderColor: activePresetId === preset.id ? "var(--accent)" : "var(--border)",
-                  background: activePresetId === preset.id ? "var(--accent-soft)" : "var(--bg-app)",
-                }}
-                onClick={() => applyPreset(preset.id)}
-              >
-                <div style={{ fontWeight: 600, fontSize: 13 }}>{preset.name}</div>
-                <div className="muted" style={{ marginTop: 3 }}>
-                  {preset.description}
-                </div>
-              </button>
-            ))}
+          <SerendieSelect
+            items={sessionOptions}
+            value={selectedSession?.session_id ?? ""}
+            onChange={(val) => {
+              if (val) onSelectSession(val);
+            }}
+            ariaLabel="Target session"
+          />
+
+          <div className="grid-2">
+            {EXPORT_PRESETS.map((preset) => {
+              const selected = activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={selected}
+                  className={`card-interactive stack-xs${selected ? " selected" : ""}`}
+                  onClick={() => applyPreset(preset.id)}
+                >
+                  <div className="section-label">{preset.name}</div>
+                  <div className="muted">{preset.description}</div>
+                </button>
+              );
+            })}
           </div>
         </section>
 
         <section className="card stack">
-          <h2 className="card-title">{t.export.optionsTitle}</h2>
+          <h2 className="card-title">
+            <SymIcon name="slider-horizontal" size="sm" className="sd-icon-primary" />
+            {t.export.optionsTitle}
+          </h2>
+
           <div className="grid-2">
-            <div>
-              <label className="muted">Format</label>
-              <select
-                className="select"
-                value={options.format}
-                onChange={(e) => setOptions({ ...options, format: e.target.value as ExportFormat })}
-              >
-                <option value="md">Markdown (.md)</option>
-                <option value="txt">Plain Text (.txt)</option>
-                <option value="json">JSON (.json)</option>
-                <option value="srt">SubRip (.srt)</option>
-                <option value="vtt">WebVTT (.vtt)</option>
-                <option value="csv">CSV (.csv)</option>
-              </select>
-            </div>
-            <div>
-              <label className="muted">Timestamp Style</label>
-              <select
-                className="select"
-                value={options.timestamp_style}
-                onChange={(e) =>
-                  setOptions({ ...options, timestamp_style: e.target.value as TimestampStyle })
-                }
-              >
-                <option value="none">なし</option>
-                <option value="start">開始時刻</option>
-                <option value="start_end">開始・終了</option>
-                <option value="word">単語ごと</option>
-              </select>
-            </div>
+            <SerendieSelect
+              label="Format"
+              items={FORMAT_OPTIONS}
+              value={options.format}
+              onChange={(val) => setOptions({ ...options, format: val as ExportFormat })}
+            />
+            <SerendieSelect
+              label="Timestamp Style"
+              items={TIMESTAMP_OPTIONS}
+              value={options.timestamp_style}
+              onChange={(val) =>
+                setOptions({ ...options, timestamp_style: val as TimestampStyle })
+              }
+            />
           </div>
 
-          {(
-            [
-              ["include_transcript", "文字起こしを含める"],
-              ["include_summary", "要約を含める"],
-              ["include_metadata", "日時・長さを含める"],
-              ["include_speaker", "話者名を含める"],
-              ["remove_fillers", "フィラー（えーと等）を除く"],
-              ["remove_repetitions", "言い直しを除く"],
-              ["use_edited_if_available", "編集版を使う"],
-            ] as [keyof ExportOptions, string][]
-          ).map(([key, label]) => (
-            <label key={key} className="toggle-row" style={{ cursor: "pointer" }}>
-              <span>{label}</span>
-              <input
-                type="checkbox"
-                checked={Boolean(options[key])}
-                onChange={() => setOptions({ ...options, [key]: !options[key] })}
-              />
-            </label>
-          ))}
+          <div>
+            {(
+              [
+                ["include_transcript", "文字起こしを含める"],
+                ["include_summary", "要約を含める"],
+                ["include_metadata", "日時・長さを含める"],
+                ["include_speaker", "話者名を含める"],
+                ["remove_fillers", "フィラー（えーと等）を除く"],
+                ["remove_repetitions", "言い直しを除く"],
+                ["use_edited_if_available", "編集版を使う"],
+              ] as [keyof ExportOptions, string][]
+            ).map(([key, label]) => (
+              <div key={key} className="switch-row">
+                <Switch
+                  label={label}
+                  checked={Boolean(options[key])}
+                  onCheckedChange={(details) => setOptions({ ...options, [key]: details.checked })}
+                />
+              </div>
+            ))}
+          </div>
         </section>
       </div>
 
       <section className="card stack">
-        <div className="card-header" style={{ marginBottom: 0 }}>
+        <div className="card-header card-header-tight">
           <h2 className="card-title">
-            <FileCode size={16} />
+            <SymIcon name="terminal" size="sm" className="sd-icon-primary" />
             {t.export.previewTitle}
           </h2>
           <div className="row">
-            <button className="btn btn-sm" onClick={() => void handleCopy()} disabled={!preview || detailLoading}>
-              {copied ? <Check size={13} /> : <Copy size={13} />}
+            <Button
+              styleType="outlined"
+              size="small"
+              leftIcon={<SymIcon name={copied ? "check" : "copy"} size="xs" />}
+              onClick={() => void handleCopy()}
+              disabled={!preview || detailLoading}
+            >
               {copied ? t.export.copied : t.export.copy}
-            </button>
-            <button
-              className="btn btn-primary btn-sm"
+            </Button>
+            <Button
+              styleType="filled"
+              size="small"
+              leftIcon={<SymIcon name="download" size="xs" />}
               onClick={() => void handleDownload()}
               disabled={!preview || detailLoading || previewLoading}
             >
-              <Download size={13} />
               {t.export.download}
-            </button>
+            </Button>
           </div>
         </div>
 
-        {preview && <div className="muted mono">Filename: {preview.suggestedFilename}</div>}
+        {preview && <div className="muted mono tabular-nums">Filename: {preview.suggestedFilename}</div>}
 
         {preview?.warnings.map((w, i) => (
-          <div key={i} className="status-pill warning" style={{ borderRadius: 8 }}>
-            <AlertTriangle size={14} />
-            {w}
-          </div>
+          <Banner
+            key={i}
+            type="warning"
+            title={locale === "ja" ? "確認" : "Warning"}
+            description={w}
+          />
         ))}
 
-        <div className="code-preview">
+        <div className="code-preview mono">
           {detailLoading || previewLoading
             ? "生成中…"
             : preview?.content ?? "セッションを選択してください。"}

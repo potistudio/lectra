@@ -9,21 +9,7 @@ import {
   Summary,
   TranscriptRevision,
 } from "@lectra/schema";
-import {
-  Activity,
-  AlertCircle,
-  BookOpen,
-  CheckCircle2,
-  Download,
-  FileAudio,
-  Globe,
-  Home,
-  MessageSquare,
-  Moon,
-  Settings,
-  Sun,
-  X,
-} from "lucide-react";
+import { Badge, Button, SerendieProvider } from "@serendie/ui";
 import {
   AsrRuntimeDetection,
   AsrRuntimeStatus,
@@ -39,6 +25,12 @@ import {
 } from "./api/client";
 import { Locale, getMessages } from "./i18n";
 import { BrandMark } from "./components/BrandMark";
+import {
+  DismissibleBanner,
+  StatusBadge,
+  SymIcon,
+  SymbolName,
+} from "./components/SerendieControls";
 import { ChatPage } from "./pages/ChatPage";
 import { ExportPage } from "./pages/ExportPage";
 import { HomePage } from "./pages/HomePage";
@@ -131,10 +123,6 @@ export const App: React.FC = () => {
   const runtimePollTimer = useRef<number | null>(null);
   const autoSelectedOnboardingProfile = useRef(false);
   const t = getMessages(locale);
-
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
 
   const showError = useCallback((err: unknown) => {
     setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -533,130 +521,126 @@ export const App: React.FC = () => {
   // 1. Minimal boot splash
   if (!settingsReady) {
     return (
-      <div className="boot-splash">
-        <div className="stack" style={{ alignItems: "center", gap: 10 }}>
-          <BrandMark size={44} />
-          <div style={{ fontWeight: 700, fontSize: 16 }}>Lectra</div>
+      <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
+        <div className="boot-splash">
+          <div className="boot-splash-inner">
+            <BrandMark size="lg" />
+            <div className="brand-title">Lectra</div>
+          </div>
         </div>
-      </div>
+      </SerendieProvider>
     );
   }
 
   // 2. Dedicated full-screen onboarding BEFORE main UI
   if (!settings.onboardingCompleted || reopenedOnboarding) {
     return (
-      <div className="onboarding-shell">
-        <header className="onboarding-header">
-          <div className="brand" style={{ padding: 0 }}>
-            <BrandMark size={30} />
-            <div className="brand-title">Lectra</div>
-          </div>
-          <div className="row">
-            <button
-              className="btn btn-sm"
-              onClick={() => void persistSettings({ language: locale === "ja" ? "en" : "ja" })}
-            >
-              <Globe size={13} />
-              {locale === "ja" ? "EN" : "日本語"}
-            </button>
-            <button
-              className="btn btn-sm"
-              onClick={() => void persistSettings({ theme: theme === "light" ? "dark" : "light" })}
-            >
-              {theme === "light" ? <Moon size={13} /> : <Sun size={13} />}
-              {theme === "light" ? t.common.themeDark : t.common.themeLight}
-            </button>
-          </div>
-        </header>
-
-        <main className="onboarding-body">
-          {errorMsg && (
-            <div
-              className="status-pill recording"
-              style={{
-                borderRadius: 8,
-                marginBottom: 14,
-                maxWidth: 920,
-                marginInline: "auto",
-                width: "100%",
-                justifyContent: "space-between",
-              }}
-            >
-              <span className="row">
-                <AlertCircle size={14} />
-                {errorMsg}
-              </span>
-              <button className="btn btn-ghost btn-sm" onClick={() => setErrorMsg(null)}>
-                <X size={13} />
-              </button>
+      <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
+        <div className="onboarding-shell">
+          <header className="onboarding-header">
+            <div className="brand">
+              <BrandMark size="sm" />
+              <div className="brand-title">Lectra</div>
             </div>
-          )}
+            <div className="row">
+              <Button
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name="globe" size="xs" />}
+                onClick={() => void persistSettings({ language: locale === "ja" ? "en" : "ja" })}
+              >
+                {locale === "ja" ? "EN" : "日本語"}
+              </Button>
+              <Button
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name={theme === "light" ? "moon" : "sun"} size="xs" />}
+                onClick={() => void persistSettings({ theme: theme === "light" ? "dark" : "light" })}
+              >
+                {theme === "light" ? t.common.themeDark : t.common.themeLight}
+              </Button>
+            </div>
+          </header>
 
-          <OnboardingPage
-            locale={locale}
-            zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
-            theme={theme}
-            precheck={precheck}
-            models={models}
-            settings={settings}
-            selfTestByModel={selfTestByModel}
-            testingModelId={testingModelId}
-            permissionResult={permissionResult}
-            asrRuntimeDetection={asrRuntimeDetection}
-            detectingAsrRuntime={detectingAsrRuntime}
-            asrRuntimeDetectError={asrRuntimeDetectError}
-            asrRuntimeStatus={asrRuntimeStatus}
-            runningRuntimeSelfTest={runningRuntimeSelfTest}
-            asrRuntimeActionError={asrRuntimeActionError}
-            recommendedAsrModelId={recommendedAsrModelId}
-            onDetectAsrRuntime={() => void refreshAsrRuntime()}
-            onInstallAsrRuntime={(variant) => void handleInstallAsrRuntime(variant)}
-            onCancelAsrRuntimeInstall={() => void handleCancelAsrRuntimeInstall()}
-            onRunAsrRuntimeSelfTest={() => void handleRunAsrRuntimeSelfTest()}
-            onChangeLocale={(l) => void persistSettings({ language: l })}
-            onChangeTheme={(th) => void persistSettings({ theme: th })}
-            onRefreshPrecheck={() => void refreshPrecheck()}
-            onRequestMicPermission={() => void handleRequestMicPermission()}
-            onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}
-            onDownloadModel={handleDownloadModel}
-            onDownloadPreset={handleDownloadPreset}
-            onCancelDownload={async (id) => {
-              try {
-                setModels(await desktopApi.cancelModelDownload(id));
-              } catch (err) {
-                showError(err);
-              }
-            }}
-            onVerifyModel={async (id) => {
-              try {
-                setModels(await desktopApi.verifyModel(id));
-              } catch (err) {
-                showError(err);
-              }
-            }}
-            onDeleteModel={async (id) => {
-              try {
-                setModels(await desktopApi.deleteModel(id));
-              } catch (err) {
-                showError(err);
-              }
-            }}
-            onSelfTestModel={(id) => void handleSelfTestModel(id)}
-            onUpdateSettings={(patch) => void persistSettings(patch)}
-            onCloseReopen={settings.onboardingCompleted ? () => setReopenedOnboarding(false) : undefined}
-            onComplete={async () => {
-              try {
-                const saved = await desktopApi.completeOnboarding();
-                setSettings(saved);
-                setReopenedOnboarding(false);
-                setPage("home");
-              } catch (err) {
-                showError(err);
-              }
-            }}
-          />
-        </main>
-      </div>
+          <main className="onboarding-body">
+            <div className="onboarding-container">
+              {errorMsg && (
+                <DismissibleBanner
+                  type="error"
+                  title={locale === "ja" ? "エラー" : "Error"}
+                  description={errorMsg}
+                  icon="alert-circle"
+                  onDismiss={() => setErrorMsg(null)}
+                />
+              )}
+
+              <OnboardingPage
+                locale={locale}
+                zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
+                theme={theme}
+                precheck={precheck}
+                models={models}
+                settings={settings}
+                selfTestByModel={selfTestByModel}
+                testingModelId={testingModelId}
+                permissionResult={permissionResult}
+                asrRuntimeDetection={asrRuntimeDetection}
+                detectingAsrRuntime={detectingAsrRuntime}
+                asrRuntimeDetectError={asrRuntimeDetectError}
+                asrRuntimeStatus={asrRuntimeStatus}
+                runningRuntimeSelfTest={runningRuntimeSelfTest}
+                asrRuntimeActionError={asrRuntimeActionError}
+                recommendedAsrModelId={recommendedAsrModelId}
+                onDetectAsrRuntime={() => void refreshAsrRuntime()}
+                onInstallAsrRuntime={(variant) => void handleInstallAsrRuntime(variant)}
+                onCancelAsrRuntimeInstall={() => void handleCancelAsrRuntimeInstall()}
+                onRunAsrRuntimeSelfTest={() => void handleRunAsrRuntimeSelfTest()}
+                onChangeLocale={(l) => void persistSettings({ language: l })}
+                onChangeTheme={(th) => void persistSettings({ theme: th })}
+                onRefreshPrecheck={() => void refreshPrecheck()}
+                onRequestMicPermission={() => void handleRequestMicPermission()}
+                onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}
+                onDownloadModel={handleDownloadModel}
+                onDownloadPreset={handleDownloadPreset}
+                onCancelDownload={async (id) => {
+                  try {
+                    setModels(await desktopApi.cancelModelDownload(id));
+                  } catch (err) {
+                    showError(err);
+                  }
+                }}
+                onVerifyModel={async (id) => {
+                  try {
+                    setModels(await desktopApi.verifyModel(id));
+                  } catch (err) {
+                    showError(err);
+                  }
+                }}
+                onDeleteModel={async (id) => {
+                  try {
+                    setModels(await desktopApi.deleteModel(id));
+                  } catch (err) {
+                    showError(err);
+                  }
+                }}
+                onSelfTestModel={(id) => void handleSelfTestModel(id)}
+                onUpdateSettings={(patch) => void persistSettings(patch)}
+                onCloseReopen={settings.onboardingCompleted ? () => setReopenedOnboarding(false) : undefined}
+                onComplete={async () => {
+                  try {
+                    const saved = await desktopApi.completeOnboarding();
+                    setSettings(saved);
+                    setReopenedOnboarding(false);
+                    setPage("home");
+                  } catch (err) {
+                    showError(err);
+                  }
+                }}
+              />
+            </div>
+          </main>
+        </div>
+      </SerendieProvider>
     );
   }
 
@@ -667,116 +651,119 @@ export const App: React.FC = () => {
     revisions[revisions.length - 1] ??
     null;
 
-  const navItems: { id: PageId; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { id: "home", label: t.nav.home, icon: <Home size={16} /> },
-    { id: "library", label: t.nav.library, icon: <BookOpen size={16} />, badge: sessions.length },
-    { id: "detail", label: t.nav.detail, icon: <FileAudio size={16} /> },
-    { id: "export", label: t.nav.export, icon: <Download size={16} /> },
-    { id: "chat", label: t.nav.chat, icon: <MessageSquare size={16} /> },
+  const navItems: { id: PageId; label: string; icon: SymbolName; badge?: number }[] = [
+    { id: "home", label: t.nav.home, icon: "home" },
+    { id: "library", label: t.nav.library, icon: "book-open", badge: sessions.length },
+    { id: "detail", label: t.nav.detail, icon: "music" },
+    { id: "export", label: t.nav.export, icon: "download" },
+    { id: "chat", label: t.nav.chat, icon: "chat-circle" },
     {
       id: "jobs",
       label: t.nav.jobs,
-      icon: <Activity size={16} />,
+      icon: "activity",
       badge: jobs.filter((j) => j.status === "queued" || j.status === "running").length || undefined,
     },
-    { id: "settings", label: t.nav.settings, icon: <Settings size={16} /> },
+    { id: "settings", label: t.nav.settings, icon: "gear" },
   ];
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar" aria-label="Primary navigation">
-        <div className="brand">
-          <BrandMark size={30} />
-          <div className="brand-text">
-            <div className="brand-title">Lectra</div>
-          </div>
-        </div>
-
-        <nav className="nav-list">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${page === item.id ? "active" : ""}`}
-              onClick={() => setPage(item.id)}
-              aria-current={page === item.id ? "page" : undefined}
-            >
-              {item.icon}
-              <span className="nav-label">{item.label}</span>
-              {item.badge !== undefined && <span className="nav-badge mono">{item.badge}</span>}
-            </button>
-          ))}
-        </nav>
-
-        {settings.serverUrl && (
-          <div className="sidebar-footer">
-            <div className="muted sidebar-footer-text mono" style={{ paddingLeft: 4 }}>
-              {settings.serverUrl}
+    <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
+      <div className="app-shell">
+        <aside className="sidebar" aria-label="Primary navigation">
+          <div className="brand">
+            <BrandMark size="sm" />
+            <div className="brand-text">
+              <div className="brand-title">Lectra</div>
             </div>
           </div>
-        )}
-      </aside>
 
-      <div className="main-column">
-        <header className="topbar">
-          <div className="topbar-title">
-            <span>{navItems.find((n) => n.id === page)?.label}</span>
-            {recordingState === "recording" && (
-              <span className="status-pill recording">
-                <span className="pulse-dot" />
-                {t.status.recording}
-              </span>
-            )}
-          </div>
-          <div className="topbar-actions">
-            <button
-              className="btn btn-sm"
-              onClick={() => void persistSettings({ language: locale === "ja" ? "en" : "ja" })}
-              aria-label="Toggle language"
-            >
-              <Globe size={13} />
-              {locale === "ja" ? "EN" : "日本語"}
-            </button>
-            <button
-              className="btn btn-sm"
-              onClick={() => void persistSettings({ theme: theme === "light" ? "dark" : "light" })}
-              aria-label="Toggle color theme"
-            >
-              {theme === "light" ? <Moon size={13} /> : <Sun size={13} />}
-              {theme === "light" ? t.common.themeDark : t.common.themeLight}
-            </button>
-          </div>
-        </header>
+          <nav className="nav-list">
+            {navItems.map((item) => {
+              const active = page === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`nav-item ${active ? "active" : ""}`}
+                  onClick={() => setPage(item.id)}
+                  aria-current={active ? "page" : undefined}
+                >
+                  <SymIcon name={item.icon} size="sm" variant={active ? "filled" : "outlined"} />
+                  <span className="nav-label">{item.label}</span>
+                  {item.badge !== undefined && (
+                    <Badge
+                      size="small"
+                      styleColor={active ? "red-subtle" : "gray-subtle"}
+                      className="tabular-nums"
+                    >
+                      {item.badge}
+                    </Badge>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
-        <main className="content-scroll">
-          {errorMsg && (
-            <div
-              className="status-pill recording"
-              style={{ borderRadius: 8, marginBottom: 14, width: "100%", justifyContent: "space-between" }}
-            >
-              <span className="row">
-                <AlertCircle size={14} />
-                {errorMsg}
-              </span>
-              <button className="btn btn-ghost btn-sm" onClick={() => setErrorMsg(null)}>
-                <X size={13} />
-              </button>
+          {settings.serverUrl && (
+            <div className="sidebar-footer">
+              <div className="muted sidebar-footer-text mono">{settings.serverUrl}</div>
             </div>
           )}
+        </aside>
 
-          {noticeMsg && (
-            <div
-              className="status-pill local"
-              style={{ borderRadius: 8, marginBottom: 14, width: "100%", justifyContent: "space-between" }}
-            >
-              <span className="row">
-                <CheckCircle2 size={14} />
-                {noticeMsg}
-              </span>
-              <button className="btn btn-ghost btn-sm" onClick={() => setNoticeMsg(null)}>
-                <X size={13} />
-              </button>
+        <div className="main-column">
+          <header className="topbar">
+            <div className="topbar-title">
+              <span>{navItems.find((n) => n.id === page)?.label}</span>
+              {recordingState === "recording" && (
+                <StatusBadge tone="negative" size="medium" pulse>
+                  {t.status.recording}
+                </StatusBadge>
+              )}
             </div>
-          )}
+            <div className="topbar-actions">
+              <Button
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name="globe" size="xs" />}
+                onClick={() => void persistSettings({ language: locale === "ja" ? "en" : "ja" })}
+                aria-label="Toggle language"
+              >
+                {locale === "ja" ? "EN" : "日本語"}
+              </Button>
+              <Button
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name={theme === "light" ? "moon" : "sun"} size="xs" />}
+                onClick={() => void persistSettings({ theme: theme === "light" ? "dark" : "light" })}
+                aria-label="Toggle color theme"
+              >
+                {theme === "light" ? t.common.themeDark : t.common.themeLight}
+              </Button>
+            </div>
+          </header>
+
+          <main className="content-scroll">
+            <div className="content-inner">
+              {errorMsg && (
+                <DismissibleBanner
+                  type="error"
+                  title={locale === "ja" ? "エラー" : "Error"}
+                  description={errorMsg}
+                  icon="alert-circle"
+                  onDismiss={() => setErrorMsg(null)}
+                />
+              )}
+
+              {noticeMsg && (
+                <DismissibleBanner
+                  type="information"
+                  title={locale === "ja" ? "通知" : "Notice"}
+                  description={noticeMsg}
+                  icon="check-circle"
+                  onDismiss={() => setNoticeMsg(null)}
+                />
+              )}
 
           {page === "home" && (
             <HomePage
@@ -1038,8 +1025,10 @@ export const App: React.FC = () => {
               onOpenOnboarding={() => setReopenedOnboarding(true)}
             />
           )}
-        </main>
+            </div>
+          </main>
+        </div>
       </div>
-    </div>
+    </SerendieProvider>
   );
 };

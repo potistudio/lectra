@@ -1,7 +1,8 @@
-import React, { useId } from "react";
-import { Info } from "lucide-react";
+import React from "react";
+import { RadioButton, RadioGroup } from "@serendie/ui";
 import { QuantizationOption } from "../api/client";
 import { Locale, getMessages } from "../i18n";
+import { StatusBadge, SymIcon } from "./SerendieControls";
 
 interface QuantizationSelectorProps {
   locale: Locale;
@@ -33,13 +34,11 @@ function extractCerNote(sourceNote: string | null): string | null {
 
 export const QuantizationSelector: React.FC<QuantizationSelectorProps> = ({
   locale,
-  modelId,
   options,
   value,
   disabled = false,
   onChange,
 }) => {
-  const reactId = useId();
   const t = getMessages(locale);
 
   if (options.length === 0) return null;
@@ -51,8 +50,6 @@ export const QuantizationSelector: React.FC<QuantizationSelectorProps> = ({
       q.same_as_reference_percent !== null
   );
   const hasSourceNote = options.some((q) => Boolean(q.source_note));
-  const safeModelKey = modelId.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const groupName = `quant-${safeModelKey}-${reactId}`;
 
   const getPlainLabel = (q: QuantizationOption): string => {
     switch (q.id) {
@@ -76,88 +73,104 @@ export const QuantizationSelector: React.FC<QuantizationSelectorProps> = ({
   return (
     <fieldset className="quant-fieldset" disabled={disabled}>
       <legend className="quant-legend">{t.quantization.groupLabel}</legend>
-      <div className="quant-table-wrap">
-        <table className="quant-table">
-          <thead>
-            <tr>
-              <th scope="col">{t.quantization.colOption}</th>
-              <th scope="col">{t.quantization.colDownload}</th>
-              {hasRichMetrics && (
-                <>
-                  <th scope="col">{t.quantization.colMemory}</th>
-                  <th scope="col">{t.quantization.colAccuracy}</th>
-                  <th scope="col">{t.quantization.colReference}</th>
-                </>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {options.map((q) => {
-              const selected = q.id === value;
-              const inputId = `${groupName}-${q.id}`;
-              const cerNote = q.wer_percent === null ? extractCerNote(q.source_note) : null;
-              const accuracyText =
-                q.wer_percent !== null
-                  ? t.quantization.werValue.replace("{value}", q.wer_percent.toFixed(2))
-                  : cerNote
-                    ? t.quantization.cerFallback.replace("{cer}", cerNote)
+      <RadioGroup
+        value={value}
+        disabled={disabled}
+        onValueChange={(details) => {
+          if (details.value && !disabled) onChange(details.value);
+        }}
+      >
+        <div className="quant-table-wrap">
+          <table className="quant-table">
+            <thead>
+              <tr>
+                <th scope="col">{t.quantization.colOption}</th>
+                <th scope="col" className="numeric-col">
+                  {t.quantization.colDownload}
+                </th>
+                {hasRichMetrics && (
+                  <>
+                    <th scope="col" className="numeric-col">
+                      {t.quantization.colMemory}
+                    </th>
+                    <th scope="col" className="numeric-col">
+                      {t.quantization.colAccuracy}
+                    </th>
+                    <th scope="col" className="numeric-col">
+                      {t.quantization.colReference}
+                    </th>
+                  </>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {options.map((q) => {
+                const selected = q.id === value;
+                const cerNote = q.wer_percent === null ? extractCerNote(q.source_note) : null;
+                const accuracyText =
+                  q.wer_percent !== null
+                    ? t.quantization.werValue.replace("{value}", q.wer_percent.toFixed(2))
+                    : cerNote
+                      ? t.quantization.cerFallback.replace("{cer}", cerNote)
+                      : t.quantization.notAvailable;
+                const refText =
+                  q.same_as_reference_percent !== null
+                    ? t.quantization.sameAsRef.replace(
+                        "{value}",
+                        q.same_as_reference_percent.toFixed(1)
+                      )
                     : t.quantization.notAvailable;
-              const refText =
-                q.same_as_reference_percent !== null
-                  ? t.quantization.sameAsRef.replace("{value}", q.same_as_reference_percent.toFixed(1))
-                  : t.quantization.notAvailable;
-              const memoryText =
-                q.peak_memory_bytes !== null
-                  ? t.quantization.approxMemory.replace("{size}", formatMemoryBytes(q.peak_memory_bytes))
-                  : t.quantization.notAvailable;
+                const memoryText =
+                  q.peak_memory_bytes !== null
+                    ? t.quantization.approxMemory.replace(
+                        "{size}",
+                        formatMemoryBytes(q.peak_memory_bytes)
+                      )
+                    : t.quantization.notAvailable;
 
-              return (
-                <tr
-                  key={q.id}
-                  className={`quant-row ${selected ? "selected" : ""}`}
-                  onClick={() => {
-                    if (!disabled) onChange(q.id);
-                  }}
-                >
-                  <td>
-                    <label htmlFor={inputId} className="quant-radio-label">
-                      <input
-                        id={inputId}
-                        type="radio"
-                        name={groupName}
-                        value={q.id}
-                        checked={selected}
-                        disabled={disabled}
-                        onChange={() => onChange(q.id)}
-                      />
-                      <span className="row" style={{ gap: 6 }}>
-                        <span style={{ fontWeight: selected ? 700 : 600 }}>
-                          {getPlainLabel(q)}
-                        </span>
+                return (
+                  <tr
+                    key={q.id}
+                    className={`quant-row ${selected ? "selected" : ""}`}
+                    onClick={() => {
+                      if (!disabled) onChange(q.id);
+                    }}
+                  >
+                    <td>
+                      <div className="quant-radio-label">
+                        <RadioButton
+                          value={q.id}
+                          label={getPlainLabel(q)}
+                          disabled={disabled}
+                        />
                         {q.is_default && (
-                          <span className="tag accent">{t.quantization.recommended}</span>
+                          <StatusBadge tone="primary" size="small">
+                            {t.quantization.recommended}
+                          </StatusBadge>
                         )}
                         <span className="muted mono">{q.id}</span>
-                      </span>
-                    </label>
-                  </td>
-                  <td className="mono">{formatDownloadBytes(q.approx_bytes)}</td>
-                  {hasRichMetrics && (
-                    <>
-                      <td className="mono">{memoryText}</td>
-                      <td className="mono">{accuracyText}</td>
-                      <td>{refText}</td>
-                    </>
-                  )}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                      </div>
+                    </td>
+                    <td className="mono tabular-nums numeric-col">
+                      {formatDownloadBytes(q.approx_bytes)}
+                    </td>
+                    {hasRichMetrics && (
+                      <>
+                        <td className="mono tabular-nums numeric-col">{memoryText}</td>
+                        <td className="mono tabular-nums numeric-col">{accuracyText}</td>
+                        <td className="tabular-nums numeric-col">{refText}</td>
+                      </>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </RadioGroup>
       {hasSourceNote && (
         <div className="quant-source-note">
-          <Info size={13} aria-hidden="true" />
+          <SymIcon name="information" size="xs" />
           <span>{t.quantization.sourceNoteCstr}</span>
         </div>
       )}

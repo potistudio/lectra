@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { Cloud, Cpu, Download, ExternalLink, FileText, KeyRound, RefreshCw } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Banner, Button, PasswordField, ProgressIndicator, TextField } from "@serendie/ui";
 import {
   CLOUD_PROVIDERS,
   CloudKeyStatus,
@@ -14,6 +14,7 @@ import {
 import { Locale, getMessages } from "../i18n";
 import { useOllamaSetup } from "../hooks/useOllamaSetup";
 import { formatDownloadBytes } from "./QuantizationSelector";
+import { SerendieSelect, StatusBadge, SymIcon, SymbolName } from "./SerendieControls";
 
 const PROVIDER_LABEL: Record<CloudProvider, string> = {
   openai: "OpenAI API",
@@ -114,17 +115,49 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     }
   };
 
-  const llmModels = models.filter((m) => m.category === "llm");
+  const llmModels = useMemo(() => models.filter((m) => m.category === "llm"), [models]);
+  const llmOptions = useMemo(
+    () => llmModels.map((m) => ({ value: m.model_id, label: m.display_name })),
+    [llmModels]
+  );
+  const providerOptions = useMemo(
+    () => CLOUD_PROVIDERS.map((p) => ({ value: p, label: PROVIDER_LABEL[p] })),
+    []
+  );
+
   const selectedLlm = llmModels.find((m) => m.model_id === settings.defaultLlmModel) ?? null;
   const keyConfigured = keys.find((k) => k.provider === provider)?.configured ?? false;
 
-  const options: { id: SummaryEngine; title: string; desc: string; icon: React.ReactNode }[] = [
-    { id: "ollama", title: t.ollamaTitle, desc: t.ollamaDesc, icon: <Cpu size={15} style={{ color: "var(--success)" }} /> },
-    { id: "cloud", title: t.cloudTitle, desc: t.cloudDesc, icon: <Cloud size={15} style={{ color: "var(--accent)" }} /> },
-    { id: "extractive", title: t.extractiveTitle, desc: t.extractiveDesc, icon: <FileText size={15} style={{ color: "var(--text-muted)" }} /> },
+  const options: {
+    id: SummaryEngine;
+    title: string;
+    desc: string;
+    icon: SymbolName;
+    iconClass: string;
+  }[] = [
+    {
+      id: "ollama",
+      title: t.ollamaTitle,
+      desc: t.ollamaDesc,
+      icon: "cpu",
+      iconClass: "sd-icon-positive",
+    },
+    {
+      id: "cloud",
+      title: t.cloudTitle,
+      desc: t.cloudDesc,
+      icon: "cloud",
+      iconClass: "sd-icon-primary",
+    },
+    {
+      id: "extractive",
+      title: t.extractiveTitle,
+      desc: t.extractiveDesc,
+      icon: "file-text",
+      iconClass: "sd-icon-muted",
+    },
   ];
 
-  // A model pulled outside Lectra (e.g. `ollama pull`) is just as usable.
   const inOllama = (m: ModelItem) =>
     ollama?.models.some((name) => name === m.model_id || name === `${m.model_id}:latest`) ?? false;
   const ready = (m: ModelItem) => m.state === "installed" || inOllama(m);
@@ -136,99 +169,103 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
         : t.modelMissing;
 
   return (
-    <div className="stack" style={{ gap: 12 }}>
-      <div className="grid-3" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
-        {options.map((o) => (
-          <button
-            key={o.id}
-            type="button"
-            aria-pressed={engine === o.id}
-            className="card"
-            onClick={() => choose(o.id)}
-            style={{
-              textAlign: "left",
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: "flex-start",
-              padding: 14,
-              cursor: "pointer",
-              borderColor: engine === o.id ? "var(--accent)" : "var(--border)",
-              background: engine === o.id ? "var(--accent-soft)" : "var(--bg-app)",
-            }}
-          >
-            <div className="row" style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>
-              {o.icon}
-              {o.title}
-            </div>
-            <div className="muted">{o.desc}</div>
-          </button>
-        ))}
+    <div className="stack-sm">
+      <div className="grid-auto">
+        {options.map((o) => {
+          const selected = engine === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              aria-pressed={selected}
+              className={`card-interactive stack-xs${selected ? " selected" : ""}`}
+              onClick={() => choose(o.id)}
+            >
+              <div className="row section-label">
+                <SymIcon name={o.icon} size="sm" className={o.iconClass} />
+                <span>{o.title}</span>
+              </div>
+              <div className="muted">{o.desc}</div>
+            </button>
+          );
+        })}
       </div>
 
       {engine === "ollama" && (
-        <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <span className={`status-pill ${ollama?.reachable ? "local" : "warning"}`}>
-              {ollama === null
-                ? "…"
-                : ollama.reachable
-                  ? t.ollamaRunning
-                  : t.ollamaNotRunning}
-            </span>
+        <div className="card-subtle stack-sm">
+          <div className="row-between">
+            <StatusBadge tone={ollama?.reachable ? "positive" : "notice"}>
+              {ollama === null ? "…" : ollama.reachable ? t.ollamaRunning : t.ollamaNotRunning}
+            </StatusBadge>
             <div className="row">
               {ollama && !ollama.reachable && setup.status?.supported && !setup.active && (
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => void setup.start()}>
-                  <Download size={12} />
+                <Button
+                  type="button"
+                  styleType="filled"
+                  size="small"
+                  leftIcon={<SymIcon name="download" size="xs" />}
+                  onClick={() => void setup.start()}
+                >
                   {setup.status.installed ? t.startOllama : t.installOllama}
-                </button>
+                </Button>
               )}
-              {ollama && !ollama.reachable && (setup.status?.supported === false || setup.status?.state === "failed") && (
-                <button type="button" className="btn btn-sm" onClick={() => void desktopApi.openHelpLink("ollama_download")}>
-                  <ExternalLink size={12} />
-                  {t.ollamaDownloadPage}
-                </button>
-              )}
-              <button type="button" className="btn btn-sm" disabled={checking || setup.active} onClick={() => void checkOllama()}>
-                <RefreshCw size={12} />
+              {ollama &&
+                !ollama.reachable &&
+                (setup.status?.supported === false || setup.status?.state === "failed") && (
+                  <Button
+                    type="button"
+                    styleType="outlined"
+                    size="small"
+                    leftIcon={<SymIcon name="external-link" size="xs" />}
+                    onClick={() => void desktopApi.openHelpLink("ollama_download")}
+                  >
+                    {t.ollamaDownloadPage}
+                  </Button>
+                )}
+              <Button
+                type="button"
+                styleType="outlined"
+                size="small"
+                disabled={checking || setup.active}
+                leftIcon={<SymIcon name="refresh" size="xs" />}
+                onClick={() => void checkOllama()}
+              >
                 {t.recheck}
-              </button>
+              </Button>
             </div>
           </div>
-          {ollama && !ollama.reachable && setup.status && <OllamaSetupProgress locale={locale} setup={setup} />}
-          <div className="row" style={{ alignItems: "flex-end", gap: 10 }}>
-            <div style={{ flex: 1 }}>
-              <label htmlFor="summary-llm-model" className="muted" style={{ display: "block", marginBottom: 3 }}>
-                {t.llmModel}
-              </label>
-              <select
+
+          {ollama && !ollama.reachable && setup.status && (
+            <OllamaSetupProgress locale={locale} setup={setup} />
+          )}
+
+          <div className="row-md row-end">
+            <div className="sd-field-flex">
+              <SerendieSelect
                 id="summary-llm-model"
-                className="select"
+                label={t.llmModel}
+                items={llmOptions}
                 value={settings.defaultLlmModel}
-                onChange={(e) => onUpdateSettings({ defaultLlmModel: e.target.value })}
-              >
-                {llmModels.map((m) => (
-                  <option key={m.model_id} value={m.model_id}>
-                    {m.display_name}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => onUpdateSettings({ defaultLlmModel: val })}
+              />
             </div>
             {selectedLlm && (
               <div className="row">
-                <span className={`status-pill ${ready(selectedLlm) ? "local" : "warning"}`}>
+                <StatusBadge tone={ready(selectedLlm) ? "positive" : "notice"} tabular>
                   {modelState(selectedLlm)}
-                </span>
+                </StatusBadge>
                 {!ready(selectedLlm) &&
                   selectedLlm.state !== "downloading" &&
                   selectedLlm.state !== "verifying" && (
-                    <button
+                    <Button
                       type="button"
-                      className="btn btn-sm"
+                      styleType="outlined"
+                      size="small"
                       disabled={!ollama?.reachable}
                       onClick={() => onDownloadModel(selectedLlm.model_id)}
                     >
                       {t.download}
-                    </button>
+                    </Button>
                   )}
               </div>
             )}
@@ -237,127 +274,148 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
       )}
 
       {engine === "cloud" && (
-        <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
+        <div className="card-subtle stack-sm">
           <div className="grid-2">
-            <div>
-              <label htmlFor="summary-cloud-provider" className="muted" style={{ display: "block", marginBottom: 3 }}>
-                {t.provider}
-              </label>
-              <select
-                id="summary-cloud-provider"
-                className="select"
-                value={provider}
-                onChange={(e) => chooseProvider(e.target.value as CloudProvider)}
-              >
-                {CLOUD_PROVIDERS.map((p) => (
-                  <option key={p} value={p}>
-                    {PROVIDER_LABEL[p]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="summary-cloud-model" className="muted" style={{ display: "block", marginBottom: 3 }}>
-                {t.modelId}
-              </label>
-              <input
-                id="summary-cloud-model"
-                className="input mono"
-                value={settings.cloudModelId}
-                onChange={(e) => onUpdateSettings({ cloudModelId: e.target.value })}
-                placeholder={DEFAULT_CLOUD_MODEL[provider]}
-              />
-            </div>
+            <SerendieSelect
+              id="summary-cloud-provider"
+              label={t.provider}
+              items={providerOptions}
+              value={provider}
+              onChange={(val) => chooseProvider(val as CloudProvider)}
+            />
+            <TextField
+              id="summary-cloud-model"
+              fullWidth
+              label={t.modelId}
+              className="mono"
+              value={settings.cloudModelId}
+              onChange={(e) => onUpdateSettings({ cloudModelId: e.target.value })}
+              placeholder={DEFAULT_CLOUD_MODEL[provider]}
+            />
           </div>
-          <div>
-            <div className="row" style={{ justifyContent: "space-between", marginBottom: 3 }}>
-              <label htmlFor="summary-cloud-key" className="muted">
-                <KeyRound size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-                {t.apiKey}
+
+          <div className="stack-xs">
+            <div className="row-between">
+              <label htmlFor="summary-cloud-key" className="row muted">
+                <SymIcon name="key" size="xs" />
+                <span>{t.apiKey}</span>
               </label>
-              <span className={`status-pill ${keyConfigured ? "local" : "warning"}`}>
+              <StatusBadge tone={keyConfigured ? "positive" : "notice"} size="small">
                 {keyConfigured ? t.apiKeySaved : t.apiKeyNotSaved}
-              </span>
+              </StatusBadge>
             </div>
             <div className="row">
-              <input
-                id="summary-cloud-key"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                className="input mono"
-                style={{ flex: 1 }}
-                value={keyDraft}
-                placeholder={t.apiKeyPlaceholder}
-                onChange={(e) => setKeyDraft(e.target.value)}
-              />
-              <button type="button" className="btn btn-primary btn-sm" disabled={busy || !keyDraft.trim()} onClick={() => void saveKey()}>
+              <div className="sd-field-flex">
+                <PasswordField
+                  id="summary-cloud-key"
+                  fullWidth
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="mono"
+                  value={keyDraft}
+                  placeholder={t.apiKeyPlaceholder}
+                  onChange={(e) => setKeyDraft(e.target.value)}
+                />
+              </div>
+              <Button
+                type="button"
+                styleType="filled"
+                size="small"
+                disabled={busy || !keyDraft.trim()}
+                onClick={() => void saveKey()}
+              >
                 {t.save}
-              </button>
+              </Button>
               {keyConfigured && (
-                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void removeKey()}>
+                <Button
+                  type="button"
+                  styleType="outlined"
+                  size="small"
+                  disabled={busy}
+                  onClick={() => void removeKey()}
+                >
                   {t.remove}
-                </button>
+                </Button>
               )}
-              <button type="button" className="btn btn-sm" onClick={() => void desktopApi.openHelpLink(`${provider}_keys`)}>
-                <ExternalLink size={12} />
+              <Button
+                type="button"
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name="external-link" size="xs" />}
+                onClick={() => void desktopApi.openHelpLink(`${provider}_keys`)}
+              >
                 {t.getKey}
-              </button>
+              </Button>
             </div>
-            <div className="muted" style={{ marginTop: 4 }}>
-              {t.keyNote}
-            </div>
+            <div className="muted">{t.keyNote}</div>
           </div>
         </div>
       )}
 
       {error && (
-        <div className="callout error" role="alert">
-          <span className="callout-body">{error}</span>
-        </div>
+        <Banner
+          type="error"
+          title={locale === "ja" ? "エラー" : "Error"}
+          description={error}
+        />
       )}
     </div>
   );
 };
 
 /** Download / install / start progress of Ollama, or the reason it failed. */
-export const OllamaSetupProgress: React.FC<{ locale: Locale; setup: ReturnType<typeof useOllamaSetup> }> = ({
-  locale,
-  setup,
-}) => {
+export const OllamaSetupProgress: React.FC<{
+  locale: Locale;
+  setup: ReturnType<typeof useOllamaSetup>;
+}> = ({ locale, setup }) => {
   const t = getMessages(locale).summaryEngine;
   const st = setup.status;
   if (!st) return null;
   const err = setup.error ?? (st.state === "failed" ? st.error : null);
   if (err) {
     return (
-      <div className="callout error" role="alert">
-        <span className="callout-body">{t.setupFailed.replace("{error}", err)}</span>
-      </div>
+      <Banner
+        type="error"
+        title={locale === "ja" ? "セットアップ失敗" : "Setup Failed"}
+        description={t.setupFailed.replace("{error}", err)}
+      />
     );
   }
   if (st.state === "downloading") {
     const pct = st.total_bytes ? Math.floor((st.downloaded_bytes / st.total_bytes) * 100) : 0;
     return (
-      <div className="stack" style={{ gap: 6 }}>
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <span className="muted">
+      <div className="stack-xs">
+        <div className="row-between">
+          <span className="muted mono tabular-nums">
             {t.setupDownloading
               .replace("{done}", formatDownloadBytes(st.downloaded_bytes))
               .replace("{total}", formatDownloadBytes(st.total_bytes))}
           </span>
-          <button type="button" className="btn btn-sm" onClick={() => void setup.cancel()}>
+          <Button
+            type="button"
+            styleType="outlined"
+            size="small"
+            onClick={() => void setup.cancel()}
+          >
             {t.cancel}
-          </button>
+          </Button>
         </div>
-        <div className="progress-track">
-          <div className="progress-fill" style={{ width: `${pct}%` }} />
-        </div>
+        <ProgressIndicator
+          type="linear"
+          size="small"
+          value={pct}
+          max={100}
+          className="sd-progress-full"
+        />
       </div>
     );
   }
   if (st.state === "installing") return <div className="muted">{t.setupInstalling}</div>;
   if (st.state === "starting") return <div className="muted">{t.setupStarting}</div>;
   if (!st.supported || st.installed) return null;
-  return <div className="muted">{t.setupHint.replace("{size}", formatDownloadBytes(st.total_bytes))}</div>;
+  return (
+    <div className="muted tabular-nums">
+      {t.setupHint.replace("{size}", formatDownloadBytes(st.total_bytes))}
+    </div>
+  );
 };

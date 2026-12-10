@@ -1,22 +1,9 @@
 import React, { useId, useState } from "react";
-import {
-  AlertCircle,
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Download,
-  Info,
-  PlayCircle,
-  RefreshCw,
-  ShieldCheck,
-  Trash2,
-  X,
-  XCircle,
-} from "lucide-react";
+import { Banner, Button, Divider, ProgressIndicator, TabItem, Tabs, TextField } from "@serendie/ui";
 import { ModelItem, SelfTestResult } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { QuantizationSelector, formatDownloadBytes } from "./QuantizationSelector";
+import { StatusBadge, StatusTone, SymIcon, SymbolName } from "./SerendieControls";
 
 export type ModelCategory = "asr" | "llm" | "embedding";
 
@@ -67,52 +54,46 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
   const activeCategory = lockedCategory ?? selectedCategory;
   const filtered = models.filter((m) => m.category === activeCategory);
 
-  const renderStatusIcon = (state: ModelItem["state"], isOutdated: boolean) => {
-    if (isOutdated) return <AlertTriangle size={12} aria-hidden="true" />;
+  const statusIconName = (state: ModelItem["state"], isOutdated: boolean): SymbolName => {
+    if (isOutdated) return "alert-triangle";
     switch (state) {
       case "installed":
-        return <CheckCircle2 size={12} aria-hidden="true" />;
+        return "check-circle";
       case "failed":
-        return <AlertCircle size={12} aria-hidden="true" />;
+        return "alert-circle";
       case "cancelled":
-        return <XCircle size={12} aria-hidden="true" />;
+        return "close-circle";
       case "verifying":
-        return <ShieldCheck size={12} aria-hidden="true" />;
+        return "check-shield";
       case "downloading":
-        return <Download size={12} aria-hidden="true" />;
+        return "download";
       default:
-        return <Info size={12} aria-hidden="true" />;
+        return "information";
     }
   };
 
   return (
-    <div className="stack" style={{ gap: 12 }}>
+    <div className="stack-sm">
       {!lockedCategory && (
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <div className="row" role="tablist" aria-label={t.settings.modelsTitle}>
-            {(
-              [
-                ["asr", t.models.catAsr],
-                ["llm", t.models.catLlm],
-                ["embedding", t.models.catEmbedding],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={activeCategory === id}
-                className={`btn btn-sm ${activeCategory === id ? "btn-primary" : ""}`}
-                onClick={() => setSelectedCategory(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <Tabs
+          value={activeCategory}
+          onValueChange={(details) => {
+            if (
+              details.value === "asr" ||
+              details.value === "llm" ||
+              details.value === "embedding"
+            ) {
+              setSelectedCategory(details.value);
+            }
+          }}
+        >
+          <TabItem title={t.models.catAsr} value="asr" />
+          <TabItem title={t.models.catLlm} value="llm" />
+          <TabItem title={t.models.catEmbedding} value="embedding" />
+        </Tabs>
       )}
 
-      <div className="stack" style={{ gap: 12 }}>
+      <div className="stack-sm">
         {filtered.map((model) => {
           const pct = Math.min(100, Math.max(0, Math.round(model.progress * 100)));
           const testResult = selfTestByModel[model.model_id];
@@ -121,7 +102,8 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
           const defaultQuant =
             model.available_quantizations.find((q) => q.is_default)?.id ??
             model.selected_quantization;
-          const currentQuant = selectedQuant[model.model_id] ?? model.selected_quantization ?? defaultQuant;
+          const currentQuant =
+            selectedQuant[model.model_id] ?? model.selected_quantization ?? defaultQuant;
           const activeVariant = model.available_quantizations.find((q) => q.id === currentQuant);
           const displayBytes =
             isBusy || model.state === "installed"
@@ -135,125 +117,113 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
 
           const safeId = `${reactId}-${model.model_id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
           const statusText = isOutdated ? t.models.outdatedBadge : t.models.states[model.state];
-          const statusTone = isOutdated
-            ? "warning"
+          const statusTone: StatusTone = isOutdated
+            ? "notice"
             : model.state === "installed"
-              ? "local"
+              ? "positive"
               : model.state === "failed"
-                ? "recording"
+                ? "negative"
                 : isBusy
-                  ? "warning"
-                  : "";
+                  ? "notice"
+                  : "neutral";
 
-          const borderColor = isOutdated
-            ? "var(--warning)"
+          const stateBorderClass = isOutdated
+            ? " card-state-notice"
             : model.state === "installed"
-              ? "var(--success)"
-              : "var(--border)";
+              ? " card-state-positive"
+              : "";
 
           const quantChangeOpen = expandedQuantChangeId === model.model_id;
 
           return (
-            <div
-              key={model.model_id}
-              className="stack"
-              style={{
-                padding: 14,
-                gap: 10,
-                borderRadius: 10,
-                border: `1px solid ${borderColor}`,
-                background: "var(--bg-app)",
-              }}
-            >
-              <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-                <div>
-                  <div className="row" style={{ gap: 6 }}>
-                    <strong style={{ fontSize: 14 }}>{model.display_name}</strong>
-                    {model.recommended_profile && <span className="tag">{model.recommended_profile}</span>}
+            <div key={model.model_id} className={`card-subtle stack-sm${stateBorderClass}`}>
+              <div className="row-between row-start">
+                <div className="stack-xs">
+                  <div className="row">
+                    <strong className="section-label">{model.display_name}</strong>
+                    {model.recommended_profile && (
+                      <StatusBadge tone="neutral" size="small">
+                        {model.recommended_profile}
+                      </StatusBadge>
+                    )}
                     {isRecommended && (
-                      <span className="status-pill local" style={{ padding: "1px 7px", fontSize: 11 }}>
-                        <CheckCircle2 size={11} aria-hidden="true" />
+                      <StatusBadge tone="positive" size="small" icon="check-circle">
                         {model.category === "asr" && recommendedAsrModelId
                           ? t.models.recommendedForEngine
                           : t.models.recommended}
-                      </span>
+                      </StatusBadge>
                     )}
                   </div>
                   {t.models.descriptions[model.model_id as keyof typeof t.models.descriptions] && (
-                    <div className="muted" style={{ marginTop: 4 }}>
+                    <div className="muted">
                       {t.models.descriptions[model.model_id as keyof typeof t.models.descriptions]}
                     </div>
                   )}
-                  <div className="muted mono" style={{ marginTop: 4 }}>
+                  <div className="muted mono tabular-nums">
                     {model.model_id} · {model.runtime} · {formatDownloadBytes(displayBytes)}
                     {currentQuant && currentQuant !== "default" ? ` · ${currentQuant}` : ""}
                     {model.sha256_short ? ` · sha256:${model.sha256_short}…` : ""}
                   </div>
                 </div>
 
-                <span className={`status-pill ${statusTone}`}>
-                  {renderStatusIcon(model.state, isOutdated)}
-                  <span>{statusText}</span>
-                </span>
+                <StatusBadge tone={statusTone} icon={statusIconName(model.state, isOutdated)}>
+                  {statusText}
+                </StatusBadge>
               </div>
 
               {/* Outdated MLX format notice */}
               {isOutdated && (
-                <div className="callout warning" role="status">
-                  <AlertTriangle size={15} aria-hidden="true" />
-                  <div className="stack" style={{ gap: 2 }}>
-                    <strong style={{ fontSize: 13 }}>{t.models.outdatedNotice}</strong>
-                    {model.error && <span className="callout-body muted">{model.error}</span>}
-                  </div>
-                </div>
+                <Banner
+                  type="warning"
+                  title={t.models.outdatedNotice}
+                  description={model.error ?? t.models.outdatedNotice}
+                />
               )}
 
-              {/* Generic error (for non-outdated failures) */}
+              {/* Generic error */}
               {!isOutdated && model.error && (
-                <div className="callout error" role="alert">
-                  <AlertCircle size={15} aria-hidden="true" />
-                  <span className="callout-body">{model.error}</span>
-                </div>
+                <Banner
+                  type="error"
+                  title={locale === "ja" ? "エラー" : "Error"}
+                  description={model.error}
+                />
               )}
 
               {/* Download / Verify Progress Bar */}
               {(isBusy || (model.progress > 0 && model.state !== "installed")) && (
-                <div className="stack" style={{ gap: 4 }} aria-live="polite">
-                  <div
-                    className="progress-track"
-                    role="progressbar"
+                <div className="stack-xs" aria-live="polite">
+                  <ProgressIndicator
+                    type="linear"
+                    size="small"
+                    value={pct}
+                    max={100}
+                    className="sd-progress-full"
                     aria-label={t.models.progressAriaLabel.replace("{name}", model.display_name)}
-                    aria-valuenow={pct}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuetext={`${statusText} ${pct}%`}
-                  >
-                    <div
-                      className={`progress-fill ${model.state === "verifying" ? "verifying" : ""}`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                  <div className="row muted mono" style={{ justifyContent: "space-between" }}>
+                  />
+                  <div className="row-between muted mono tabular-nums">
                     <span>
-                      {formatDownloadBytes(model.downloaded_bytes)} / {formatDownloadBytes(model.total_bytes)}
+                      {formatDownloadBytes(model.downloaded_bytes)} /{" "}
+                      {formatDownloadBytes(model.total_bytes)}
                     </span>
                     <span>{pct}%</span>
                   </div>
                 </div>
               )}
 
-              {/* Quantization Selector with numbers (shown before install, on outdated/failed, or cancelled) */}
-              {model.state !== "installed" && !isBusy && model.available_quantizations.length > 1 && (
-                <QuantizationSelector
-                  locale={locale}
-                  modelId={model.model_id}
-                  options={model.available_quantizations}
-                  value={currentQuant}
-                  onChange={(quantId) =>
-                    setSelectedQuant((prev) => ({ ...prev, [model.model_id]: quantId }))
-                  }
-                />
-              )}
+              {/* Quantization Selector */}
+              {model.state !== "installed" &&
+                !isBusy &&
+                model.available_quantizations.length > 1 && (
+                  <QuantizationSelector
+                    locale={locale}
+                    modelId={model.model_id}
+                    options={model.available_quantizations}
+                    value={currentQuant}
+                    onChange={(quantId) =>
+                      setSelectedQuant((prev) => ({ ...prev, [model.model_id]: quantId }))
+                    }
+                  />
+                )}
 
               {/* Self-test result */}
               {testResult && (
@@ -261,12 +231,12 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                   className={`callout ${testResult.ok ? "success" : "warning"}`}
                   role={testResult.ok ? "status" : "alert"}
                 >
-                  {testResult.ok ? (
-                    <ShieldCheck size={14} aria-hidden="true" />
-                  ) : (
-                    <AlertTriangle size={14} aria-hidden="true" />
-                  )}
-                  <span className="callout-body">
+                  <SymIcon
+                    name={testResult.ok ? "check-shield" : "alert-triangle"}
+                    size="sm"
+                    className={testResult.ok ? "sd-icon-positive" : "sd-icon-notice"}
+                  />
+                  <span className="tabular-nums">
                     {testResult.message} ({testResult.elapsed_ms} ms)
                   </span>
                 </div>
@@ -276,9 +246,11 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
               <div className="row">
                 {model.state !== "installed" && !isBusy && (
                   <>
-                    <button
+                    <Button
                       type="button"
-                      className="btn btn-primary btn-sm"
+                      styleType="filled"
+                      size="small"
+                      leftIcon={<SymIcon name={isOutdated ? "refresh" : "download"} size="xs" />}
                       onClick={() =>
                         onDownload(
                           model.model_id,
@@ -288,145 +260,153 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                         )
                       }
                     >
-                      {isOutdated ? (
-                        <RefreshCw size={13} aria-hidden="true" />
-                      ) : (
-                        <Download size={13} aria-hidden="true" />
-                      )}
                       {isOutdated ? t.models.redownload : t.models.download}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="btn btn-sm btn-ghost"
+                      styleType="ghost"
+                      size="small"
                       aria-expanded={expandedSourceId === model.model_id}
                       aria-controls={`${safeId}-custom-source`}
                       onClick={() =>
-                        setExpandedSourceId((cur) => (cur === model.model_id ? null : model.model_id))
+                        setExpandedSourceId((cur) =>
+                          cur === model.model_id ? null : model.model_id
+                        )
                       }
                     >
                       {t.models.customSource}
-                    </button>
+                    </Button>
                   </>
                 )}
 
                 {isBusy && (
-                  <button type="button" className="btn btn-sm" onClick={() => onCancel(model.model_id)}>
-                    <X size={13} aria-hidden="true" />
+                  <Button
+                    type="button"
+                    styleType="outlined"
+                    size="small"
+                    leftIcon={<SymIcon name="close" size="xs" />}
+                    onClick={() => onCancel(model.model_id)}
+                  >
                     {t.models.cancel}
-                  </button>
+                  </Button>
                 )}
 
                 {model.state === "installed" && (
                   <>
-                    <button
+                    <Button
                       type="button"
-                      className="btn btn-sm"
+                      styleType="outlined"
+                      size="small"
                       disabled={testingModelId === model.model_id}
+                      leftIcon={<SymIcon name="play-circle" size="xs" />}
                       onClick={() => onSelfTest(model.model_id)}
                     >
-                      <PlayCircle size={13} aria-hidden="true" />
                       {testingModelId === model.model_id ? t.models.testing : t.models.selfTest}
-                    </button>
-                    <button type="button" className="btn btn-sm" onClick={() => onVerify(model.model_id)}>
-                      <RefreshCw size={13} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      styleType="outlined"
+                      size="small"
+                      leftIcon={<SymIcon name="refresh" size="xs" />}
+                      onClick={() => onVerify(model.model_id)}
+                    >
                       {t.models.verify}
-                    </button>
+                    </Button>
                     {model.available_quantizations.length > 1 && (
-                      <button
+                      <Button
                         type="button"
-                        className="btn btn-sm"
+                        styleType="outlined"
+                        size="small"
                         aria-expanded={quantChangeOpen}
                         aria-controls={`${safeId}-change-quant`}
+                        leftIcon={
+                          <SymIcon
+                            name={quantChangeOpen ? "chevron-up" : "chevron-down"}
+                            size="xs"
+                          />
+                        }
                         onClick={() =>
-                          setExpandedQuantChangeId((cur) => (cur === model.model_id ? null : model.model_id))
+                          setExpandedQuantChangeId((cur) =>
+                            cur === model.model_id ? null : model.model_id
+                          )
                         }
                       >
-                        {quantChangeOpen ? (
-                          <ChevronUp size={13} aria-hidden="true" />
-                        ) : (
-                          <ChevronDown size={13} aria-hidden="true" />
-                        )}
                         {quantChangeOpen
                           ? t.quantization.changeQuantHide
                           : t.quantization.changeQuantShow}
-                      </button>
+                      </Button>
                     )}
-                    <button
+                    <Button
                       type="button"
-                      className="btn btn-sm btn-ghost"
+                      styleType="ghost"
+                      size="small"
+                      className="sd-btn-ghost-danger ml-auto"
+                      leftIcon={<SymIcon name="trash" size="xs" />}
                       onClick={() => onDelete(model.model_id)}
-                      style={{ marginLeft: "auto", color: "var(--recording)" }}
                     >
-                      <Trash2 size={13} aria-hidden="true" />
                       {t.models.delete}
-                    </button>
+                    </Button>
                   </>
                 )}
               </div>
 
               {/* Optional Quantization Switcher for Already-Installed Models */}
-              {model.state === "installed" && quantChangeOpen && model.available_quantizations.length > 1 && (
-                <div
-                  id={`${safeId}-change-quant`}
-                  className="stack"
-                  style={{ gap: 10, paddingTop: 8, borderTop: "1px solid var(--border)" }}
-                >
-                  <QuantizationSelector
-                    locale={locale}
-                    modelId={`${model.model_id}-reinstall`}
-                    options={model.available_quantizations}
-                    value={currentQuant}
-                    onChange={(quantId) =>
-                      setSelectedQuant((prev) => ({ ...prev, [model.model_id]: quantId }))
-                    }
-                  />
-                  <div className="row">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => {
-                        setExpandedQuantChangeId(null);
-                        onDownload(model.model_id, currentQuant);
-                      }}
-                    >
-                      <RefreshCw size={13} aria-hidden="true" />
-                      {t.quantization.redownloadWithQuant}
-                    </button>
+              {model.state === "installed" &&
+                quantChangeOpen &&
+                model.available_quantizations.length > 1 && (
+                  <div id={`${safeId}-change-quant`} className="stack-sm">
+                    <Divider color="light" />
+                    <QuantizationSelector
+                      locale={locale}
+                      modelId={`${model.model_id}-reinstall`}
+                      options={model.available_quantizations}
+                      value={currentQuant}
+                      onChange={(quantId) =>
+                        setSelectedQuant((prev) => ({ ...prev, [model.model_id]: quantId }))
+                      }
+                    />
+                    <div className="row">
+                      <Button
+                        type="button"
+                        styleType="filled"
+                        size="small"
+                        leftIcon={<SymIcon name="refresh" size="xs" />}
+                        onClick={() => {
+                          setExpandedQuantChangeId(null);
+                          onDownload(model.model_id, currentQuant);
+                        }}
+                      >
+                        {t.quantization.redownloadWithQuant}
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
               {/* Custom URL / SHA-256 Inputs */}
               {expandedSourceId === model.model_id && model.state !== "installed" && (
-                <div id={`${safeId}-custom-source`} className="grid-2" style={{ gap: 8 }}>
-                  <div>
-                    <label htmlFor={`${safeId}-url`} className="muted" style={{ display: "block", marginBottom: 3 }}>
-                      {t.models.sourceUrlLabel}
-                    </label>
-                    <input
-                      id={`${safeId}-url`}
-                      className="input mono"
-                      placeholder="https://... (HTTPS or localhost mirror)"
-                      value={sourceUrls[model.model_id] ?? ""}
-                      onChange={(e) =>
-                        setSourceUrls((prev) => ({ ...prev, [model.model_id]: e.target.value }))
-                      }
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor={`${safeId}-sha`} className="muted" style={{ display: "block", marginBottom: 3 }}>
-                      {t.models.expectedHashLabel}
-                    </label>
-                    <input
-                      id={`${safeId}-sha`}
-                      className="input mono"
-                      placeholder="64 hex chars"
-                      value={expectedHashes[model.model_id] ?? ""}
-                      onChange={(e) =>
-                        setExpectedHashes((prev) => ({ ...prev, [model.model_id]: e.target.value }))
-                      }
-                    />
-                  </div>
+                <div id={`${safeId}-custom-source`} className="grid-2">
+                  <TextField
+                    id={`${safeId}-url`}
+                    fullWidth
+                    label={t.models.sourceUrlLabel}
+                    className="mono"
+                    placeholder="https://... (HTTPS or localhost mirror)"
+                    value={sourceUrls[model.model_id] ?? ""}
+                    onChange={(e) =>
+                      setSourceUrls((prev) => ({ ...prev, [model.model_id]: e.target.value }))
+                    }
+                  />
+                  <TextField
+                    id={`${safeId}-sha`}
+                    fullWidth
+                    label={t.models.expectedHashLabel}
+                    className="mono"
+                    placeholder="64 hex chars"
+                    value={expectedHashes[model.model_id] ?? ""}
+                    onChange={(e) =>
+                      setExpectedHashes((prev) => ({ ...prev, [model.model_id]: e.target.value }))
+                    }
+                  />
                 </div>
               )}
             </div>

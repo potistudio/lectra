@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Course,
   Job,
@@ -7,20 +7,15 @@ import {
   SessionMetadata,
   formatMsShort,
 } from "@lectra/schema";
-import {
-  Clock,
-  FileAudio,
-  Mic,
-  Pause,
-  Play,
-  RefreshCw,
-  Search,
-  Square,
-  Upload,
-  Video,
-} from "lucide-react";
+import { Badge, Button, TextField } from "@serendie/ui";
 import { RecordingAudioSource, ZoomWindowStatus, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
+import {
+  DangerButton,
+  SerendieSelect,
+  StatusBadge,
+  SymIcon,
+} from "../components/SerendieControls";
 
 interface HomePageProps {
   locale: Locale;
@@ -80,6 +75,29 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const activeJobs = jobs.filter((j) => j.status === "queued" || j.status === "running");
 
+  const courseOptions = useMemo(
+    () => [
+      { value: "", label: t.library.allCourses },
+      ...courses.map((c) => ({
+        value: c.course_id,
+        label: c.code ? `${c.code} · ${c.name}` : c.name,
+      })),
+    ],
+    [courses, t.library.allCourses]
+  );
+
+  const sourceOptions = useMemo(
+    () => [
+      { value: "mic", label: t.home.sourceMic },
+      {
+        value: "zoom",
+        label: zoomCaptureSupported ? t.home.sourceZoom : t.home.sourceZoomUnsupported,
+        disabled: !zoomCaptureSupported,
+      },
+    ],
+    [zoomCaptureSupported, t.home.sourceMic, t.home.sourceZoom, t.home.sourceZoomUnsupported]
+  );
+
   // Auto-fill title & matched course when Zoom meeting window is detected
   useEffect(() => {
     if (!zoomAutoFillTitle || isActive || !zoomStatus?.in_meeting || !zoomStatus.suggested_title) {
@@ -110,41 +128,38 @@ export const HomePage: React.FC<HomePageProps> = ({
     <div className="stack">
       {/* Zoom Meeting Detection Bar */}
       {zoomStatus?.in_meeting && !isActive && (
-        <section
-          className="card row"
-          style={{
-            justifyContent: "space-between",
-            borderColor: "var(--accent)",
-            background: "var(--accent-soft)",
-            padding: "12px 16px",
-          }}
-        >
-          <div className="row" style={{ gap: 10 }}>
-            <Video size={16} style={{ color: "var(--accent-text)" }} />
+        <section className="card-accent row-between">
+          <div className="row-md">
+            <SymIcon name="video" size="md" className="sd-icon-primary" />
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13 }}>
+              <div className="section-label">
                 {isJa ? "Zoom 会議を検出:" : "Zoom Meeting Detected:"}{" "}
                 <span>{zoomStatus.suggested_title ?? zoomStatus.raw_window_title}</span>
               </div>
               {zoomStatus.matched_course_name && (
                 <div className="muted">
-                  {isJa ? `科目：${zoomStatus.matched_course_name}` : `Course: ${zoomStatus.matched_course_name}`}
+                  {isJa
+                    ? `科目：${zoomStatus.matched_course_name}`
+                    : `Course: ${zoomStatus.matched_course_name}`}
                 </div>
               )}
             </div>
           </div>
           <div className="row">
-            <button
-              className="btn btn-sm"
+            <Button
+              styleType="outlined"
+              size="small"
               onClick={() => {
                 if (zoomStatus.suggested_title) setTitle(zoomStatus.suggested_title);
                 if (zoomStatus.matched_course_id) setCourseId(zoomStatus.matched_course_id);
               }}
             >
               {isJa ? "タイトルに反映" : "Use Title"}
-            </button>
-            <button
-              className="btn btn-primary btn-sm"
+            </Button>
+            <Button
+              styleType="filled"
+              size="small"
+              leftIcon={<SymIcon name="mic" size="xs" />}
               onClick={() =>
                 onStartRecording(
                   zoomStatus.suggested_title ?? title,
@@ -153,27 +168,30 @@ export const HomePage: React.FC<HomePageProps> = ({
                 )
               }
             >
-              <Mic size={13} />
               {t.home.recordMeeting}
-            </button>
+            </Button>
           </div>
         </section>
       )}
 
       {/* Recording Control Card */}
-      <section className="card recorder-card" aria-label={t.home.recorderTitle}>
+      <section
+        className={`card recorder-card${isRecording ? " is-recording" : ""}`}
+        aria-label={t.home.recorderTitle}
+      >
         <div className="card-header">
           <h2 className="card-title">
-            <Mic size={16} />
+            <SymIcon name="mic" size="sm" className="sd-icon-primary" />
             {t.home.recorderTitle}
           </h2>
           <div className="row">
-            <button
-              className="btn btn-ghost btn-sm"
+            <Button
+              styleType="ghost"
+              size="small"
+              leftIcon={<SymIcon name="refresh" size="xs" />}
               onClick={onRefreshZoom}
               title={isJa ? "Zoom 会議ウィンドウを再確認" : "Check active Zoom window"}
             >
-              <RefreshCw size={12} />
               {zoomStatus?.in_meeting
                 ? isJa
                   ? "Zoom 会議中"
@@ -185,18 +203,20 @@ export const HomePage: React.FC<HomePageProps> = ({
                   : isJa
                     ? "Zoom 確認"
                     : "Check Zoom"}
-            </button>
-            <span className={`status-pill ${isRecording ? "recording" : isPaused ? "warning" : ""}`}>
-              {isRecording && <span className="pulse-dot" />}
+            </Button>
+            <StatusBadge
+              tone={isRecording ? "negative" : isPaused ? "notice" : "neutral"}
+              pulse={isRecording}
+            >
               {isRecording ? t.status.recording : isPaused ? t.status.paused : t.status.idle}
-            </span>
+            </StatusBadge>
           </div>
         </div>
 
-        <div className="grid-2" style={{ alignItems: "end" }}>
-          <div className="stack" style={{ gap: 8 }}>
-            <input
-              className="input"
+        <div className="grid-2 row-end">
+          <div className="stack-sm">
+            <TextField
+              fullWidth
               value={title}
               disabled={isActive}
               onChange={(e) => setTitle(e.target.value)}
@@ -204,62 +224,55 @@ export const HomePage: React.FC<HomePageProps> = ({
               aria-label={t.home.sessionPlaceholder}
             />
             <div className="row">
-              <select
-                className="select"
-                style={{ maxWidth: 240 }}
+              <SerendieSelect
+                className="sd-select-md"
+                items={courseOptions}
                 value={courseId}
                 disabled={isActive}
-                onChange={(e) => setCourseId(e.target.value)}
-                aria-label="Course"
-              >
-                <option value="">{t.library.allCourses}</option>
-                {courses.map((c) => (
-                  <option key={c.course_id} value={c.course_id}>
-                    {c.code ? `${c.code} · ${c.name}` : c.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="select"
-                style={{ maxWidth: 240 }}
+                onChange={setCourseId}
+                ariaLabel="Course"
+              />
+              <SerendieSelect
+                className="sd-select-md"
+                items={sourceOptions}
                 value={audioSource}
                 disabled={isActive}
-                onChange={(e) => {
+                onChange={(val) => {
                   setAudioSourceTouched(true);
-                  setAudioSource(e.target.value as RecordingAudioSource);
+                  setAudioSource(val as RecordingAudioSource);
                 }}
-                aria-label={t.home.audioSource}
-                title={audioSource === "zoom" ? t.home.sourceZoomHint : t.home.audioSource}
-              >
-                <option value="mic">{t.home.sourceMic}</option>
-                <option value="zoom" disabled={!zoomCaptureSupported}>
-                  {zoomCaptureSupported ? t.home.sourceZoom : t.home.sourceZoomUnsupported}
-                </option>
-              </select>
-
+                ariaLabel={t.home.audioSource}
+              />
+            </div>
+            <div className="row">
               {!isActive ? (
                 <>
-                  <button
-                    className="btn btn-primary"
+                  <Button
+                    styleType="filled"
+                    size="small"
+                    leftIcon={<SymIcon name="mic" size="xs" />}
                     onClick={() => onStartRecording(title, courseId || null, audioSource)}
                   >
-                    <Mic size={14} />
                     {t.home.startRec}
-                  </button>
+                  </Button>
                   {isTauriRuntime() ? (
-                    <button className="btn" onClick={() => onImportNativeFile(courseId || null)}>
-                      <Upload size={14} />
+                    <Button
+                      styleType="outlined"
+                      size="small"
+                      leftIcon={<SymIcon name="file-upload" size="xs" />}
+                      onClick={() => onImportNativeFile(courseId || null)}
+                    >
                       {t.home.importFile}
-                    </button>
+                    </Button>
                   ) : (
-                    <label className="btn" style={{ cursor: "pointer" }}>
-                      <Upload size={14} />
-                      {t.home.importFile}
+                    <label className="sd-file-label">
+                      <SymIcon name="file-upload" size="xs" />
+                      <span>{t.home.importFile}</span>
                       <input
                         type="file"
                         accept=".wav,.flac,.mp3,.m4a"
                         onChange={handleFileInput}
-                        style={{ display: "none" }}
+                        className="sd-sr-input"
                       />
                     </label>
                   )}
@@ -267,47 +280,47 @@ export const HomePage: React.FC<HomePageProps> = ({
               ) : (
                 <>
                   {isRecording ? (
-                    <button className="btn" onClick={onPauseRecording}>
-                      <Pause size={14} />
+                    <Button
+                      styleType="outlined"
+                      size="small"
+                      leftIcon={<SymIcon name="pause" size="xs" />}
+                      onClick={onPauseRecording}
+                    >
                       {t.home.pauseRec}
-                    </button>
+                    </Button>
                   ) : (
-                    <button className="btn btn-primary" onClick={onResumeRecording}>
-                      <Play size={14} />
+                    <Button
+                      styleType="filled"
+                      size="small"
+                      leftIcon={<SymIcon name="play" size="xs" />}
+                      onClick={onResumeRecording}
+                    >
                       {t.home.resumeRec}
-                    </button>
+                    </Button>
                   )}
-                  <button className="btn btn-danger" onClick={onStopRecording}>
-                    <Square size={14} />
+                  <DangerButton
+                    size="small"
+                    leftIcon={<SymIcon name="stop" size="xs" />}
+                    onClick={onStopRecording}
+                  >
                     {t.home.stopRec}
-                  </button>
+                  </DangerButton>
                 </>
               )}
             </div>
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              background: "var(--bg-subtle)",
-              borderRadius: 10,
-              padding: "12px 16px",
-            }}
-          >
-            <div>
+          <div className="recorder-meter-box">
+            <div className="stack-xs">
               <div className="muted">{isJa ? "録音時間" : "Elapsed"}</div>
-              <div className="mono" style={{ fontSize: 24, fontWeight: 700 }}>
-                {formatMsShort(elapsedMs)}
-              </div>
+              <div className="metric-display mono tabular-nums">{formatMsShort(elapsedMs)}</div>
             </div>
             <div className="meter-bars" aria-hidden="true">
               {meterLevels.map((lvl, idx) => (
                 <span
                   key={idx}
                   className={`meter-bar ${isRecording ? "active" : ""}`}
-                  style={{ height: `${Math.max(4, Math.round(Math.min(1, lvl) * 28))}px` }}
+                  style={{ height: `${Math.max(15, Math.round(Math.min(1, lvl) * 100))}%` }}
                 />
               ))}
             </div>
@@ -315,41 +328,33 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
       </section>
 
-      <section className="card">
-        <div className="row" style={{ gap: 10 }}>
-          <Search size={16} style={{ color: "var(--text-muted)" }} />
-          <input
-            className="input"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={t.home.quickSearchPlaceholder}
-            aria-label={t.home.quickSearchPlaceholder}
-          />
-        </div>
+      {/* Quick Search */}
+      <section className="card stack-sm">
+        <TextField
+          fullWidth
+          value={searchQuery}
+          onChange={(e) => onSearchChange(e.target.value)}
+          placeholder={t.home.quickSearchPlaceholder}
+          aria-label={t.home.quickSearchPlaceholder}
+          leftContent={<SymIcon name="magnifying-glass" size="sm" className="sd-icon-muted" />}
+        />
 
         {searchQuery.trim() !== "" && (
-          <div className="stack" style={{ marginTop: 14, gap: 8 }}>
+          <div className="stack-sm">
             {searchHits.length === 0 ? (
               <div className="muted">{t.home.noHits}</div>
             ) : (
               searchHits.map((hit) => (
                 <button
                   key={hit.segment_id}
-                  className="segment-row"
-                  style={{
-                    width: "100%",
-                    textAlign: "left",
-                    background: "var(--bg-app)",
-                    cursor: "pointer",
-                  }}
+                  type="button"
+                  className="segment-row segment-hit-btn"
                   onClick={() => onOpenSession(hit.session_id, hit.start_ms)}
                 >
-                  <span className="ts-chip mono">{formatMsShort(hit.start_ms)}</span>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>{hit.title}</div>
-                    <div className="muted" style={{ color: "var(--text-secondary)" }}>
-                      {hit.excerpt}
-                    </div>
+                  <span className="ts-chip mono tabular-nums">{formatMsShort(hit.start_ms)}</span>
+                  <div className="stack-xs">
+                    <div className="section-label">{hit.title}</div>
+                    <div className="muted">{hit.excerpt}</div>
                   </div>
                 </button>
               ))
@@ -358,54 +363,56 @@ export const HomePage: React.FC<HomePageProps> = ({
         )}
       </section>
 
+      {/* Recent Sessions & Pending Jobs */}
       <div className="grid-split">
         <section className="card">
           <div className="card-header">
             <h2 className="card-title">
-              <FileAudio size={16} />
+              <SymIcon name="music" size="sm" className="sd-icon-primary" />
               {t.home.recentSessions}
             </h2>
+            {sessions.length > 0 && (
+              <Badge size="small" styleColor="gray-subtle" className="tabular-nums">
+                {sessions.length}
+              </Badge>
+            )}
           </div>
           {sessions.length === 0 ? (
             <div className="empty-state">
-              {isJa
-                ? "まだセッションがありません。"
-                : "No sessions yet."}
+              {isJa ? "まだセッションがありません。" : "No sessions yet."}
             </div>
           ) : (
-            <div className="stack" style={{ gap: 10 }}>
+            <div className="stack-sm">
               {sessions.slice(0, 6).map((session) => {
                 const course = courses.find((c) => c.course_id === session.course_id);
                 return (
-                  <div
+                  <button
                     key={session.session_id}
+                    type="button"
+                    className="card-interactive stack-xs"
                     onClick={() => onOpenSession(session.session_id)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => e.key === "Enter" && onOpenSession(session.session_id)}
-                    style={{
-                      padding: "12px 14px",
-                      borderRadius: 10,
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-app)",
-                      cursor: "pointer",
-                    }}
                   >
-                    <div className="row" style={{ justifyContent: "space-between" }}>
-                      <strong style={{ fontSize: 14 }}>{session.title}</strong>
-                      <span className="mono muted">
-                        <Clock size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+                    <div className="row-between">
+                      <span className="section-label">{session.title}</span>
+                      <span className="row muted mono tabular-nums">
+                        <SymIcon name="clock" size="xs" />
                         {formatMsShort(session.duration_ms)}
                       </span>
                     </div>
-                    <div className="row" style={{ marginTop: 6 }}>
-                      {course && <span className="tag accent">{course.name}</span>}
-                      <span className="tag">{t.common.sources[session.source] ?? session.source}</span>
-                      <span className="muted mono" style={{ marginLeft: "auto" }}>
+                    <div className="row">
+                      {course && (
+                        <StatusBadge tone="primary" size="small">
+                          {course.name}
+                        </StatusBadge>
+                      )}
+                      <StatusBadge tone="neutral" size="small">
+                        {t.common.sources[session.source] ?? session.source}
+                      </StatusBadge>
+                      <span className="muted mono tabular-nums ml-auto">
                         {session.started_at.slice(0, 10)}
                       </span>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -414,30 +421,38 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         <section className="card">
           <div className="card-header">
-            <h2 className="card-title">{t.home.pendingJobs}</h2>
-            {activeJobs.length > 0 && <span className="tag">{t.jobs.statuses.running} {activeJobs.length}</span>}
+            <h2 className="card-title">
+              <SymIcon name="activity" size="sm" className="sd-icon-primary" />
+              {t.home.pendingJobs}
+            </h2>
+            {activeJobs.length > 0 && (
+              <StatusBadge tone="notice" size="small" tabular>
+                {t.jobs.statuses.running} {activeJobs.length}
+              </StatusBadge>
+            )}
           </div>
           {jobs.length === 0 ? (
             <div className="empty-state">{t.jobs.empty}</div>
           ) : (
-            <div className="stack" style={{ gap: 8 }}>
+            <div className="stack-sm">
               {jobs.slice(0, 5).map((job) => (
-                <div
-                  key={job.job_id}
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: 8,
-                    border: "1px solid var(--border)",
-                    background: "var(--bg-app)",
-                  }}
-                >
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <span style={{ fontWeight: 600, fontSize: 12 }}>{t.jobs.kinds[job.kind] ?? job.kind}</span>
-                    <span className={`tag ${job.status === "succeeded" ? "accent" : ""}`}>
+                <div key={job.job_id} className="card-subtle stack-xs">
+                  <div className="row-between">
+                    <span className="section-label">{t.jobs.kinds[job.kind] ?? job.kind}</span>
+                    <StatusBadge
+                      tone={
+                        job.status === "succeeded"
+                          ? "positive"
+                          : job.status === "failed"
+                            ? "negative"
+                            : "notice"
+                      }
+                      size="small"
+                    >
                       {t.jobs.statuses[job.status] ?? job.status}
-                    </span>
+                    </StatusBadge>
                   </div>
-                  <div className="muted" style={{ marginTop: 4 }}>
+                  <div className="muted">
                     {sessions.find((s) => s.session_id === job.session_id)?.title ?? ""}
                   </div>
                 </div>

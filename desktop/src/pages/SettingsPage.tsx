@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Cloud, Cpu, ExternalLink, HardDrive, Mic, Server, Sparkles, Wand2 } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { Button, Divider, Switch, TabItem, Tabs, TextField } from "@serendie/ui";
 import {
   AsrRuntimeDetection,
   AsrRuntimeStatus,
@@ -13,6 +13,7 @@ import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
 import { SummaryEngineCard } from "../components/SummaryEngineCard";
+import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
 
 type SettingsTab = "general" | "models" | "integrations" | "storage";
 
@@ -86,85 +87,102 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const t = getMessages(locale);
   const isJa = locale === "ja";
 
-  const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
-    { id: "general", label: isJa ? "録音" : "Recording", icon: <Mic size={14} /> },
-    { id: "models", label: isJa ? "AI・モデル" : "AI & Models", icon: <Cpu size={14} /> },
-    { id: "integrations", label: isJa ? "連携" : "Integrations", icon: <Server size={14} /> },
-    { id: "storage", label: isJa ? "ストレージ" : "Storage", icon: <HardDrive size={14} /> },
-  ];
+  const asrModelOptions = useMemo(
+    () => [
+      { value: "cohere-transcribe-2.0", label: t.settings.cohere2bOption },
+      { value: "cohere-transcribe-2.0-nano", label: t.settings.cohereNanoOption },
+    ],
+    [t.settings.cohere2bOption, t.settings.cohereNanoOption]
+  );
+
+  const executionTargetOptions = useMemo(
+    () => [
+      { value: "local", label: isJa ? "この PC" : "This PC" },
+      { value: "server_preferred", label: isJa ? "サーバー優先" : "Server preferred" },
+      { value: "server_only", label: isJa ? "サーバーのみ" : "Server only" },
+    ],
+    [isJa]
+  );
 
   return (
     <div className="stack">
-      {/* Category Tabs so opening Settings lands on General & Recording, not a giant download list */}
-      <div className="row">
-        {tabs.map((item) => (
-          <button
-            key={item.id}
-            className={`btn ${tab === item.id ? "btn-primary" : ""}`}
-            onClick={() => setTab(item.id)}
-          >
-            {item.icon}
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        value={tab}
+        className="sd-tabs-bar"
+        onValueChange={(details) => {
+          if (
+            details.value === "general" ||
+            details.value === "models" ||
+            details.value === "integrations" ||
+            details.value === "storage"
+          ) {
+            setTab(details.value);
+          }
+        }}
+      >
+        <TabItem title={isJa ? "録音" : "Recording"} value="general" />
+        <TabItem title={isJa ? "AI・モデル" : "AI & Models"} value="models" />
+        <TabItem title={isJa ? "連携" : "Integrations"} value="integrations" />
+        <TabItem title={isJa ? "ストレージ" : "Storage"} value="storage" />
+      </Tabs>
 
-      {/* Tab 1: General & Recording (Default) */}
+      {/* Tab 1: General & Recording */}
       {tab === "general" && (
         <div className="stack">
           <section className="card stack">
             <h2 className="card-title">
-              <Mic size={16} />
+              <SymIcon name="mic" size="sm" className="sd-icon-primary" />
               {t.settings.recordingTitle}
             </h2>
-            <label className="toggle-row" style={{ cursor: "pointer" }}>
-              <div>
-                <div style={{ fontWeight: 500 }}>
-                  {isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"}
-                </div>
+
+            <div>
+              <div className="switch-row">
+                <Switch
+                  label={
+                    isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"
+                  }
+                  checked={settings.zoomAutoFillTitle}
+                  onCheckedChange={(details) =>
+                    onUpdateSettings({ zoomAutoFillTitle: details.checked })
+                  }
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={settings.zoomAutoFillTitle}
-                onChange={() => onUpdateSettings({ zoomAutoFillTitle: !settings.zoomAutoFillTitle })}
-              />
-            </label>
-            <label className="toggle-row" style={{ cursor: zoomCaptureSupported ? "pointer" : "not-allowed" }}>
-              <div>
-                <div style={{ fontWeight: 500 }}>{t.zoomAuto.autoStartLabel}</div>
-                <div className="muted">
-                  {zoomCaptureSupported ? t.zoomAuto.autoStartHint : t.zoomAuto.unsupportedNote}
-                </div>
+
+              <div className="switch-row">
+                <Switch
+                  label={t.zoomAuto.autoStartLabel}
+                  helperText={
+                    zoomCaptureSupported ? t.zoomAuto.autoStartHint : t.zoomAuto.unsupportedNote
+                  }
+                  disabled={!zoomCaptureSupported}
+                  checked={settings.zoomAutoStart}
+                  onCheckedChange={(details) =>
+                    onUpdateSettings({
+                      zoomAutoStart: details.checked,
+                      autoRecordZoom: details.checked,
+                    })
+                  }
+                />
               </div>
-              <input
-                type="checkbox"
-                disabled={!zoomCaptureSupported}
-                checked={settings.zoomAutoStart}
-                onChange={() =>
-                  onUpdateSettings({
-                    zoomAutoStart: !settings.zoomAutoStart,
-                    autoRecordZoom: !settings.zoomAutoStart,
-                  })
-                }
-              />
-            </label>
-            <label className="toggle-row" style={{ cursor: zoomCaptureSupported ? "pointer" : "not-allowed" }}>
-              <div>
-                <div style={{ fontWeight: 500 }}>{t.zoomAuto.micTrackLabel}</div>
-                <div className="muted">
-                  {zoomCaptureSupported ? t.zoomAuto.micTrackHint : t.zoomAuto.unsupportedNote}
-                </div>
+
+              <div className="switch-row">
+                <Switch
+                  label={t.zoomAuto.micTrackLabel}
+                  helperText={
+                    zoomCaptureSupported ? t.zoomAuto.micTrackHint : t.zoomAuto.unsupportedNote
+                  }
+                  disabled={!zoomCaptureSupported}
+                  checked={settings.captureMic}
+                  onCheckedChange={(details) => onUpdateSettings({ captureMic: details.checked })}
+                />
               </div>
-              <input
-                type="checkbox"
-                disabled={!zoomCaptureSupported}
-                checked={settings.captureMic}
-                onChange={() => onUpdateSettings({ captureMic: !settings.captureMic })}
-              />
-            </label>
-            <div className="row" style={{ justifyContent: "space-between", paddingTop: 4 }}>
-              <div>
-                <label htmlFor="settings-zoom-grace" style={{ fontWeight: 500, display: "block" }}>
+            </div>
+
+            <Divider color="light" />
+
+            <div className="row-between">
+              <div className="stack-xs">
+                <label htmlFor="settings-zoom-grace" className="section-label">
                   {isJa ? "再接続の猶予（秒）" : "Reconnect grace (sec)"}
                 </label>
                 <div className="muted">
@@ -173,48 +191,71 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     : "Rejoining within this time continues the same recording."}
                 </div>
               </div>
-              <input
-                id="settings-zoom-grace"
-                className="input mono"
-                type="number"
-                style={{ width: 96 }}
-                min={5}
-                max={300}
-                value={settings.zoomGraceSeconds}
-                onChange={(e) =>
-                  onUpdateSettings({ zoomGraceSeconds: Math.max(5, Number(e.target.value) || 30) })
-                }
-              />
+              <div className="sd-field-number">
+                <TextField
+                  id="settings-zoom-grace"
+                  fullWidth
+                  className="mono tabular-nums"
+                  type="number"
+                  min={5}
+                  max={300}
+                  value={settings.zoomGraceSeconds}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      zoomGraceSeconds: Math.max(5, Number(e.target.value) || 30),
+                    })
+                  }
+                />
+              </div>
             </div>
           </section>
 
           {showMacPermissions && (
-          <section className="card stack">
-            <h2 className="card-title">{isJa ? "macOS の権限" : "macOS Permissions"}</h2>
-            <div className="row">
-              <button className="btn btn-sm btn-primary" onClick={onRequestMicPermission}>
-                <Mic size={13} />
-                {isJa ? "マイクを許可" : "Allow Microphone"}
-              </button>
-              <button className="btn btn-sm" onClick={() => onOpenPrivacySettings("microphone")}>
-                <ExternalLink size={12} />
-                {isJa ? "マイク設定" : "Microphone Settings"}
-              </button>
-              <button className="btn btn-sm" onClick={() => onOpenPrivacySettings("audio_capture")}>
-                <ExternalLink size={12} />
-                {isJa ? "システム音声の設定" : "System Audio Settings"}
-              </button>
-              <button className="btn btn-sm" onClick={() => onOpenPrivacySettings("screen_recording")}>
-                <ExternalLink size={12} />
-                {isJa ? "画面収録の設定" : "Screen Recording Settings"}
-              </button>
-            </div>
-          </section>
+            <section className="card stack">
+              <h2 className="card-title">
+                <SymIcon name="shield" size="sm" className="sd-icon-primary" />
+                {isJa ? "macOS の権限" : "macOS Permissions"}
+              </h2>
+              <div className="row">
+                <Button
+                  styleType="filled"
+                  size="small"
+                  leftIcon={<SymIcon name="mic" size="xs" />}
+                  onClick={onRequestMicPermission}
+                >
+                  {isJa ? "マイクを許可" : "Allow Microphone"}
+                </Button>
+                <Button
+                  styleType="outlined"
+                  size="small"
+                  leftIcon={<SymIcon name="external-link" size="xs" />}
+                  onClick={() => onOpenPrivacySettings("microphone")}
+                >
+                  {isJa ? "マイク設定" : "Microphone Settings"}
+                </Button>
+                <Button
+                  styleType="outlined"
+                  size="small"
+                  leftIcon={<SymIcon name="external-link" size="xs" />}
+                  onClick={() => onOpenPrivacySettings("audio_capture")}
+                >
+                  {isJa ? "システム音声の設定" : "System Audio Settings"}
+                </Button>
+                <Button
+                  styleType="outlined"
+                  size="small"
+                  leftIcon={<SymIcon name="external-link" size="xs" />}
+                  onClick={() => onOpenPrivacySettings("screen_recording")}
+                >
+                  {isJa ? "画面収録の設定" : "Screen Recording Settings"}
+                </Button>
+              </div>
+            </section>
           )}
         </div>
       )}
 
-      {/* Tab 2: AI & Models (Separated by Purpose, no "All" tab) */}
+      {/* Tab 2: AI & Models */}
       {tab === "models" && (
         <div className="stack">
           <section className="card stack">
@@ -236,72 +277,49 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           <section className="card stack">
             <h2 className="card-title">
-              <Cpu size={16} aria-hidden="true" />
+              <SymIcon name="cpu" size="sm" className="sd-icon-primary" />
               {t.settings.modelsTitle}
             </h2>
-            <div className="grid-2">
-              <div>
-                <label htmlFor="settings-default-asr-model" className="muted" style={{ display: "block", marginBottom: 4 }}>
-                  {t.settings.defaultAsrModelLabel}
-                </label>
-                <select
-                  id="settings-default-asr-model"
-                  className="select"
-                  value={
-                    settings.defaultAsrModel === "cohere-transcribe-2.0-nano"
-                      ? "cohere-transcribe-2.0-nano"
-                      : "cohere-transcribe-2.0"
-                  }
-                  onChange={(e) => onUpdateSettings({ defaultAsrModel: e.target.value })}
-                >
-                  <option value="cohere-transcribe-2.0">{t.settings.cohere2bOption}</option>
-                  <option value="cohere-transcribe-2.0-nano">{t.settings.cohereNanoOption}</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="settings-asr-target" className="muted" style={{ display: "block", marginBottom: 4 }}>
-                  {t.settings.asrTargetLabel}
-                </label>
-                <select
-                  id="settings-asr-target"
-                  className="select"
-                  value={settings.asrTarget}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      asrTarget: e.target.value as LocalSettingsState["asrTarget"],
-                    })
-                  }
-                >
-                  <option value="local">{isJa ? "この PC" : "This PC"}</option>
-                  <option value="server_preferred">{isJa ? "サーバー優先" : "Server preferred"}</option>
-                  <option value="server_only">{isJa ? "サーバーのみ" : "Server only"}</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="settings-summary-target" className="muted" style={{ display: "block", marginBottom: 4 }}>
-                  {t.settings.summaryTargetLabel}
-                </label>
-                <select
-                  id="settings-summary-target"
-                  className="select"
-                  value={settings.summaryTarget}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      summaryTarget: e.target.value as LocalSettingsState["summaryTarget"],
-                    })
-                  }
-                >
-                  <option value="local">{isJa ? "この PC" : "This PC"}</option>
-                  <option value="server_preferred">{isJa ? "サーバー優先" : "Server preferred"}</option>
-                  <option value="server_only">{isJa ? "サーバーのみ" : "Server only"}</option>
-                </select>
-              </div>
+            <div className="grid-3">
+              <SerendieSelect
+                id="settings-default-asr-model"
+                label={t.settings.defaultAsrModelLabel}
+                items={asrModelOptions}
+                value={
+                  settings.defaultAsrModel === "cohere-transcribe-2.0-nano"
+                    ? "cohere-transcribe-2.0-nano"
+                    : "cohere-transcribe-2.0"
+                }
+                onChange={(val) => onUpdateSettings({ defaultAsrModel: val })}
+              />
+              <SerendieSelect
+                id="settings-asr-target"
+                label={t.settings.asrTargetLabel}
+                items={executionTargetOptions}
+                value={settings.asrTarget}
+                onChange={(val) =>
+                  onUpdateSettings({
+                    asrTarget: val as LocalSettingsState["asrTarget"],
+                  })
+                }
+              />
+              <SerendieSelect
+                id="settings-summary-target"
+                label={t.settings.summaryTargetLabel}
+                items={executionTargetOptions}
+                value={settings.summaryTarget}
+                onChange={(val) =>
+                  onUpdateSettings({
+                    summaryTarget: val as LocalSettingsState["summaryTarget"],
+                  })
+                }
+              />
             </div>
           </section>
 
           <section className="card stack">
             <h2 className="card-title">
-              <Sparkles size={16} aria-hidden="true" />
+              <SymIcon name="star" size="sm" className="sd-icon-primary" />
               {t.summaryEngine.title}
             </h2>
             <SummaryEngineCard
@@ -314,7 +332,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </section>
 
           <section className="card stack">
-            <h2 className="card-title">{isJa ? "モデル" : "Models"}</h2>
+            <h2 className="card-title">
+              <SymIcon name="download" size="sm" className="sd-icon-primary" />
+              {isJa ? "モデル" : "Models"}
+            </h2>
             <ModelDownloaderPanel
               locale={locale}
               models={models}
@@ -337,27 +358,28 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div className="grid-2">
           <section className="card stack">
             <h2 className="card-title">
-              <Cloud size={16} />
+              <SymIcon name="cloud" size="sm" className="sd-icon-primary" />
               {t.settings.googleTitle}
             </h2>
             <div className="row">
-              <span className="status-pill">{isJa ? "準備中" : "Coming soon"}</span>
+              <StatusBadge tone="neutral">{isJa ? "準備中" : "Coming soon"}</StatusBadge>
             </div>
           </section>
 
           <section className="card stack">
             <h2 className="card-title">
-              <Server size={16} />
+              <SymIcon name="server" size="sm" className="sd-icon-primary" />
               {t.settings.serverTitle}
             </h2>
-            <input
-              className="input mono"
+            <TextField
+              fullWidth
+              className="mono"
               value={settings.serverUrl}
               onChange={(e) => onUpdateSettings({ serverUrl: e.target.value })}
               placeholder="https://lectra.home.lan:8765"
             />
             <div className="row">
-              <span className="status-pill">{isJa ? "準備中" : "Coming soon"}</span>
+              <StatusBadge tone="neutral">{isJa ? "準備中" : "Coming soon"}</StatusBadge>
             </div>
           </section>
         </div>
@@ -366,41 +388,46 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {/* Tab 4: Storage & Setup */}
       {tab === "storage" && (
         <div className="stack">
-        <StorageLocationsCard locale={locale} />
-        <section className="card stack">
-          <h2 className="card-title">
-            <HardDrive size={16} />
-            {t.settings.privacyTitle}
-          </h2>
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <div>
-              <label htmlFor="settings-retention-days" style={{ fontWeight: 500, display: "block" }}>
+          <StorageLocationsCard locale={locale} />
+          <section className="card stack">
+            <h2 className="card-title">
+              <SymIcon name="hard-drive" size="sm" className="sd-icon-primary" />
+              {t.settings.privacyTitle}
+            </h2>
+            <div className="row-between">
+              <label htmlFor="settings-retention-days" className="section-label">
                 {isJa ? "音声の保持期間（日）" : "Audio retention (days)"}
               </label>
+              <div className="sd-field-number">
+                <TextField
+                  id="settings-retention-days"
+                  fullWidth
+                  className="mono tabular-nums"
+                  type="number"
+                  min={7}
+                  max={3650}
+                  value={settings.retentionDays}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      retentionDays: Math.max(7, Number(e.target.value) || 365),
+                    })
+                  }
+                />
+              </div>
             </div>
-            <input
-              id="settings-retention-days"
-              className="input mono"
-              type="number"
-              style={{ width: 96 }}
-              min={7}
-              max={3650}
-              value={settings.retentionDays}
-              onChange={(e) =>
-                onUpdateSettings({ retentionDays: Math.max(7, Number(e.target.value) || 365) })
-              }
-            />
-          </div>
-          <div className="row" style={{ justifyContent: "space-between", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
-            <div>
-              <div style={{ fontWeight: 500 }}>{isJa ? "初期設定" : "Setup"}</div>
+            <Divider color="light" />
+            <div className="row-between">
+              <div className="section-label">{isJa ? "初期設定" : "Setup"}</div>
+              <Button
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name="refresh" size="xs" />}
+                onClick={onOpenOnboarding}
+              >
+                {isJa ? "やり直す" : "Run Again"}
+              </Button>
             </div>
-            <button className="btn btn-sm" onClick={onOpenOnboarding}>
-              <Wand2 size={13} />
-              {isJa ? "やり直す" : "Run Again"}
-            </button>
-          </div>
-        </section>
+          </section>
         </div>
       )}
     </div>
