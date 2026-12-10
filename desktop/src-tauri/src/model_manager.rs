@@ -649,8 +649,16 @@ pub fn system_tool(name: &str) -> String {
             }
         }
     }
-    if cfg!(windows) && !name.ends_with(".exe") {
-        return format!("{}.exe", name);
+    if cfg!(windows) {
+        let exe = if name.ends_with(".exe") { name.to_string() } else { format!("{}.exe", name) };
+        // Prefer the OS copy (curl.exe / tar.exe ship in System32 since Windows 10 1803) so a
+        // different build earlier on PATH (e.g. Git for Windows' curl) is never picked up.
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let p = Path::new(&root).join("System32").join(&exe);
+        if p.is_file() {
+            return p.to_string_lossy().into_owned();
+        }
+        return exe;
     }
     name.to_string()
 }
@@ -873,7 +881,15 @@ impl CurlBody {
     fn spawn(cfg: &HttpDownloader, url: &str) -> Result<Self, String> {
         let program = cfg.curl_program.as_str();
         let connect_timeout = cfg.connect_timeout;
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        // No console window for curl: a GUI app has no console to share, and spawning a console
+        // program without one either flashes a window or fails with 0xc0000142.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let mut child = command
             .args([
                 "--speed-limit",
                 &cfg.min_speed_bytes_per_sec.max(1).to_string(),

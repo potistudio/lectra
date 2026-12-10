@@ -377,6 +377,12 @@ impl WorkerBridge {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
+        // No console window for uv/python (see the curl spawn in model_manager.rs).
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
         let mut child = cmd.spawn().map_err(|e| {
             let msg = format!("failed to start '{}': {}", self.config.program, e);
             self.state = WorkerState::Unavailable;
