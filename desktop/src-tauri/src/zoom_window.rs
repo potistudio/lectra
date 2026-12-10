@@ -289,6 +289,15 @@ pub const ZOOM_EXE_WINDOWS: &str = "zoom.exe";
 /// Window class of the Zoom meeting window on Windows (present only while in a meeting).
 pub const ZOOM_MEETING_WINDOW_CLASS: &str = "ZPContentViewWndClass";
 
+/// Meeting window class used by current Zoom Workplace builds (title "Zoom ミーティング").
+pub const ZOOM_MEETING_TAB_WINDOW_CLASS: &str = "ConfMultiTabContentWndClass";
+
+fn is_meeting_window_class(class: &str) -> bool {
+    [ZOOM_MEETING_WINDOW_CLASS, ZOOM_MEETING_TAB_WINDOW_CLASS]
+        .iter()
+        .any(|c| class.eq_ignore_ascii_case(c))
+}
+
 /// The root `Zoom.exe` process: the one whose parent is not itself a `Zoom.exe`. Capturing its
 /// process tree covers every Zoom helper process that renders meeting audio. Lowest PID wins
 /// when several independent roots exist (deterministic).
@@ -309,7 +318,7 @@ pub fn windows_window_title(title: &str, class: &str) -> String {
         title.to_string()
     } else if is_prejoin_window(class) {
         class.to_string()
-    } else if !class.eq_ignore_ascii_case(ZOOM_MEETING_WINDOW_CLASS) {
+    } else if !is_meeting_window_class(class) {
         String::new()
     } else if classify_zoom_window_title(title).is_none() {
         "Zoom Meeting".to_string()
@@ -681,6 +690,21 @@ mod tests {
             "win32_windows",
         );
         assert!(s.zoom_running && s.in_meeting);
+    }
+
+    #[test]
+    fn current_zoom_meeting_tab_window_counts_as_meeting() {
+        // Visible Zoom windows observed in a live meeting on Zoom Workplace (Windows, 2026-12).
+        let titles = [
+            windows_window_title("ZPToolBarParentWnd", "ZPToolBarParentWndClass"),
+            windows_window_title("Zoom ミーティング", ZOOM_MEETING_TAB_WINDOW_CLASS),
+            windows_window_title("", "zoom_acc_notify_wnd"),
+            windows_window_title("Zoom Workplace", "ZPPTMainFrmWndClassEx"),
+        ];
+        let windows: Vec<_> = titles.iter().map(|t| w("zoom", Some(t))).collect();
+        let s = summarize_zoom_windows(&windows, &[], Some(true), "win32_windows");
+        assert!(s.zoom_running && s.in_meeting);
+        assert_eq!(s.suggested_title.as_deref(), Some("Zoom ミーティング"));
     }
 
     #[test]
