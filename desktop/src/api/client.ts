@@ -523,11 +523,11 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     zoomAutoFillTitle: raw.zoom_auto_fill_title !== undefined ? Boolean(raw.zoom_auto_fill_title) : true,
     zoomAutoStart: Boolean(raw.zoom_auto_start ?? false),
     zoomGraceSeconds: Math.max(5, Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000)),
-    captureMic: Boolean(raw.capture_mic ?? false),
+    captureMic: Boolean(raw.microphone_enabled ?? false),
     defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
     defaultLlmModel: String(raw.llm_model_id ?? "qwen3.5:9b"),
     asrTarget: (raw.asr_execution_target as LocalSettingsState["asrTarget"]) ?? "local",
-    summaryTarget: (raw.summary_execution_target as LocalSettingsState["summaryTarget"]) ?? "local",
+    summaryTarget: (raw.summarize_execution_target as LocalSettingsState["summaryTarget"]) ?? "local",
     googleConnected: false,
     serverConnected: false,
     serverUrl: String(raw.server_url ?? ""),
@@ -552,7 +552,8 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     asr_model_id: s.defaultAsrModel,
     llm_model_id: s.defaultLlmModel,
     asr_execution_target: s.asrTarget,
-    summary_execution_target: s.summaryTarget,
+    microphone_enabled: s.captureMic,
+    summarize_execution_target: s.summaryTarget,
     server_url: s.serverUrl.trim() ? s.serverUrl.trim() : null,
     retention_days: s.retentionDays,
   };
@@ -708,10 +709,10 @@ export const desktopApi = {
       return {
         session_id: report.session_id ?? sessionId,
         mode,
-        residual_copies: Array.isArray(report.external_residual_targets)
-          ? report.external_residual_targets
+        residual_copies: Array.isArray(report.synced_destinations)
+          ? report.synced_destinations
           : [],
-        notice: report.notice ?? "削除しました。",
+        notice: (report.residual_notices as string[]).join(" "),
       };
     }
     demoSessions = demoSessions.filter((s) => s.session_id !== sessionId);

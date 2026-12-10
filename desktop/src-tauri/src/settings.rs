@@ -95,6 +95,9 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
     if !(5_000..=120_000).contains(&settings.chunk_duration_ms) {
         return Err(StorageError::Invalid("chunk_duration_ms must be 5000..=120000".into()));
     }
+    if !(7..=3650).contains(&settings.retention_days) {
+        return Err(StorageError::Invalid("retention_days must be 7..=3650".into()));
+    }
     if let Some(url) = &settings.server_url {
         let lower = url.to_ascii_lowercase();
         if !(lower.starts_with("http://") || lower.starts_with("https://")) {
@@ -206,6 +209,20 @@ mod tests {
         assert_eq!(s.cloud_model_id, None);
         assert!(s.zoom_auto_fill_title);
         assert!(!s.zoom_auto_start, "auto start must be off by default (SPEC-01 §3.1)");
+        assert_eq!(s.retention_days, 365);
+    }
+
+    #[test]
+    fn retention_days_round_trips_and_is_range_checked() {
+        let dir = tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+        let mut s = AppSettings::default();
+        s.retention_days = 30;
+        save_app_settings(&store, &s).unwrap();
+        assert_eq!(load_app_settings(&store).unwrap().retention_days, 30);
+
+        s.retention_days = 0;
+        assert!(save_app_settings(&store, &s).is_err());
     }
 
     #[test]

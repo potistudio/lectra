@@ -335,6 +335,8 @@ pub struct AppSettings {
     pub zoom_auto_fill_title: bool,
     /// Start recording automatically when a Zoom meeting is detected (off by default).
     pub zoom_auto_start: bool,
+    /// Retention period in days chosen by the user (SPEC-01 §11). Stored only; not yet enforced.
+    pub retention_days: i64,
 }
 
 impl Default for AppSettings {
@@ -360,6 +362,7 @@ impl Default for AppSettings {
             cloud_model_id: None,
             zoom_auto_fill_title: true,
             zoom_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF
+            retention_days: 365,
         }
     }
 }
