@@ -15,6 +15,7 @@ pub mod settings;
 pub mod storage;
 pub mod sync_outbox;
 pub mod worker_bridge;
+pub mod secrets;
 pub mod storage_location;
 pub mod zoom_auto;
 pub mod zoom_window;
@@ -166,6 +167,10 @@ pub fn run() {
             commands::transcribe_session,
             commands::list_summaries,
             commands::create_local_summary,
+            commands::get_ollama_status,
+            commands::list_cloud_api_keys,
+            commands::set_cloud_api_key,
+            commands::delete_cloud_api_key,
             commands::search_fulltext,
             commands::list_jobs,
             commands::enqueue_local_job,

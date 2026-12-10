@@ -37,7 +37,7 @@ use crate::recorder::RecordingController;
 use crate::settings;
 use crate::storage::LocalStore;
 use crate::sync_outbox::{self, OutboxEntry};
-use crate::worker_bridge::{WorkerBridge, WorkerConfig, WorkerHealth, WorkerStatus};
+use crate::worker_bridge::{SummaryTarget, WorkerBridge, WorkerConfig, WorkerHealth, WorkerStatus};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -100,6 +100,21 @@ pub struct SummaryOutcome {
     /// True when the worker/LLM was unavailable and the local extractive fallback was used.
     pub used_fallback: bool,
     pub fallback_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OllamaStatus {
+    pub reachable: bool,
+    pub base_url: String,
+    /// Model tags in the local Ollama store.
+    pub models: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloudKeyStatus {
+    pub provider: String,
+    pub configured: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -621,8 +636,50 @@ impl AppState {
 
     // ------------------------------------------------------------------ summaries
 
-    /// Summarize the current revision locally. Tries the isolated worker when `use_worker`,
-    /// and always falls back to the built-in extractive summarizer so offline use never fails.
+    /// The summarizer chosen in settings. A cloud engine is refused here, before any key is read,
+    /// unless this session allows cloud AI (Default Deny).
+    fn summary_target(&self, policy: &SessionPolicy) -> Result<SummaryTarget, String> {
+        let settings = self.get_app_settings()?;
+        match settings.summary_engine.as_str() {
+            "cloud" => {
+                let provider = settings
+                    .cloud_provider
+                    .clone()
+                    .ok_or_else(|| "クラウド API のプロバイダが設定されていません".to_string())?;
+                let model = settings
+                    .cloud_model_id
+                    .clone()
+                    .filter(|m| !m.trim().is_empty())
+                    .ok_or_else(|| "クラウド API のモデル ID が設定されていません".to_string())?;
+                crate::policy::assert_allowed(policy, crate::policy::PolicyAction::CloudAi).map_err(|_| {
+                    "このセッションはクラウド AI への送信が許可されていません。「ポリシー」タブで許可してから要約してください。".to_string()
+                })?;
+                let key = crate::secrets::get_api_key(&provider)?
+                    .ok_or_else(|| format!("{provider} の API キーが登録されていません（設定 → 要約）"))?;
+                Ok(SummaryTarget { provider, model_id: Some(model), ollama_url: None, api_key: Some(key) })
+            }
+            "ollama" => {
+                let tag = self
+                    .models
+                    .list()
+                    .into_iter()
+                    .find(|m| m.model_id == settings.llm_model_id)
+                    .and_then(|m| m.ollama_tag)
+                    .unwrap_or_else(|| settings.llm_model_id.clone());
+                Ok(SummaryTarget {
+                    provider: "ollama".into(),
+                    model_id: Some(tag),
+                    ollama_url: Some(self.models.ollama_base_url()),
+                    api_key: None,
+                })
+            }
+            _ => Ok(SummaryTarget::extractive()),
+        }
+    }
+
+    /// Summarize the current revision with the engine chosen in settings. When the LLM (Ollama /
+    /// cloud) fails, the built-in extractive summary is saved instead and reported as a fallback,
+    /// so offline use never ends with nothing. A session without cloud permission is an error.
     pub fn create_local_summary(&self, session_id: &str, template_id: &str, use_worker: bool) -> Result<SummaryOutcome, String> {
         let (revision, policy) = {
             let store = lock(&self.store);
@@ -634,16 +691,19 @@ impl AppState {
             (store.get_transcript_revision(&rev_id).map_err(err)?, session.policy)
         };
 
+        let target = self.summary_target(&policy)?;
         let mut fallback_reason = None;
         let mut summary = None;
-        if use_worker {
-            let attempt = lock(&self.worker).summarize(&revision, template_id, &policy, false);
+        if target.provider == SummaryTarget::EXTRACTIVE {
+            // Chosen explicitly: the extractive summary is the result, not a fallback.
+        } else if use_worker {
+            let attempt = lock(&self.worker).summarize(&revision, template_id, &policy, &target);
             match attempt {
                 Ok(s) => {
                     let store = lock(&self.store);
                     match store.verify_summary_citations(&s) {
                         Ok(()) => summary = Some(s),
-                        Err(e) => fallback_reason = Some(format!("worker summary rejected: {}", err(e))),
+                        Err(e) => fallback_reason = Some(format!("summary rejected: {}", err(e))),
                     }
                 }
                 Err(e) => fallback_reason = Some(err(e)),
@@ -651,13 +711,23 @@ impl AppState {
         } else {
             fallback_reason = Some("worker not requested".into());
         }
-        let used_fallback = summary.is_none();
+        let used_fallback = summary.is_none() && fallback_reason.is_some();
         let summary = summary.unwrap_or_else(|| extractive_summary(&revision, template_id));
 
         let store = lock(&self.store);
         store.verify_summary_citations(&summary).map_err(err)?;
         store.save_summary(&summary).map_err(err)?;
         Ok(SummaryOutcome { summary, used_fallback, fallback_reason: if used_fallback { fallback_reason } else { None } })
+    }
+
+    // ------------------------------------------------------------------ summary engines
+
+    pub fn ollama_status(&self) -> OllamaStatus {
+        let base_url = self.models.ollama_base_url();
+        match self.models.ollama_models(std::time::Duration::from_secs(2)) {
+            Ok(models) => OllamaStatus { reachable: true, base_url, models, error: None },
+            Err(e) => OllamaStatus { reachable: false, base_url, models: Vec::new(), error: Some(err(e)) },
+        }
     }
 
     // ------------------------------------------------------------------ export
@@ -1057,6 +1127,33 @@ pub async fn list_summaries(app: AppHandle, session_id: String) -> Result<Vec<Su
 #[tauri::command]
 pub async fn create_local_summary(app: AppHandle, session_id: String, template_id: Option<String>, use_worker: Option<bool>) -> Result<SummaryOutcome, String> {
     blocking(app, move |s| s.create_local_summary(&session_id, template_id.as_deref().unwrap_or("lecture_summary"), use_worker.unwrap_or(true))).await
+}
+
+#[tauri::command]
+pub async fn get_ollama_status(app: AppHandle) -> Result<OllamaStatus, String> {
+    blocking(app, |s| Ok(s.ollama_status())).await
+}
+
+#[tauri::command]
+pub async fn list_cloud_api_keys() -> Result<Vec<CloudKeyStatus>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::settings::CLOUD_PROVIDERS
+            .iter()
+            .map(|p| CloudKeyStatus { provider: (*p).into(), configured: crate::secrets::has_api_key(p) })
+            .collect()
+    })
+    .await
+    .map_err(err)
+}
+
+#[tauri::command]
+pub async fn set_cloud_api_key(provider: String, key: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::secrets::set_api_key(&provider, &key)).await.map_err(err)?
+}
+
+#[tauri::command]
+pub async fn delete_cloud_api_key(provider: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::secrets::delete_api_key(&provider)).await.map_err(err)?
 }
 
 #[tauri::command]

@@ -124,6 +124,9 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
             return Err(StorageError::Invalid(format!("cloud_provider must be one of {}", CLOUD_PROVIDERS.join(", "))));
         }
     }
+    if !SUMMARY_ENGINES.contains(&settings.summary_engine.as_str()) {
+        return Err(StorageError::Invalid(format!("summary_engine must be one of {}", SUMMARY_ENGINES.join(", "))));
+    }
     validate_model_id("llm_model_id", Some(&settings.llm_model_id), false)?;
     validate_model_id("cloud_model_id", settings.cloud_model_id.as_ref(), true)?;
     Ok(())
@@ -131,6 +134,7 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
 
 pub const AI_PROFILES: &[&str] = &["local_standard", "local_light", "cloud_api", "recording_only", "custom"];
 pub const CLOUD_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "openrouter"];
+pub const SUMMARY_ENGINES: &[&str] = &["ollama", "cloud", "extractive"];
 
 /// Model ids are short identifiers (Ollama tags, provider model names), never secrets.
 fn validate_model_id(field: &str, value: Option<&String>, optional: bool) -> StorageResult<()> {
@@ -286,6 +290,8 @@ mod tests {
             save_app_settings(&store, &x).is_err()
         };
         assert!(bad(&|x| x.ai_profile = "turbo".into()));
+        assert!(bad(&|x| x.summary_engine = "magic".into()));
+        assert!(!bad(&|x| x.summary_engine = "cloud".into()));
         assert!(bad(&|x| x.cloud_provider = Some("evilcorp".into())));
         assert!(bad(&|x| x.llm_model_id = "".into()));
         assert!(bad(&|x| x.llm_model_id = "qwen3 8b; rm -rf".into()));

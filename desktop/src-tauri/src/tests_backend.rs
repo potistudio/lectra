@@ -779,7 +779,7 @@ fn metadata_policy_updates_and_soft_hard_delete() {
 /// Runs against `desktop/worker/.venv` when it exists (`uv sync --extra dev`); skipped otherwise.
 #[test]
 fn real_python_worker_schema_compatibility() {
-    use crate::worker_bridge::WorkerBridge;
+    use crate::worker_bridge::{SummaryTarget, WorkerBridge};
     let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
     let python = if cfg!(windows) {
         worker_dir.join(".venv/Scripts/python.exe")
@@ -821,11 +821,16 @@ fn real_python_worker_schema_compatibility() {
         })
         .collect();
     let rev = simulated_asr_revision(&sid, &chunks);
-    let summary = w.summarize(&rev, "lecture_summary", &SessionPolicy::default(), false).unwrap();
+    let summary = w.summarize(&rev, "lecture_summary", &SessionPolicy::default(), &SummaryTarget::extractive()).unwrap();
     assert_eq!(summary.revision_id, rev.revision_id);
     assert!(!summary.citations.is_empty());
     assert!(matches!(
-        w.summarize(&rev, "lecture_summary", &SessionPolicy::default(), true),
+        w.summarize(
+            &rev,
+            "lecture_summary",
+            &SessionPolicy::default(),
+            &SummaryTarget { provider: "openai".into(), model_id: Some("m".into()), ollama_url: None, api_key: Some("k".into()) },
+        ),
         Err(crate::worker_bridge::WorkerError::PolicyDenied(_))
     ));
     let emb = w.embed(&["技術".to_string(), "ガバナンス".to_string()]).unwrap();

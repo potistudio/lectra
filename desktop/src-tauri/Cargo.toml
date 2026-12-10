@@ -17,6 +17,8 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 cpal = "0.15"
 hex = "0.4"
+# OS secure store for cloud API keys (macOS Keychain / Windows Credential Manager).
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
 rfd = "0.15"
 rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
 serde = { version = "1", features = ["derive"] }

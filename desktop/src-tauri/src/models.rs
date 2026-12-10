@@ -331,6 +331,9 @@ pub struct AppSettings {
     /// secure store, never here.
     pub cloud_provider: Option<String>,
     pub cloud_model_id: Option<String>,
+    /// Summarizer: `ollama` (local LLM) | `cloud` (`cloud_provider`, per-session permission
+    /// required) | `extractive` (built-in, no LLM).
+    pub summary_engine: String,
     /// Fill the session title from the detected Zoom meeting window title.
     pub zoom_auto_fill_title: bool,
     /// Start recording automatically when a Zoom meeting is detected (off by default).
@@ -360,6 +363,7 @@ impl Default for AppSettings {
             ai_profile: "local_standard".into(),
             cloud_provider: None,
             cloud_model_id: None,
+            summary_engine: "ollama".into(),
             zoom_auto_fill_title: true,
             zoom_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF
             retention_days: 365,

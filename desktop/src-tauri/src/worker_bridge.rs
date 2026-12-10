@@ -301,6 +301,31 @@ pub struct EmbedOutput {
     pub vectors: Vec<Vec<f32>>,
 }
 
+const LLM_SUMMARY_TIMEOUT_MS: u64 = 30 * 60 * 1000;
+
+/// Which summarizer the worker runs. `api_key` is only ever sent over the worker's stdin pipe;
+/// it has no `Debug` impl so it cannot end up in a log line.
+#[derive(Clone)]
+pub struct SummaryTarget {
+    /// `local-extractive` | `ollama` | `openai` | `anthropic` | `gemini` | `openrouter`.
+    pub provider: String,
+    pub model_id: Option<String>,
+    pub ollama_url: Option<String>,
+    pub api_key: Option<String>,
+}
+
+impl SummaryTarget {
+    pub const EXTRACTIVE: &'static str = "local-extractive";
+
+    pub fn extractive() -> Self {
+        Self { provider: Self::EXTRACTIVE.into(), model_id: None, ollama_url: None, api_key: None }
+    }
+
+    pub fn is_cloud(&self) -> bool {
+        crate::settings::CLOUD_PROVIDERS.contains(&self.provider.as_str())
+    }
+}
+
 impl WorkerBridge {
     pub fn new(config: WorkerConfig) -> Self {
         Self {
@@ -454,12 +479,16 @@ impl WorkerBridge {
 
     /// Send one JSON-lines request and wait for the matching response.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, WorkerError> {
+        let timeout = Duration::from_millis(self.config.request_timeout_ms);
+        self.call_with_timeout(method, params, timeout)
+    }
+
+    fn call_with_timeout(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, WorkerError> {
         self.ensure_started()?;
         let id = format!("req-{}", self.next_id);
         self.next_id += 1;
         let line = serde_json::to_string(&json!({"id": id, "method": method, "params": params}))
             .map_err(|e| WorkerError::Protocol(e.to_string()))?;
-        let timeout = Duration::from_millis(self.config.request_timeout_ms);
 
         let write_res = {
             let p = self.proc.as_mut().expect("worker running after ensure_started");
@@ -551,18 +580,34 @@ impl WorkerBridge {
         revision: &TranscriptRevision,
         template_id: &str,
         policy: &SessionPolicy,
-        is_cloud_provider: bool,
+        target: &SummaryTarget,
     ) -> Result<Summary, WorkerError> {
-        let mut v = self.call(
-            "summarize",
-            json!({
-                "session_id": revision.session_id,
-                "revision": revision,
-                "template_id": template_id,
-                "policy": policy,
-                "is_cloud_provider": is_cloud_provider,
-            }),
-        )?;
+        let mut params = json!({
+            "session_id": revision.session_id,
+            "revision": revision,
+            "template_id": template_id,
+            "policy": policy,
+            "provider": target.provider,
+            "is_cloud_provider": target.is_cloud(),
+        });
+        if let Some(o) = params.as_object_mut() {
+            if let Some(m) = &target.model_id {
+                o.insert("model_id".into(), json!(m));
+            }
+            if let Some(u) = &target.ollama_url {
+                o.insert("ollama_url".into(), json!(u));
+            }
+            if let Some(k) = &target.api_key {
+                o.insert("api_key".into(), json!(k));
+            }
+        }
+        // A local LLM on a long lecture takes minutes (several parts plus a merge pass).
+        let timeout = if target.provider == SummaryTarget::EXTRACTIVE {
+            Duration::from_millis(self.config.request_timeout_ms)
+        } else {
+            Duration::from_millis(self.config.request_timeout_ms.max(LLM_SUMMARY_TIMEOUT_MS))
+        };
+        let mut v = self.call_with_timeout("summarize", params, timeout)?;
         if let Some(o) = v.as_object_mut() {
             o.remove("__meta");
         }
