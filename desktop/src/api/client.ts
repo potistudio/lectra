@@ -1352,6 +1352,10 @@ export const desktopApi = {
                 if (!item || (item.state !== "downloading" && item.state !== "verifying")) {
                   window.clearInterval(poll);
                   activeDownloadTimers.delete(modelId);
+                  // A download that fails in the background must be visible, not silent.
+                  if (item?.state === "failed") {
+                    onError(`${modelId}: ${item.error ?? "download failed"}`);
+                  }
                 }
               })
               .catch(() => {

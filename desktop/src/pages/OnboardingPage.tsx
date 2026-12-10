@@ -138,7 +138,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   }, [profileTouched, recommendedAsrModelId, settings.aiProfile, settings.defaultAsrModel, onUpdateSettings]);
 
   const steps = [
-    { id: 1 as const, label: t.onboarding.step1 },
+    { id: 1 as const, label: precheck.is_macos ? t.onboarding.step1 : t.onboarding.step1NoPermissions },
     { id: 2 as const, label: t.onboarding.step2 },
     { id: 3 as const, label: t.onboarding.step3 },
     { id: 4 as const, label: t.onboarding.step4 },
@@ -248,7 +248,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           <div className="row" style={{ justifyContent: "space-between" }}>
             <h3 className="card-title">
               <Cpu size={16} />
-              {isJa ? "環境・権限チェック" : "System & Permissions"}
+              {precheck.is_macos ? t.onboarding.envCheckTitle : t.onboarding.envCheckTitleNoPermissions}
             </h3>
             <button className="btn btn-sm" onClick={onRefreshPrecheck}>
               <RefreshCw size={13} />
