@@ -293,7 +293,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
               <div className="row">
                 <h2 className="page-heading">{session.title}</h2>
                 <IconButton
-                  shape="circle"
+                  shape="rectangle"
                   styleType="ghost"
                   size="small"
                   icon={<SymIcon name="edit" size="xs" />}
@@ -356,7 +356,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
       <section className="card sticky-player-card" aria-label={t.detail.audioTimeline}>
         <div className="sticky-player-row">
           <IconButton
-            shape="circle"
+            shape="rectangle"
             styleType="filled"
             size="medium"
             onClick={togglePlay}

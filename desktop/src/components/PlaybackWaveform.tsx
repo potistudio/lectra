@@ -448,7 +448,7 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
         {availableZooms.length > 1 && !disabled && (
           <div className="waveform-zoom-controls" aria-label={t.detail.waveformZoom}>
             <IconButton
-              shape="circle"
+              shape="rectangle"
               styleType="ghost"
               size="small"
               disabled={!canZoomOut}
@@ -471,7 +471,7 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
               {effectiveZoom}x
             </button>
             <IconButton
-              shape="circle"
+              shape="rectangle"
               styleType="ghost"
               size="small"
               disabled={!canZoomIn}

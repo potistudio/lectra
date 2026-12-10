@@ -19,6 +19,7 @@ import {
   saveToken,
   serverApi,
 } from "./api/client";
+import { ServerBrandMark } from "./components/ServerBrandMark";
 
 type ServerPage = "dashboard" | "library" | "detail" | "jobs" | "privacy" | "settings";
 type SymbolName = React.ComponentProps<typeof SerendieSymbol>["name"];
@@ -175,15 +176,8 @@ export const App: React.FC = () => {
       <div className="shell">
         <aside className="sidebar">
           <div className="brand">
-            <div className="brand-icon">
-              <SymIcon name="server" size="sm" />
-            </div>
-            <div>
-              <div className="brand-title">Lectra Server</div>
-              <div className="muted">
-                {locale === "ja" ? "任意ホスト管理画面" : "Optional Host Console"}
-              </div>
-            </div>
+            <ServerBrandMark />
+            <div className="brand-title">Lectra Server</div>
           </div>
 
           <nav className="nav" aria-label="Server navigation">
@@ -241,7 +235,7 @@ export const App: React.FC = () => {
                 {token && (
                   <IconButton
                     type="button"
-                    shape="circle"
+                    shape="rectangle"
                     styleType="outlined"
                     size="small"
                     icon={<SymIcon name="logout" size="xs" />}
@@ -253,7 +247,7 @@ export const App: React.FC = () => {
               </form>
               <IconButton
                 type="button"
-                shape="circle"
+                shape="rectangle"
                 styleType="outlined"
                 size="small"
                 icon={<SymIcon name="refresh" size="xs" />}
@@ -270,7 +264,7 @@ export const App: React.FC = () => {
               </Button>
               <IconButton
                 type="button"
-                shape="circle"
+                shape="rectangle"
                 styleType="outlined"
                 size="small"
                 icon={<SymIcon name={theme === "light" ? "moon" : "sun"} size="xs" />}

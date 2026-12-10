@@ -215,7 +215,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     {t.library.exportSession}
                   </Button>
                   <IconButton
-                    shape="circle"
+                    shape="rectangle"
                     styleType="ghost"
                     size="small"
                     icon={<SymIcon name="edit" size="xs" />}
@@ -227,7 +227,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     aria-label={t.library.renameSession}
                   />
                   <IconButton
-                    shape="circle"
+                    shape="rectangle"
                     styleType="ghost"
                     size="small"
                     className="sd-btn-ghost-danger"
