@@ -639,7 +639,11 @@ def isolate_ipc_stdout() -> Any:
 
 
 def serve_stdio(stdin: Any = None, stdout: Any = None) -> None:
-    stdin = stdin or sys.stdin
+    if stdin is None:
+        # The protocol is UTF-8 JSON lines. Python decodes piped stdin with the locale encoding
+        # (cp932 on Japanese Windows), which corrupts non-ASCII requests.
+        sys.stdin.reconfigure(encoding="utf-8")
+        stdin = sys.stdin
     if stdout is None:
         try:
             stdout = isolate_ipc_stdout()
