@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -29,7 +29,8 @@ import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { QuantizationSelector } from "../components/QuantizationSelector";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
-import { SummaryEngineCard } from "../components/SummaryEngineCard";
+import { OllamaSetupProgress, SummaryEngineCard } from "../components/SummaryEngineCard";
+import { useOllamaSetup } from "../hooks/useOllamaSetup";
 
 interface OnboardingPageProps {
   /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
@@ -190,6 +191,25 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       activeBundleAsrModel?.selected_quantization ??
       recommendedQuant
     : recommendedQuant;
+
+  // Ollama models can only be pulled once Ollama runs: install/start it first, then pull them.
+  const bundleOllamaIds = targetBundleIds.filter((id) => id !== activeBundleAsrId);
+  const pendingOllamaIds = useRef<string[]>([]);
+  const ollamaSetup = useOllamaSetup(() => {
+    if (pendingOllamaIds.current.length > 0) onDownloadPreset(pendingOllamaIds.current);
+    pendingOllamaIds.current = [];
+  });
+  const needsOllama = bundleOllamaIds.length > 0 && ollamaSetup.status !== null && !ollamaSetup.status.running;
+  const startBundle = async () => {
+    const quants = activeBundleAsrId ? { [activeBundleAsrId]: activeBundleAsrQuant } : undefined;
+    if (needsOllama && ollamaSetup.status?.supported) {
+      if (activeBundleAsrId) onDownloadPreset([activeBundleAsrId], quants);
+      pendingOllamaIds.current = bundleOllamaIds;
+      await ollamaSetup.start();
+    } else {
+      onDownloadPreset(targetBundleIds, quants);
+    }
+  };
 
   const isRecommendedProfile = (id: AiProfile): boolean => {
     if (!recommendedAsrModelId) return id === "local_standard";
@@ -605,20 +625,15 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() =>
-                    onDownloadPreset(
-                      targetBundleIds,
-                      activeBundleAsrId ? { [activeBundleAsrId]: activeBundleAsrQuant } : undefined
-                    )
-                  }
+                  disabled={ollamaSetup.active}
+                  onClick={() => void startBundle()}
                 >
                   {isJa ? "選択セットを取得開始" : "Start Bundle Download"}
                 </button>
               </div>
+              {needsOllama && ollamaSetup.status && <OllamaSetupProgress locale={locale} setup={ollamaSetup} />}
               <div className="muted">
-                {isJa
-                  ? "※ Ollama モデル（Qwen3 / Embedding）はローカルの Ollama が起動していればそのまま取得されます。後回しにして開始することも可能です。"
-                  : "Ollama models pull directly when local Ollama is running. You can also finish now and download later."}
+                {bundleOllamaIds.length > 0 ? t.summaryEngine.bundleNoteOllama : t.summaryEngine.bundleNote}
               </div>
             </div>
           )}

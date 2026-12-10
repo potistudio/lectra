@@ -173,6 +173,25 @@ export interface OllamaStatus {
   error: string | null;
 }
 
+export type OllamaSetupState = "idle" | "downloading" | "installing" | "starting" | "done" | "failed" | "cancelled";
+
+export interface OllamaSetupStatus {
+  state: OllamaSetupState;
+  /** The Ollama app is on disk. */
+  installed: boolean;
+  /** Its local API answers. */
+  running: boolean;
+  /** This OS has an installer Lectra can run. */
+  supported: boolean;
+  version: string;
+  downloaded_bytes: number;
+  total_bytes: number;
+  error: string | null;
+}
+
+export const isOllamaSetupActive = (s: OllamaSetupStatus | null): boolean =>
+  !!s && (s.state === "downloading" || s.state === "installing" || s.state === "starting");
+
 export interface CloudKeyStatus {
   provider: CloudProvider;
   configured: boolean;
@@ -679,6 +698,16 @@ let demoModels: ModelItem[] = [
 
 const activeDownloadTimers = new Map<string, number>();
 const demoCloudKeys = new Set<CloudProvider>();
+let demoOllamaSetup: OllamaSetupStatus = {
+  state: "idle",
+  installed: false,
+  running: false,
+  supported: true,
+  version: "demo",
+  downloaded_bytes: 0,
+  total_bytes: 2_027_628_024,
+  error: null,
+};
 
 function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
   return {
@@ -988,6 +1017,23 @@ export const desktopApi = {
   async getOllamaStatus(): Promise<OllamaStatus> {
     if (isTauriRuntime()) return tauriInvoke<OllamaStatus>("get_ollama_status");
     return { reachable: false, base_url: "http://127.0.0.1:11434", models: [], error: "browser demo" };
+  },
+
+  async getOllamaSetupStatus(): Promise<OllamaSetupStatus> {
+    if (isTauriRuntime()) return tauriInvoke<OllamaSetupStatus>("get_ollama_setup_status");
+    return demoOllamaSetup;
+  },
+
+  /** Installs Ollama (pinned official installer, hash-checked) when missing, then starts it. */
+  async startOllamaSetup(): Promise<OllamaSetupStatus> {
+    if (isTauriRuntime()) return tauriInvoke<OllamaSetupStatus>("start_ollama_setup");
+    demoOllamaSetup = { ...demoOllamaSetup, state: "done", installed: true, running: true };
+    return demoOllamaSetup;
+  },
+
+  async cancelOllamaSetup(): Promise<OllamaSetupStatus> {
+    if (isTauriRuntime()) return tauriInvoke<OllamaSetupStatus>("cancel_ollama_setup");
+    return demoOllamaSetup;
   },
 
   async listCloudApiKeys(): Promise<CloudKeyStatus[]> {

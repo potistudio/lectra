@@ -62,6 +62,7 @@ pub struct AppState {
     pub models: Arc<ModelManager>,
     /// CrispASR executable install / self-test (DESIGN-crispasr §2). Own lock, like `models`.
     pub asr_runtime: Arc<AsrRuntimeManager>,
+    pub ollama_setup: Arc<crate::ollama_install::OllamaInstaller>,
     pub(crate) crispasr: CrispAsrEngine,
     /// Fixed app folder: runtimes, temporary files, `storage.json`, default models folder.
     app_dir: PathBuf,
@@ -199,12 +200,20 @@ impl AppState {
             worker.env.push(("LECTRA_MODELS_DIR".into(), models_dir.to_string_lossy().into_owned()));
         }
         let crispasr = CrispAsrEngine::new(&data_dir);
+        let models = ModelManager::new(models_dir, downloader.clone());
+        let probe = Arc::clone(&models);
+        let ollama_setup = crate::ollama_install::OllamaInstaller::new(
+            app_dir.join("tmp"),
+            downloader.clone(),
+            Arc::new(move || probe.ollama_reachable(std::time::Duration::from_millis(800))),
+        );
         Self {
             store: Arc::new(Mutex::new(store)),
             recorder: Mutex::new(recorder),
             worker: Mutex::new(WorkerBridge::new(worker)),
-            models: ModelManager::new(models_dir, downloader.clone()),
+            models,
             asr_runtime: AsrRuntimeManager::new(data_dir, downloader),
+            ollama_setup,
             crispasr,
             app_dir,
             capture: Mutex::new(None),
@@ -1153,6 +1162,22 @@ pub fn open_help_link(id: String) -> Result<(), String> {
     let mut cmd = std::process::Command::new("xdg-open");
     // explorer.exe exits non-zero even on success, so only a failed spawn is an error.
     cmd.arg(url).spawn().map(|_| ()).map_err(err)
+}
+
+#[tauri::command]
+pub async fn get_ollama_setup_status(app: AppHandle) -> Result<crate::ollama_install::OllamaSetupStatus, String> {
+    blocking(app, |s| Ok(s.ollama_setup.status())).await
+}
+
+/// Download, verify and run the pinned Ollama installer when Ollama is missing, then start it.
+#[tauri::command]
+pub async fn start_ollama_setup(app: AppHandle) -> Result<crate::ollama_install::OllamaSetupStatus, String> {
+    blocking(app, |s| s.ollama_setup.start()).await
+}
+
+#[tauri::command]
+pub async fn cancel_ollama_setup(app: AppHandle) -> Result<crate::ollama_install::OllamaSetupStatus, String> {
+    blocking(app, |s| Ok(s.ollama_setup.cancel())).await
 }
 
 #[tauri::command]

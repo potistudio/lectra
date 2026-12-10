@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Cloud, Cpu, ExternalLink, FileText, KeyRound, RefreshCw } from "lucide-react";
+import { Cloud, Cpu, Download, ExternalLink, FileText, KeyRound, RefreshCw } from "lucide-react";
 import {
   CLOUD_PROVIDERS,
   CloudKeyStatus,
@@ -12,6 +12,8 @@ import {
   desktopApi,
 } from "../api/client";
 import { Locale, getMessages } from "../i18n";
+import { useOllamaSetup } from "../hooks/useOllamaSetup";
+import { formatDownloadBytes } from "./QuantizationSelector";
 
 const PROVIDER_LABEL: Record<CloudProvider, string> = {
   openai: "OpenAI API",
@@ -48,6 +50,8 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   const [keyDraft, setKeyDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const setup = useOllamaSetup(() => void checkOllama());
 
   const checkOllama = useCallback(async () => {
     setChecking(true);
@@ -172,19 +176,25 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                   : t.ollamaNotRunning}
             </span>
             <div className="row">
-              {ollama && !ollama.reachable && (
+              {ollama && !ollama.reachable && setup.status?.supported && !setup.active && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => void setup.start()}>
+                  <Download size={12} />
+                  {setup.status.installed ? t.startOllama : t.installOllama}
+                </button>
+              )}
+              {ollama && !ollama.reachable && (setup.status?.supported === false || setup.status?.state === "failed") && (
                 <button type="button" className="btn btn-sm" onClick={() => void desktopApi.openHelpLink("ollama_download")}>
                   <ExternalLink size={12} />
                   {t.ollamaDownloadPage}
                 </button>
               )}
-              <button type="button" className="btn btn-sm" disabled={checking} onClick={() => void checkOllama()}>
+              <button type="button" className="btn btn-sm" disabled={checking || setup.active} onClick={() => void checkOllama()}>
                 <RefreshCw size={12} />
                 {t.recheck}
               </button>
             </div>
           </div>
-          {ollama && !ollama.reachable && <div className="muted">{t.ollamaInstallHint}</div>}
+          {ollama && !ollama.reachable && setup.status && <OllamaSetupProgress locale={locale} setup={setup} />}
           <div className="row" style={{ alignItems: "flex-end", gap: 10 }}>
             <div style={{ flex: 1 }}>
               <label htmlFor="summary-llm-model" className="muted" style={{ display: "block", marginBottom: 3 }}>
@@ -306,6 +316,52 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
           <span className="callout-body">{error}</span>
         </div>
       )}
+    </div>
+  );
+};
+
+/** Download / install / start progress of Ollama, or the reason it failed. */
+export const OllamaSetupProgress: React.FC<{ locale: Locale; setup: ReturnType<typeof useOllamaSetup> }> = ({
+  locale,
+  setup,
+}) => {
+  const t = getMessages(locale).summaryEngine;
+  const st = setup.status;
+  if (!st) return null;
+  const err = setup.error ?? (st.state === "failed" ? st.error : null);
+  if (err) {
+    return (
+      <div className="callout error" role="alert">
+        <span className="callout-body">{t.setupFailed.replace("{error}", err)}</span>
+      </div>
+    );
+  }
+  if (st.state === "downloading") {
+    const pct = st.total_bytes ? Math.floor((st.downloaded_bytes / st.total_bytes) * 100) : 0;
+    return (
+      <div className="stack" style={{ gap: 6 }}>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <span className="muted">
+            {t.setupDownloading
+              .replace("{done}", formatDownloadBytes(st.downloaded_bytes))
+              .replace("{total}", formatDownloadBytes(st.total_bytes))}
+          </span>
+          <button type="button" className="btn btn-sm" onClick={() => void setup.cancel()}>
+            {t.cancel}
+          </button>
+        </div>
+        <div className="progress-track">
+          <div className="progress-fill" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+    );
+  }
+  if (st.state === "installing") return <div className="muted">{t.setupInstalling}</div>;
+  if (st.state === "starting") return <div className="muted">{t.setupStarting}</div>;
+  if (!st.supported) return null;
+  return (
+    <div className="muted">
+      {st.installed ? t.setupStartHint : t.setupHint.replace("{size}", formatDownloadBytes(st.total_bytes))}
     </div>
   );
 };
