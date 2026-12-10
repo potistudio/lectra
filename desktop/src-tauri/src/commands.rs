@@ -399,6 +399,14 @@ impl AppState {
         lock(&self.recorder).state().clone()
     }
 
+    pub fn active_session_id(&self) -> Option<String> {
+        lock(&self.recorder).active_session_id().map(str::to_string)
+    }
+
+    pub fn list_courses(&self) -> Result<Vec<Course>, String> {
+        lock(&self.store).list_courses().map_err(err)
+    }
+
     pub fn import_audio_file(&self, path: &str, opts: &ImportOptions) -> Result<ImportResult, String> {
         let store = lock(&self.store);
         audio_import::import_audio_file(&store, std::path::Path::new(path), opts).map_err(err)
@@ -817,14 +825,14 @@ pub async fn start_manual_recording(
 }
 
 #[cfg(windows)]
-fn zoom_capture_source() -> Result<CaptureSource, String> {
+pub(crate) fn zoom_capture_source() -> Result<CaptureSource, String> {
     crate::zoom_window::find_zoom_pid()
         .map(|pid| CaptureSource::ProcessLoopback { pid })
         .ok_or_else(|| "Zoom が起動していません。Zoom を起動して会議に参加してから録音を開始してください / Zoom is not running; start Zoom and join the meeting first".to_string())
 }
 
 #[cfg(not(windows))]
-fn zoom_capture_source() -> Result<CaptureSource, String> {
+pub(crate) fn zoom_capture_source() -> Result<CaptureSource, String> {
     Err("Zoom 音声の取り込みはこの OS ではまだ対応していません / capturing Zoom audio is not supported on this OS yet".into())
 }
 

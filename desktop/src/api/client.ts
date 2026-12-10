@@ -30,6 +30,20 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return invoke<T>(cmd, args);
 }
 
+/** Emitted by the Rust Zoom auto-recorder (`zoom_auto.rs`). */
+export interface ZoomAutoRecordEvent {
+  kind: "started" | "paused" | "resumed" | "stopped" | "error";
+  session_id: string | null;
+  message: string | null;
+}
+
+/** Subscribe to automatic Zoom recording events. Returns an unsubscribe function. */
+export async function onZoomAutoRecord(cb: (e: ZoomAutoRecordEvent) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<ZoomAutoRecordEvent>("zoom-auto-record", (ev) => cb(ev.payload));
+}
+
 export const EXPORT_PRESETS: ExportPreset[] = [
   {
     id: "notebooklm",

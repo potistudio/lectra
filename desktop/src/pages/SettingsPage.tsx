@@ -15,6 +15,8 @@ import { Locale, getMessages } from "../i18n";
 type SettingsTab = "general" | "models" | "integrations" | "storage";
 
 interface SettingsPageProps {
+  /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
+  zoomCaptureSupported: boolean;
   /** Show the macOS privacy panes (microphone dialog, audio capture, screen recording). */
   showMacPermissions: boolean;
   locale: Locale;
@@ -51,6 +53,7 @@ interface SettingsPageProps {
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   locale,
+  zoomCaptureSupported,
   showMacPermissions,
   settings,
   models,
@@ -131,21 +134,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 onChange={() => onUpdateSettings({ zoomAutoFillTitle: !settings.zoomAutoFillTitle })}
               />
             </label>
-            <label className="toggle-row" style={{ cursor: "pointer" }}>
+            <label className="toggle-row" style={{ cursor: zoomCaptureSupported ? "pointer" : "not-allowed" }}>
               <div>
-                <div style={{ fontWeight: 500 }}>
-                  {isJa
-                    ? "Zoom 会議参加時の自動録音（許可済み会議のみ）"
-                    : "Auto-record when joining Zoom meetings"}
-                </div>
+                <div style={{ fontWeight: 500 }}>{t.zoomAuto.autoStartLabel}</div>
                 <div className="muted">
-                  {isJa
-                    ? "初期OFF。Zoom のホーム画面だけでは録音を開始しません。"
-                    : "Default OFF. Never starts while Zoom is idle on the home screen."}
+                  {zoomCaptureSupported ? t.zoomAuto.autoStartHint : t.zoomAuto.unsupportedNote}
                 </div>
               </div>
               <input
                 type="checkbox"
+                disabled={!zoomCaptureSupported}
                 checked={settings.zoomAutoStart}
                 onChange={() =>
                   onUpdateSettings({
@@ -155,19 +153,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 }
               />
             </label>
-            <label className="toggle-row" style={{ cursor: "pointer" }}>
+            <label className="toggle-row" style={{ cursor: zoomCaptureSupported ? "pointer" : "not-allowed" }}>
               <div>
-                <div style={{ fontWeight: 500 }}>
-                  {isJa ? "自分のマイク音声を別トラックで録音" : "Record own microphone on separate track"}
-                </div>
+                <div style={{ fontWeight: 500 }}>{t.zoomAuto.micTrackLabel}</div>
                 <div className="muted">
-                  {isJa
-                    ? "初期OFF。スピーカー返り音を防ぐためヘッドセット利用時推奨。"
-                    : "Default OFF. Headset recommended to prevent speaker echo."}
+                  {zoomCaptureSupported ? t.zoomAuto.micTrackHint : t.zoomAuto.unsupportedNote}
                 </div>
               </div>
               <input
                 type="checkbox"
+                disabled={!zoomCaptureSupported}
                 checked={settings.captureMic}
                 onChange={() => onUpdateSettings({ captureMic: !settings.captureMic })}
               />

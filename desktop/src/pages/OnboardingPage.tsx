@@ -32,6 +32,8 @@ import { QuantizationSelector } from "../components/QuantizationSelector";
 import { Locale, getMessages } from "../i18n";
 
 interface OnboardingPageProps {
+  /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
+  zoomCaptureSupported: boolean;
   locale: Locale;
   theme: "light" | "dark";
   precheck: EnvironmentPrecheck;
@@ -77,6 +79,7 @@ const LIGHT_BUNDLE = ["cohere-transcribe-2.0-nano", "qwen3.5:4b", "qwen3-embeddi
 
 export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   locale,
+  zoomCaptureSupported,
   theme,
   precheck,
   models,
@@ -711,21 +714,16 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 onChange={() => onUpdateSettings({ zoomAutoFillTitle: !settings.zoomAutoFillTitle })}
               />
             </label>
-            <label className="toggle-row" style={{ cursor: "pointer" }}>
+            <label className="toggle-row" style={{ cursor: zoomCaptureSupported ? "pointer" : "not-allowed" }}>
               <div>
-                <div style={{ fontWeight: 500 }}>
-                  {isJa
-                    ? "Zoom 会議参加を検知したら自動で録音を開始（既定 OFF）"
-                    : "Auto-start recording when Zoom meeting joins (Default OFF)"}
-                </div>
+                <div style={{ fontWeight: 500 }}>{t.zoomAuto.autoStartLabel}</div>
                 <div className="muted">
-                  {isJa
-                    ? "Zoom のホーム画面だけでは開始せず、会議ウィンドウを検知した時のみ動作します。"
-                    : "Never starts on the Zoom lobby window; only triggers on active meetings."}
+                  {zoomCaptureSupported ? t.zoomAuto.autoStartHint : t.zoomAuto.unsupportedNote}
                 </div>
               </div>
               <input
                 type="checkbox"
+                disabled={!zoomCaptureSupported}
                 checked={settings.zoomAutoStart}
                 onChange={() =>
                   onUpdateSettings({
@@ -735,21 +733,16 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 }
               />
             </label>
-            <label className="toggle-row" style={{ cursor: "pointer" }}>
+            <label className="toggle-row" style={{ cursor: zoomCaptureSupported ? "pointer" : "not-allowed" }}>
               <div>
-                <div style={{ fontWeight: 500 }}>
-                  {isJa
-                    ? "自分のマイクを別トラックで録音（既定 OFF）"
-                    : "Capture own microphone on separate track (Default OFF)"}
-                </div>
+                <div style={{ fontWeight: 500 }}>{t.zoomAuto.micTrackLabel}</div>
                 <div className="muted">
-                  {isJa
-                    ? "ヘッドセット利用時におすすめです。"
-                    : "Recommended when using a headset."}
+                  {zoomCaptureSupported ? t.zoomAuto.micTrackHint : t.zoomAuto.unsupportedNote}
                 </div>
               </div>
               <input
                 type="checkbox"
+                disabled={!zoomCaptureSupported}
                 checked={settings.captureMic}
                 onChange={() => onUpdateSettings({ captureMic: !settings.captureMic })}
               />

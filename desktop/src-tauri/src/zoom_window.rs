@@ -12,7 +12,7 @@
 use crate::models::Course;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZoomWindowStatus {
     pub zoom_running: bool,
     pub in_meeting: bool,

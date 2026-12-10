@@ -2,6 +2,18 @@ export type Locale = "ja" | "en";
 
 const dict = {
   ja: {
+    zoomAuto: {
+      started: "Zoom 会議を検出したので録音を開始しました：{title}",
+      paused: "Zoom 会議の画面が閉じたので一時停止しました。猶予時間内に戻れば同じ録音を続けます。",
+      resumed: "Zoom 会議に戻ったので録音を再開しました。",
+      stopped: "Zoom 会議が終わったので録音を確定しました。",
+      error: "Zoom の自動録音でエラーが起きました：{message}",
+      autoStartLabel: "Zoom 会議に参加したら自動で録音を開始（既定 OFF）",
+      autoStartHint: "Zoom のホーム画面では開始せず、会議の画面を検出したときだけ Zoom の音声を録音します。会議の画面が閉じたら一時停止し、猶予時間を過ぎたら録音を確定します。",
+      micTrackLabel: "自分のマイクを別トラックで録音（既定 OFF）",
+      micTrackHint: "Zoom の音声を録音するとき、自分の声も別のトラックに録ります。スピーカーの音が入らないよう、ヘッドセットの利用をおすすめします。",
+      unsupportedNote: "この OS では Zoom の音声をまだ録音できないため、使えません。",
+    },
     appTagline: "ローカル完結・講義アーカイブ",
     nav: {
       home: "ホーム",
@@ -233,6 +245,18 @@ const dict = {
     },
   },
   en: {
+    zoomAuto: {
+      started: "Zoom meeting detected; recording started: {title}",
+      paused: "The Zoom meeting window closed, so recording is paused. Rejoin within the grace period to continue the same recording.",
+      resumed: "Back in the Zoom meeting; recording resumed.",
+      stopped: "The Zoom meeting ended; the recording was finalized.",
+      error: "Zoom auto-recording failed: {message}",
+      autoStartLabel: "Auto-start recording when joining a Zoom meeting (Default OFF)",
+      autoStartHint: "Never starts on the Zoom home screen; records Zoom audio only while a meeting window is detected. Pauses when the meeting window closes and finalizes after the grace period.",
+      micTrackLabel: "Record own microphone on a separate track (Default OFF)",
+      micTrackHint: "While recording Zoom audio, your own voice is recorded on a separate track. A headset is recommended to keep speaker sound out.",
+      unsupportedNote: "Not available: Zoom audio cannot be recorded on this OS yet.",
+    },
     appTagline: "Local-First Lecture Archive",
     nav: {
       home: "Home",

@@ -15,6 +15,7 @@ pub mod settings;
 pub mod storage;
 pub mod sync_outbox;
 pub mod worker_bridge;
+pub mod zoom_auto;
 pub mod zoom_window;
 
 #[cfg(test)]
@@ -116,6 +117,10 @@ pub fn run() {
             let _ = sync_outbox::recover_in_flight(&store);
             let worker = worker_config(&resolve_worker_dir(app), &data_dir);
             app.manage(AppState::new(store, worker));
+            let handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("lectra-zoom-auto".into())
+                .spawn(move || zoom_auto::run_loop(handle))?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

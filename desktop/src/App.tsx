@@ -35,6 +35,7 @@ import {
   SelfTestResult,
   ZoomWindowStatus,
   desktopApi,
+  onZoomAutoRecord,
 } from "./api/client";
 import { Locale, getMessages } from "./i18n";
 import { ChatPage } from "./pages/ChatPage";
@@ -305,6 +306,32 @@ export const App: React.FC = () => {
     }
   }, [showError]);
 
+  // Automatic Zoom recordings start/stop in Rust: reflect them and tell the user what happened.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void onZoomAutoRecord((e) => {
+      const msgs = getMessages(locale).zoomAuto;
+      if (e.kind === "error") {
+        setErrorMsg(msgs.error.replace("{message}", e.message ?? ""));
+      } else if (e.kind === "started") {
+        setElapsedMs(0);
+        if (e.session_id) setSelectedSessionId(e.session_id);
+        setNoticeMsg(msgs.started.replace("{title}", e.message ?? ""));
+      } else {
+        setNoticeMsg(msgs[e.kind]);
+      }
+      void refreshCore();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [locale, refreshCore]);
+
   // Load persisted settings before rendering main UI
   useEffect(() => {
     void (async () => {
@@ -568,6 +595,7 @@ export const App: React.FC = () => {
 
           <OnboardingPage
             locale={locale}
+            zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
             theme={theme}
             precheck={precheck}
             models={models}
@@ -963,6 +991,7 @@ export const App: React.FC = () => {
           {page === "settings" && (
             <SettingsPage
               locale={locale}
+              zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
               showMacPermissions={precheck.is_macos}
               settings={settings}
               models={models}
