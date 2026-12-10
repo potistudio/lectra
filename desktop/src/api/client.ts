@@ -493,7 +493,7 @@ let demoModels: ModelItem[] = [
     category: "asr",
     runtime: "Hugging Face",
     description: "高精度なローカル文字起こしモデル（CrispASR / GGUF。GPU 環境で推奨）",
-    recommended_profile: "RAM 16GB+",
+    recommended_profile: "RAM 8GB+",
     is_default_recommended: true,
     total_bytes: 2_313_732_064,
     downloaded_bytes: 0,
