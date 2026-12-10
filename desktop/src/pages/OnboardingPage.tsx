@@ -384,7 +384,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         </section>
       )}
 
-      {/* Step 2: Transcription Engine (CrispASR) */}
+      {/* Step 2: Runtime (CrispASR) */}
       {step === 2 && (
         <section className="card stack">
           <AsrRuntimePanel
