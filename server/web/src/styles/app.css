@@ -5,7 +5,7 @@
 @layer tokens {
   :root,
   [data-panda-theme] {
-    --radii-sd-system-dimension-radius-full: var(--radii-sd-system-dimension-radius-large);
+    --radii-sd-system-dimension-radius-full: var(--radii-sd-system-dimension-radius-medium);
   }
 }
 
@@ -78,6 +78,27 @@
   .sd-btn-danger {
     background-color: var(--colors-sd-system-color-impression-negative);
     color: var(--colors-sd-system-color-impression-on-negative);
+  }
+
+  /* Unify Serendie UI badges, switches, and circular utilities to Squircle */
+  .bdr_sd\.system\.dimension\.radius\.extraLarge {
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    corner-shape: squircle;
+  }
+
+  .bdr_50\% {
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    corner-shape: squircle;
+  }
+
+  [data-scope="switch"][data-part="control"] {
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    corner-shape: squircle;
+  }
+
+  [data-scope="switch"][data-part="thumb"] {
+    border-radius: var(--radii-sd-system-dimension-radius-small);
+    corner-shape: squircle;
   }
 
   .sd-badge-row {

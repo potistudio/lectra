@@ -241,7 +241,7 @@ export const App: React.FC = () => {
                 {token && (
                   <IconButton
                     type="button"
-                    shape="circle"
+                    shape="rectangle"
                     styleType="outlined"
                     size="small"
                     icon={<SymIcon name="logout" size="xs" />}
@@ -253,7 +253,7 @@ export const App: React.FC = () => {
               </form>
               <IconButton
                 type="button"
-                shape="circle"
+                shape="rectangle"
                 styleType="outlined"
                 size="small"
                 icon={<SymIcon name="refresh" size="xs" />}
@@ -270,7 +270,7 @@ export const App: React.FC = () => {
               </Button>
               <IconButton
                 type="button"
-                shape="circle"
+                shape="rectangle"
                 styleType="outlined"
                 size="small"
                 icon={<SymIcon name={theme === "light" ? "moon" : "sun"} size="xs" />}

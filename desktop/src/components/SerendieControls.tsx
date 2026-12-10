@@ -192,7 +192,7 @@ export const DismissibleBanner: React.FC<DismissibleBannerProps> = ({
     />
     {onDismiss && (
       <IconButton
-        shape="circle"
+        shape="rectangle"
         styleType="ghost"
         size="small"
         icon={<SymIcon name="close" size="sm" />}

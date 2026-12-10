@@ -62,8 +62,9 @@ lectra/                      pnpm workspace（shared/schema, desktop, server/web
   - `app.css` 先頭の `@layer reset, base, tokens, recipes, utilities;` と `@import "@serendie/ui/styles.css";` の順序を変えない（Reset CSS は同梱済みのため自前リセットを追加しない）。
   - 色・余白・文字サイズ・角丸・枠線・影はすべて Serendie デザイントークン（`--colors-sd-system-*`, `--spacing-sd-system-*`, `--radii-sd-system-*`, `--shadows-sd-system-*`, `--font-sizes-sd-*` 等）経由のみ。hex / px の直書きは禁止（適切なトークンがない骨格幅等は `:root` に `sd` トークン由来のカスタム変数として分離定義する）。
 - **例外ルール（Squircle 統一）**: Serendie 既定の正円・ピル型（`radius-full`）や通常の円弧角丸（`round`）ではなく、**Squircle**（`corner-shape: squircle;`）に統一する。
-  - `app.css` の `@layer base` で全要素に `corner-shape: squircle;` を適用し、`@layer tokens` で `--radii-sd-system-dimension-radius-full` を `var(--radii-sd-system-dimension-radius-large)` にオーバーライドして丸ボタン・丸アイコン・ピル形状もすべて Squircle 化する。
-  - 新規にカード・ボタン・バッジ・ドット等を追加する際も、`border-radius: 50%` や `9999px` の正円/ピルではなく Squircle として見える `sd` 角丸トークン（小要素は `medium`、中要素・ボタン・バッジは `large`、カードは `extra-large`）を使用する。
+  - `app.css` の `@layer base` で全要素に `corner-shape: squircle;` を適用し、`@layer tokens` で `--radii-sd-system-dimension-radius-full` を `var(--radii-sd-system-dimension-radius-medium)` にオーバーライドして、ボタン・バッジ・スイッチ・ステップ番号など丸/ピル形状もすべて Squircle 化する。
+  - `IconButton` は `shape="circle"` ではなく `shape="rectangle"` を使用する。
+  - 新規にカード・ボタン・バッジ・ドット等を追加する際も、`border-radius: 50%` や `9999px` の正円/ピルではなく Squircle として見える `sd` 角丸トークン（小要素は `small`〜`medium`、中要素・ボタン・サブカードは `medium`〜`large`、カードは `extra-large`）を使用する。
 - **等幅数字（Tabular Numerals）**: 録音時間・再生時刻・タイムスタンプ・日付・パーセンテージ・容量・件数・KPI・テーブル数値列など数字が並ぶ箇所には `.tabular-nums` / `.mono`（`font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1;`）を適用し、Serendie 既定の `palt` による数字のガタつきを防ぐ。
 
 ## コマンド

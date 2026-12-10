@@ -155,7 +155,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     {session.started_at.slice(0, 10)} · {formatMsShort(session.duration_ms)}
                   </span>
                   <IconButton
-                    shape="circle"
+                    shape="rectangle"
                     styleType="ghost"
                     size="small"
                     className="sd-btn-ghost-danger"

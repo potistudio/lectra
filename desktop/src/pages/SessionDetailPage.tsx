@@ -208,7 +208,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
 
         <div className="row-md">
           <IconButton
-            shape="circle"
+            shape="rectangle"
             styleType="filled"
             size="medium"
             onClick={togglePlay}

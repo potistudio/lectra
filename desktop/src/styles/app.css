@@ -5,7 +5,7 @@
 @layer tokens {
   :root,
   [data-panda-theme] {
-    --radii-sd-system-dimension-radius-full: var(--radii-sd-system-dimension-radius-large);
+    --radii-sd-system-dimension-radius-full: var(--radii-sd-system-dimension-radius-medium);
   }
 }
 
@@ -166,6 +166,32 @@
     min-width: 0;
   }
 
+  /* Unify Serendie UI badges, switches, steps indicators, and circular utilities to Squircle */
+  .bdr_sd\.system\.dimension\.radius\.extraLarge {
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    corner-shape: squircle;
+  }
+
+  .bdr_50\% {
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    corner-shape: squircle;
+  }
+
+  [data-scope="switch"][data-part="control"] {
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    corner-shape: squircle;
+  }
+
+  [data-scope="switch"][data-part="thumb"] {
+    border-radius: var(--radii-sd-system-dimension-radius-small);
+    corner-shape: squircle;
+  }
+
+  [data-scope="steps"][data-part="indicator"] {
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    corner-shape: squircle;
+  }
+
   .sd-status-badge {
     display: inline-flex;
     align-items: center;
@@ -229,7 +255,7 @@
     gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
     padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-small);
     height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
-    border-radius: var(--radii-sd-system-dimension-radius-large);
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
     corner-shape: squircle;
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline);
     background-color: var(--colors-sd-system-color-component-surface);
