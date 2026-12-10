@@ -35,7 +35,7 @@ lectra/
 ### 1. 共通Pythonコア & テスト
 ```bash
 cd shared/python
-uv sync --dev
+uv sync --extra dev
 uv run pytest
 ```
 
@@ -58,7 +58,7 @@ cd desktop && pnpm tauri dev
 ```bash
 # バックエンドAPI & MCPテスト
 cd server
-uv sync --dev
+uv sync --extra dev
 uv run pytest
 
 # APIサーバーローカル起動 (SQLiteフォールバックまたはPostgreSQL)

@@ -62,8 +62,8 @@ pnpm typecheck               # schema → desktop → server-web の型チェッ
 pnpm dev:desktop             # ブラウザで UI のみ確認（http://localhost:1420, デモ状態）
 cd desktop && pnpm tauri dev # Tauri アプリとして起動
 cd desktop/src-tauri && cargo test     # Rust テスト
-cd desktop/worker && uv sync --dev && uv run pytest   # ワーカーテスト
-cd shared/python && uv sync --dev && uv run pytest    # lectra-core テスト
+cd desktop/worker && uv sync --extra dev && uv run pytest   # ワーカーテスト
+cd shared/python && uv sync --extra dev && uv run pytest    # lectra-core テスト
 ```
 
 ## 変更時のチェック
