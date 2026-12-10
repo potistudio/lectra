@@ -1,6 +1,14 @@
 @layer reset, base, tokens, recipes, utilities;
 @import "@serendie/ui/styles.css";
 
+/* Lectra design exception: use Squircle geometry instead of circles / rounded pills. */
+@layer tokens {
+  :root,
+  [data-panda-theme] {
+    --radii-sd-system-dimension-radius-full: var(--radii-sd-system-dimension-radius-large);
+  }
+}
+
 /* Project-level layout tokens derived purely from Serendie spacing tokens (no raw hex/px). */
 :root {
   --lectra-sidebar-width: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 3);
@@ -20,6 +28,12 @@
 }
 
 @layer base {
+  *,
+  *::before,
+  *::after {
+    corner-shape: squircle;
+  }
+
   html,
   body,
   #root {
@@ -157,6 +171,8 @@
     align-items: center;
     gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
     white-space: nowrap;
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    corner-shape: squircle;
   }
 
   .sd-badge-theme-primary {
@@ -213,7 +229,8 @@
     gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
     padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-small);
     height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
-    border-radius: var(--radii-sd-system-dimension-radius-full);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
+    corner-shape: squircle;
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline);
     background-color: var(--colors-sd-system-color-component-surface);
     color: var(--colors-sd-system-color-component-on-surface);
@@ -297,7 +314,7 @@
     align-items: center;
     gap: var(--spacing-sd-system-dimension-spacing-small);
     padding: var(--spacing-sd-system-dimension-spacing-extra-small) var(--spacing-sd-system-dimension-spacing-small);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     border: var(--border-widths-sd-system-dimension-border-medium) solid transparent;
     background-color: transparent;
     color: var(--colors-sd-system-color-component-on-surface-variant);
@@ -350,7 +367,8 @@
   .pulse-dot {
     width: var(--spacing-sd-system-dimension-spacing-extra-small);
     height: var(--spacing-sd-system-dimension-spacing-extra-small);
-    border-radius: var(--radii-sd-system-dimension-radius-full);
+    border-radius: var(--radii-sd-system-dimension-radius-small);
+    corner-shape: squircle;
     background-color: currentColor;
     animation: pulse 1.3s ease-in-out infinite;
   }
@@ -412,7 +430,7 @@
   .card {
     background-color: var(--colors-sd-system-color-component-surface);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    border-radius: var(--radii-sd-system-dimension-radius-large);
+    border-radius: var(--radii-sd-system-dimension-radius-extra-large);
     padding: var(--spacing-sd-system-dimension-spacing-large);
     box-shadow: var(--shadows-sd-system-elevation-shadow-level1);
   }
@@ -420,14 +438,14 @@
   .card-subtle {
     background-color: var(--colors-sd-system-color-component-surface-container);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     padding: var(--spacing-sd-system-dimension-spacing-medium);
   }
 
   .card-interactive {
     background-color: var(--colors-sd-system-color-component-surface-container);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     padding: var(--spacing-sd-system-dimension-spacing-medium);
     cursor: pointer;
     text-align: left;
@@ -457,7 +475,7 @@
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
     border-left: var(--border-widths-sd-system-dimension-border-extra-thick) solid var(--colors-sd-system-color-impression-primary);
     color: var(--colors-sd-system-color-component-on-surface);
-    border-radius: var(--radii-sd-system-dimension-radius-large);
+    border-radius: var(--radii-sd-system-dimension-radius-extra-large);
     padding: var(--spacing-sd-system-dimension-spacing-medium) var(--spacing-sd-system-dimension-spacing-large);
     box-shadow: var(--shadows-sd-system-elevation-shadow-level1);
   }
@@ -629,7 +647,7 @@
     gap: var(--spacing-sd-system-dimension-spacing-medium);
     background-color: var(--colors-sd-system-color-component-surface-container);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     padding: var(--spacing-sd-system-dimension-spacing-medium) var(--spacing-sd-system-dimension-spacing-large);
   }
 
@@ -678,7 +696,7 @@
     grid-template-columns: var(--lectra-segment-ts-col) minmax(0, 1fr);
     gap: var(--spacing-sd-system-dimension-spacing-small);
     padding: var(--spacing-sd-system-dimension-spacing-small);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     border: var(--border-widths-sd-system-dimension-border-medium) solid transparent;
     transition: background-color 120ms ease, border-color 120ms ease;
   }
@@ -711,7 +729,7 @@
     justify-content: center;
     gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
     padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-extra-small);
-    border-radius: var(--radii-sd-system-dimension-radius-small);
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline);
     background-color: var(--colors-sd-system-color-component-surface);
     color: var(--colors-sd-system-color-impression-primary);
@@ -730,7 +748,7 @@
   .code-preview {
     background-color: var(--colors-sd-system-color-component-surface-container);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     padding: var(--spacing-sd-system-dimension-spacing-medium);
     font-family: var(--fonts-sd-reference-typography-font-family-monospace), var(--font-mono-fallback);
     font-size: var(--font-sizes-sd-reference-typography-scale-expanded-two-extra-small);
@@ -867,7 +885,7 @@
     align-items: flex-start;
     gap: var(--spacing-sd-system-dimension-spacing-extra-small);
     padding: var(--spacing-sd-system-dimension-spacing-small) var(--spacing-sd-system-dimension-spacing-medium);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
     background-color: var(--colors-sd-system-color-component-surface-container);
     font-size: var(--font-sizes-sd-reference-typography-scale-expanded-extra-small);
@@ -902,7 +920,7 @@
   .runtime-meta-cell {
     background-color: var(--colors-sd-system-color-component-surface-container);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     padding: var(--spacing-sd-system-dimension-spacing-small) var(--spacing-sd-system-dimension-spacing-medium);
   }
 
@@ -946,7 +964,7 @@
     justify-content: space-between;
     gap: var(--spacing-sd-system-dimension-spacing-small);
     padding: var(--spacing-sd-system-dimension-spacing-small) var(--spacing-sd-system-dimension-spacing-medium);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
     background-color: var(--colors-sd-system-color-component-surface);
     cursor: pointer;
@@ -968,7 +986,7 @@
     width: 100%;
     overflow-x: auto;
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
     background-color: var(--colors-sd-system-color-component-surface);
   }
 
