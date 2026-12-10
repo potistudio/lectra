@@ -38,6 +38,7 @@ import {
   onZoomAutoRecord,
 } from "./api/client";
 import { Locale, getMessages } from "./i18n";
+import { BrandMark } from "./components/BrandMark";
 import { ChatPage } from "./pages/ChatPage";
 import { ExportPage } from "./pages/ExportPage";
 import { HomePage } from "./pages/HomePage";
@@ -535,9 +536,7 @@ export const App: React.FC = () => {
     return (
       <div className="boot-splash">
         <div className="stack" style={{ alignItems: "center", gap: 10 }}>
-          <div className="brand-mark" style={{ width: 42, height: 42, fontSize: 20 }}>
-            L
-          </div>
+          <BrandMark size={44} />
           <div style={{ fontWeight: 700, fontSize: 16 }}>Lectra</div>
         </div>
       </div>
@@ -550,7 +549,7 @@ export const App: React.FC = () => {
       <div className="onboarding-shell">
         <header className="onboarding-header">
           <div className="brand" style={{ padding: 0 }}>
-            <div className="brand-mark">L</div>
+            <BrandMark size={30} />
             <div className="brand-title">Lectra</div>
           </div>
           <div className="row">
@@ -688,7 +687,7 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <aside className="sidebar" aria-label="Primary navigation">
         <div className="brand">
-          <div className="brand-mark">L</div>
+          <BrandMark size={30} />
           <div className="brand-text">
             <div className="brand-title">Lectra</div>
           </div>
