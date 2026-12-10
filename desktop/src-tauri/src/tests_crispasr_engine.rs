@@ -1,7 +1,9 @@
 use super::*;
-use crate::asr_runtime::{
-    installed_runtime, AsrRuntimeManager, RuntimeInstallState, RuntimeVariant, CRISPASR_VERSION,
-};
+use crate::asr_runtime::{RuntimeVariant, CRISPASR_VERSION};
+// Only the Windows real-runtime test below uses these; ungated they warn on macOS.
+#[cfg(windows)]
+use crate::asr_runtime::{installed_runtime, AsrRuntimeManager, RuntimeInstallState};
+#[cfg(windows)]
 use crate::model_manager::{test_tone_wav, DownloadBody, ModelDownloader};
 use std::io::{BufRead, BufReader, Write};
 
