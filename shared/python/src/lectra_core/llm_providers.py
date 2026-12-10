@@ -210,10 +210,11 @@ class _ChatSummarizer(LLMAdapter):
         if len(parts) == 1:
             markdown = self._ask(SYSTEM_PROMPT, f"{instruction}\n\n# 文字起こし\n" + "\n".join(parts[0]))
         else:
+            focus = f"\n\n最終的な要約の指示に関係する内容を優先してください。\n{request.custom_prompt}" if request.custom_prompt else ""
             notes = [
                 self._ask(
                     SYSTEM_PROMPT,
-                    PARTIAL_INSTRUCTION.format(part=i + 1, total=len(parts)) + "\n\n# 文字起こし\n" + "\n".join(p),
+                    PARTIAL_INSTRUCTION.format(part=i + 1, total=len(parts)) + focus + "\n\n# 文字起こし\n" + "\n".join(p),
                 )
                 for i, p in enumerate(parts)
             ]

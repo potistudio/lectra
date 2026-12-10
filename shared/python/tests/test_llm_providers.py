@@ -95,8 +95,11 @@ def test_long_transcript_is_summarized_in_parts_then_merged(monkeypatch):
     rev = _revision(6, text="とても長い講義の発話です")
     replies = [{"message": {"content": f"- メモ [S{i}]"}} for i in range(1, 7)] + [{"message": {"content": "## 概要\n- まとめ [S1, S6]"}}]
     t = FakeTransport(replies)
-    summary = OllamaLLMAdapter("m", transport=t).summarize(_request(rev))
+    prompt = "登場人物だけを取り出してください。"
+    request = SummaryRequest(session_id=rev.session_id, revision=rev, template_id="custom", custom_prompt=prompt)
+    summary = OllamaLLMAdapter("m", transport=t).summarize(request)
     assert len(t.calls) > 2
+    assert all(prompt in body["messages"][1]["content"] for _, _, body in t.calls)
     assert "メモ" in t.calls[-1][2]["messages"][1]["content"]
     assert len(summary.citations) == 2
 
