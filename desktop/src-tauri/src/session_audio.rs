@@ -42,7 +42,7 @@ pub struct SessionAudio {
     pub converted: bool,
 }
 
-fn chunk_file(session_dir: &Path, chunk: &AudioChunk) -> Result<PathBuf, SessionAudioError> {
+pub(crate) fn chunk_file(session_dir: &Path, chunk: &AudioChunk) -> Result<PathBuf, SessionAudioError> {
     let rel = Path::new(&chunk.relative_path);
     let safe = !rel.is_absolute() && rel.components().all(|c| matches!(c, Component::Normal(_)));
     if !safe {
@@ -144,7 +144,7 @@ fn ms_to_frames(ms: i64, rate: u32) -> usize {
 }
 
 /// macOS only: decode mp3/m4a/flac/etc. to 16 kHz mono PCM WAV with the system `afconvert`.
-fn convert_with_afconvert(src: &Path, tmp_dir: &Path) -> Option<Vec<u8>> {
+pub(crate) fn convert_with_afconvert(src: &Path, tmp_dir: &Path) -> Option<Vec<u8>> {
     if !cfg!(target_os = "macos") {
         return None;
     }

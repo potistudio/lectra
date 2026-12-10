@@ -17,6 +17,7 @@
 use crate::asr_runtime::{self, AsrRuntimeManager, RuntimeDetection, RuntimeSelfTest, RuntimeStatus};
 use crate::audio_capture::{AudioLevelReport, CaptureHandle, CaptureSource, ChunkSink, PcmChunk};
 use crate::audio_import::{self, ImportOptions, ImportResult};
+use crate::crispasr_engine::{runtime_label, AsrModel, AudioInput, CrispAsrEngine};
 use crate::exporter::{
     render_export, suggested_export_filename, write_export, ExportGuard, ExportOptions,
     ExportPreview, ExportWriteResult,
@@ -36,11 +37,13 @@ use crate::recorder::RecordingController;
 use crate::settings;
 use crate::storage::LocalStore;
 use crate::sync_outbox::{self, OutboxEntry};
-use crate::worker_bridge::{TranscribeParams, WorkerBridge, WorkerConfig, WorkerHealth, WorkerStatus};
+use crate::worker_bridge::{WorkerBridge, WorkerConfig, WorkerHealth, WorkerStatus};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Manager, State};
 
@@ -57,6 +60,7 @@ pub struct AppState {
     pub models: Arc<ModelManager>,
     /// CrispASR executable install / self-test (DESIGN-crispasr §2). Own lock, like `models`.
     pub asr_runtime: Arc<AsrRuntimeManager>,
+    pub(crate) crispasr: CrispAsrEngine,
     /// Live microphone capture of the active recording (None when idle or capture disabled).
     pub capture: Mutex<Option<CaptureHandle>>,
     /// Sessions with a `transcribe_session` in progress (duplicate-run guard).
@@ -105,6 +109,47 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     crate::policy::redact_log_message(&e.to_string())
 }
 
+pub(crate) fn asr_job_key(
+    session_id: &str,
+    model_id: &str,
+    quantization: &str,
+    sha256: &str,
+    language: &str,
+    chunks: &[AudioChunk],
+) -> String {
+    let mut input = Sha256::new();
+    for chunk in chunks {
+        input.update(chunk.sha256.as_bytes());
+        input.update(chunk.start_ms.to_le_bytes());
+        input.update(chunk.end_ms.to_le_bytes());
+    }
+    format!("asr:{session_id}:{model_id}:{quantization}:{sha256}:{language}:{:x}", input.finalize())
+}
+
+fn asr_audio_input(
+    chunk: &AudioChunk,
+    session_dir: &Path,
+    scratch_dir: &Path,
+) -> Result<AudioInput<Box<dyn Read>>, String> {
+    let path = session_audio::chunk_file(session_dir, chunk).map_err(err)?;
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase();
+    let duration_ms = chunk.end_ms - chunk.start_ms;
+    let extension = match extension.as_str() {
+        "wav" | "wave" => "wav",
+        "mp3" => "mp3",
+        "flac" => "flac",
+        "ogg" => "ogg",
+        "m4a" | "mp4" | "aac" if cfg!(target_os = "macos") => {
+            let wav = session_audio::convert_with_afconvert(&path, scratch_dir)
+                .ok_or_else(|| format!("cannot convert .{extension} audio to WAV with afconvert"))?;
+            return Ok(AudioInput { extension: "wav", bytes: wav.len() as u64, reader: Box::new(Cursor::new(wav)), duration_ms });
+        }
+        _ => return Err(format!("CrispASR cannot transcribe .{extension} audio on {}; use WAV, MP3, FLAC, or OGG", std::env::consts::OS)),
+    };
+    let audio = AudioInput::open(&path, extension, duration_ms)?;
+    Ok(AudioInput { extension, bytes: audio.bytes, reader: Box::new(audio.reader), duration_ms })
+}
+
 impl AppState {
     pub fn new(store: LocalStore, worker: WorkerConfig) -> Self {
         Self::new_with_downloader(store, worker, Arc::new(HttpDownloader::default()))
@@ -128,6 +173,7 @@ impl AppState {
             worker: Mutex::new(WorkerBridge::new(worker)),
             models: ModelManager::new(models_dir, downloader.clone()),
             asr_runtime: AsrRuntimeManager::new(data_dir, downloader),
+            crispasr: CrispAsrEngine::default(),
             capture: Mutex::new(None),
             transcribing: Mutex::new(HashSet::new()),
         }
@@ -376,105 +422,77 @@ impl AppState {
         session_id: &str,
         model_id: &str,
         language: &str,
-        allow_fallback: bool,
     ) -> Result<TranscribeOutcome, String> {
-        // Duplicate concurrent runs for the same session would race on the same job row.
         if !lock(&self.transcribing).insert(session_id.to_string()) {
             return Err("transcription is already running for this session".into());
         }
         let _guard = TranscribeGuard { set: &self.transcribing, session_id: session_id.to_string() };
-        let (chunks, session_dir, job, has_current) = {
+        let model = self.models.status(model_id).and_then(|status| AsrModel::installed(&status));
+        let (quantization, sha256) = model.as_ref()
+            .map(|m| (m.quantization.as_str(), m.sha256.as_str()))
+            .unwrap_or(("unavailable", ""));
+        let (chunks, session_dir, job, imported) = {
             let store = lock(&self.store);
             let session = store.get_session(session_id).map_err(err)?;
             let chunks = store.list_audio_chunks(session_id).map_err(err)?;
             if chunks.is_empty() {
                 return Err("session has no audio chunks".into());
             }
-            let key = format!("asr:{}:{}:{}:{}", session_id, model_id, chunks.len(), chunks.last().map(|c| c.sha256.as_str()).unwrap_or(""));
-            let job = store
-                .enqueue_job(&key, session_id, JobKind::Asr, None, ExecutionTarget::Local)
+            let key = asr_job_key(session_id, model_id, quantization, sha256, language, &chunks);
+            let job = store.enqueue_job(&key, session_id, JobKind::Asr, None, ExecutionTarget::Local)
                 .map_err(err)?;
             if job.status == JobStatus::Succeeded {
-                let revision = job.result_ref.as_deref().and_then(|r| store.get_transcript_revision(r).ok());
-                return Ok(TranscribeOutcome { job, revision, set_as_current: false, adapter: serde_json::Value::Null });
+                let revision = job.result_ref.as_deref().ok_or("completed ASR job has no result")?;
+                let revision = store.get_transcript_revision(revision).map_err(err)?;
+                return Ok(TranscribeOutcome { job, revision: Some(revision), set_as_current: false, adapter: serde_json::Value::Null });
             }
             let job = store.update_job_status(&job.job_id, JobStatus::Running, None, None).map_err(err)?;
-            (chunks, store.session_dir(session_id), job, session.current_revision_id.is_some())
+            (chunks, store.session_dir(session_id), job, session.source == SessionSource::File)
         };
 
-        let mut segments = Vec::new();
-        let mut adapter = serde_json::Value::Null;
-        let mut runtime = None;
-        let mut model_revision = None;
-        let mut reported_model_id: Option<String> = None;
-        let mut failure: Option<String> = None;
-        {
-            for chunk in &chunks {
-                let params = TranscribeParams {
-                    session_id: session_id.to_string(),
-                    audio_path: session_dir.join(&chunk.relative_path).to_string_lossy().into_owned(),
-                    model_id: model_id.to_string(),
-                    language: language.to_string(),
-                    mode: "verbatim".into(),
-                    chunk_offset_ms: chunk.start_ms,
-                    allow_fallback,
-                };
-                // The worker lock is held per request only.
-                let result = lock(&self.worker).transcribe(&params);
-                match result {
-                    Ok(out) => {
-                        runtime = out.revision.runtime.clone();
-                        model_revision = out.revision.model_revision.clone();
-                        reported_model_id = out.revision.model_id.clone();
-                        adapter = out.adapter;
-                        segments.extend(out.revision.segments);
-                    }
-                    Err(e) => {
-                        failure = Some(err(e));
-                        break;
-                    }
-                }
+        let result = (|| -> Result<TranscribeOutcome, String> {
+            let data_dir = self.data_dir();
+            let runtime = asr_runtime::installed_runtime(&data_dir)?
+                .ok_or("CrispASR runtime is not installed; install it before transcribing")?;
+            let model = model?;
+            if imported && chunks.len() != 1 {
+                return Err("imported audio session must contain one original file".into());
+            }
+            let mut segments = Vec::new();
+            for (index, chunk) in chunks.iter().enumerate() {
+                let audio = asr_audio_input(chunk, &session_dir, &data_dir.join("tmp"))?;
+                segments.extend(self.crispasr.transcribe(&runtime, &model, language, audio, chunk.start_ms)?);
+                lock(&self.store).update_job_progress(&job.job_id, (index + 1) as f64 / chunks.len() as f64)
+                    .map_err(err)?;
+            }
+            segments.sort_by_key(|segment| segment.start_ms);
+            let runtime = runtime_label(&runtime);
+            let revision = TranscriptRevision {
+                revision_id: uuid::Uuid::new_v4().to_string(),
+                session_id: session_id.to_string(),
+                parent_revision_id: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                origin: TranscriptOrigin::Asr,
+                model_id: Some(model_id.to_owned()),
+                model_revision: Some(model.revision()),
+                runtime: Some(runtime.clone()),
+                transcript_mode: TranscriptMode::Verbatim,
+                segments,
+            };
+            let store = lock(&self.store);
+            let set_as_current = store.get_session(session_id).map_err(err)?.current_revision_id.is_none();
+            let job = store.finish_asr_job(&job.job_id, &revision, set_as_current).map_err(err)?;
+            let adapter = serde_json::json!({ "selected": model_id, "runtime": runtime });
+            Ok(TranscribeOutcome { job, revision: Some(revision), set_as_current, adapter })
+        })();
+        match result {
+            Ok(outcome) => Ok(outcome),
+            Err(reason) => {
+                let job = lock(&self.store).update_job_status(&job.job_id, JobStatus::Failed, None, Some(&reason))
+                    .map_err(err)?;
+                Ok(TranscribeOutcome { job, revision: None, set_as_current: false, adapter: serde_json::Value::Null })
             }
         }
-
-        let store = lock(&self.store);
-        if let Some(reason) = failure {
-            let job = store.update_job_status(&job.job_id, JobStatus::Failed, None, Some(&reason)).map_err(err)?;
-            return Ok(TranscribeOutcome { job, revision: None, set_as_current: false, adapter });
-        }
-        segments.sort_by_key(|s| s.start_ms);
-        // Honest provenance (M9): record the model that actually ran. When the worker fell back
-        // to its stub adapter, the adapter metadata names it.
-        let used_fallback = adapter.get("fallback").and_then(serde_json::Value::as_bool) == Some(true);
-        let actual_model_id = if used_fallback {
-            adapter
-                .get("selected")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-                .or(runtime.clone())
-                .unwrap_or_else(|| "local-fallback".into())
-        } else {
-            reported_model_id.unwrap_or_else(|| model_id.to_string())
-        };
-        let revision = TranscriptRevision {
-            revision_id: uuid::Uuid::new_v4().to_string(),
-            session_id: session_id.to_string(),
-            parent_revision_id: None,
-            created_at: chrono::Utc::now().to_rfc3339(),
-            origin: TranscriptOrigin::Asr,
-            model_id: Some(actual_model_id),
-            model_revision,
-            runtime,
-            transcript_mode: TranscriptMode::Verbatim,
-            segments,
-        };
-        // Never replace a transcript the user is already working with (manual edits stay current).
-        let set_current = !has_current;
-        store.save_transcript_revision(&revision, set_current).map_err(err)?;
-        let job = store
-            .update_job_status(&job.job_id, JobStatus::Succeeded, Some(&revision.revision_id), None)
-            .map_err(err)?;
-        Ok(TranscribeOutcome { job, revision: Some(revision), set_as_current: set_current, adapter })
     }
 
     // ------------------------------------------------------------------ summaries
@@ -649,9 +667,7 @@ impl AppState {
     /// Short synthetic-audio self-test in `<data_dir>/tmp`; never creates or modifies sessions.
     pub fn run_model_self_test(&self, model_id: &str) -> Result<SelfTestReport, String> {
         let status = self.models.status(model_id)?;
-        let scratch_root = self.data_dir().join("tmp");
-        let mut worker = lock(&self.worker);
-        Ok(model_manager::run_short_audio_self_test(&self.models, &status, &scratch_root, &mut worker))
+        Ok(model_manager::run_model_self_test(&self.models, &status, &self.data_dir(), &self.crispasr))
     }
 
     // ------------------------------------------------------------------ CrispASR runtime
@@ -873,15 +889,13 @@ pub async fn restore_transcript_revision(app: AppHandle, session_id: String, rev
 }
 
 #[tauri::command]
-pub async fn transcribe_session(app: AppHandle, session_id: String, model_id: Option<String>, language: Option<String>, allow_fallback: Option<bool>) -> Result<TranscribeOutcome, String> {
+pub async fn transcribe_session(app: AppHandle, session_id: String, model_id: Option<String>, language: Option<String>) -> Result<TranscribeOutcome, String> {
     blocking(app, move |s| {
-        let default_model = s.get_app_settings().map(|st| st.asr_model_id).unwrap_or_else(|_| "cohere-transcribe-2.0".into());
-        s.transcribe_session(
-            &session_id,
-            model_id.as_deref().unwrap_or(&default_model),
-            language.as_deref().unwrap_or("auto"),
-            allow_fallback.unwrap_or(false),
-        )
+        let model_id = match model_id {
+            Some(model_id) => model_id,
+            None => s.get_app_settings()?.asr_model_id,
+        };
+        s.transcribe_session(&session_id, &model_id, language.as_deref().unwrap_or("auto"))
     })
     .await
 }
@@ -1060,12 +1074,12 @@ pub async fn complete_onboarding(app: AppHandle) -> Result<AppSettings, String> 
 
 // ---------------------------------------------------------------- native file dialogs (rfd)
 
-/// Native "open audio file" dialog (wav/flac/mp3/m4a). `None` when the user cancels.
+/// Native "open audio file" dialog. `None` when the user cancels.
 #[tauri::command]
 pub async fn pick_audio_file() -> Result<Option<String>, String> {
     let picked = rfd::AsyncFileDialog::new()
         .set_title("音声ファイルを選択 / Choose an audio file")
-        .add_filter("Audio (wav, flac, mp3, m4a)", &["wav", "wave", "flac", "mp3", "m4a", "mp4", "aac"])
+        .add_filter("Audio (wav, flac, mp3, ogg, m4a, aac)", &["wav", "wave", "flac", "mp3", "ogg", "m4a", "mp4", "aac"])
         .pick_file()
         .await;
     Ok(picked.map(|f| f.path().to_string_lossy().into_owned()))

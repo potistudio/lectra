@@ -651,7 +651,7 @@ fn test_tone_wav_is_valid_one_second_pcm() {
 }
 
 #[test]
-fn self_test_without_worker_or_weights_fails_cleanly_and_touches_no_sessions() {
+fn self_test_without_runtime_or_weights_fails_cleanly_and_touches_no_sessions() {
     let dir = tempdir().unwrap();
     let state = AppState::new_with_downloader(LocalStore::open(dir.path()).unwrap(), unavailable_worker(), Arc::new(FakeDownloader::new(b"")));
     let r = state.run_model_self_test("cohere-transcribe-2.0").unwrap();
@@ -660,8 +660,8 @@ fn self_test_without_worker_or_weights_fails_cleanly_and_touches_no_sessions() {
     assert_eq!(r.audio.as_ref().unwrap().duration_ms, 1_000);
     assert!(!r.weights_installed);
     assert!(!r.worker_available);
-    assert!(r.reasons.iter().any(|x| x.contains("install it first")), "{:?}", r.reasons);
-    assert!(r.reasons.iter().any(|x| x.contains("worker unavailable")), "{:?}", r.reasons);
+    assert!(r.reasons.iter().any(|x| x.contains("install the GGUF model first")), "{:?}", r.reasons);
+    assert!(r.reasons.iter().any(|x| x.contains("CrispASR runtime is not installed")), "{:?}", r.reasons);
     assert!(r.scratch_cleaned);
     assert!(files_in(&dir.path().join("tmp")).is_empty());
     assert!(state.store.lock().unwrap().list_sessions().unwrap().is_empty());
@@ -672,67 +672,6 @@ fn self_test_without_worker_or_weights_fails_cleanly_and_touches_no_sessions() {
     let r = state.run_model_self_test("gemma3:4b").unwrap();
     assert!(!r.passed);
     assert_eq!(r.runtime_available, Some(false));
-}
-
-#[cfg(unix)]
-#[test]
-fn self_test_parses_worker_report_and_requires_installed_weights() {
-    let dir = tempdir().unwrap();
-    let reply = r#"{"id":"req-1","ok":true,"result":{"passed":true,"runtime_available":true,"fallback_used":false,"segment_count":1,"transcript_preview":"(tone)","audio":{"valid":true},"adapter":{"model_id":"cohere-transcribe-2.0-nano"},"reasons":[]}}"#;
-    let worker = WorkerConfig {
-        program: "sh".into(),
-        args: vec!["-c".into(), format!("read line; echo '{}'; read line", reply)],
-        cwd: None,
-        env: vec![],
-        request_timeout_ms: 5_000,
-        max_restarts: 0,
-    };
-    let state = AppState::new_with_downloader(LocalStore::open(dir.path()).unwrap(), worker, Arc::new(FakeDownloader::new(b"nano-weights")));
-    state.models.set_disk_reserve_bytes(0);
-    state.start_model_download(NANO, None, Some("https://example.invalid/nano"), None).unwrap();
-    assert_eq!(state.models.wait(NANO, WAIT).unwrap().state, ModelState::Installed);
-    let r = state.run_model_self_test(NANO).unwrap();
-    assert!(r.worker_available && r.weights_installed && r.audio_valid);
-    assert_eq!(r.runtime_available, Some(true));
-    assert_eq!(r.transcript_preview.as_deref(), Some("(tone)"));
-    assert!(r.passed, "{:?}", r.reasons);
-    assert!(r.scratch_cleaned);
-    assert!(state.store.lock().unwrap().list_sessions().unwrap().is_empty());
-}
-
-/// Runs against `desktop/worker/.venv` when present: missing runtime is reported, not faked.
-#[test]
-fn self_test_with_real_python_worker_reports_missing_runtime() {
-    let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
-    let python = if cfg!(windows) { worker_dir.join(".venv/Scripts/python.exe") } else { worker_dir.join(".venv/bin/python") };
-    if !python.exists() {
-        eprintln!("skipping: {} not found", python.display());
-        return;
-    }
-    let dir = tempdir().unwrap();
-    let worker = WorkerConfig {
-        program: python.to_string_lossy().into_owned(),
-        args: vec!["-m".into(), "lectra_worker.main".into()],
-        cwd: Some(worker_dir),
-        env: vec![],
-        request_timeout_ms: 30_000,
-        max_restarts: 0,
-    };
-    let state = AppState::new_with_downloader(LocalStore::open(dir.path()).unwrap(), worker, Arc::new(FakeDownloader::new(b"not-real-weights")));
-    state.models.set_disk_reserve_bytes(0);
-    state.start_model_download(NANO, None, Some("https://example.invalid/nano"), None).unwrap();
-    assert_eq!(state.models.wait(NANO, WAIT).unwrap().state, ModelState::Installed);
-
-    let health = state.worker_health().unwrap();
-    let installed = health.installed_models.as_array().cloned().unwrap_or_default();
-    assert!(installed.iter().any(|m| m["model_id"] == NANO && m["file_present"] == true), "{:?}", installed);
-
-    let r = state.run_model_self_test(NANO).unwrap();
-    assert!(r.worker_available && r.audio_valid && r.weights_installed);
-    assert!(!r.passed, "no real Cohere runtime binding exists yet");
-    assert!(r.fallback_used);
-    assert!(r.reasons.iter().any(|x| x.contains("binding not implemented") || x.contains("runtime not installed")), "{:?}", r.reasons);
-    assert!(r.scratch_cleaned);
 }
 
 // ---------------------------------------------------------------------------------- MUST: recording-only

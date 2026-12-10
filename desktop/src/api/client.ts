@@ -966,7 +966,6 @@ export const desktopApi = {
         sessionId,
         modelId: modelId ?? null,
         language: "auto",
-        allowFallback: false,
       });
       const msg =
         outcome.job.status === "succeeded"
@@ -1442,7 +1441,7 @@ export const desktopApi = {
         model_id: modelId,
         ok: res.passed,
         message: res.passed
-          ? res.transcript_preview || "セルフテストに合格しました"
+          ? res.transcript_preview || res.reasons.join(" / ") || "セルフテストに合格しました"
           : res.reasons.join(" / ") || "テスト未通過（モデルまたはランタイム未導入）",
         elapsed_ms: res.duration_ms,
       };

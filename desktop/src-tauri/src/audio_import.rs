@@ -25,7 +25,9 @@ pub enum AudioFormat {
     Wav,
     Flac,
     Mp3,
+    Ogg,
     M4a,
+    Aac,
 }
 
 impl AudioFormat {
@@ -34,7 +36,9 @@ impl AudioFormat {
             "wav" | "wave" => Some(Self::Wav),
             "flac" => Some(Self::Flac),
             "mp3" => Some(Self::Mp3),
-            "m4a" | "mp4" | "aac" => Some(Self::M4a),
+            "ogg" => Some(Self::Ogg),
+            "m4a" | "mp4" => Some(Self::M4a),
+            "aac" => Some(Self::Aac),
             _ => None,
         }
     }
@@ -44,7 +48,9 @@ impl AudioFormat {
             Self::Wav => "audio/wav",
             Self::Flac => "audio/flac",
             Self::Mp3 => "audio/mpeg",
+            Self::Ogg => "audio/ogg",
             Self::M4a => "audio/mp4",
+            Self::Aac => "audio/aac",
         }
     }
 
@@ -53,14 +59,16 @@ impl AudioFormat {
             Self::Wav => "wav",
             Self::Flac => "flac",
             Self::Mp3 => "mp3",
+            Self::Ogg => "ogg",
             Self::M4a => "m4a",
+            Self::Aac => "aac",
         }
     }
 }
 
 #[derive(Debug, Error)]
 pub enum ImportError {
-    #[error("Unsupported file extension '{0}' (supported: wav, flac, mp3, m4a)")]
+    #[error("Unsupported file extension '{0}' (supported: wav, flac, mp3, ogg, m4a, aac)")]
     UnsupportedExtension(String),
     #[error("File content does not look like {expected:?} audio (header mismatch)")]
     HeaderMismatch { expected: AudioFormat },
@@ -141,6 +149,12 @@ pub fn sniff_format(header: &[u8]) -> Option<AudioFormat> {
     }
     if header.len() >= 12 && &header[4..8] == b"ftyp" {
         return Some(AudioFormat::M4a);
+    }
+    if header.starts_with(b"OggS") {
+        return Some(AudioFormat::Ogg);
+    }
+    if header.len() >= 7 && header[0] == 0xFF && header[1] & 0xF6 == 0xF0 {
+        return Some(AudioFormat::Aac);
     }
     if header.len() >= 3 && &header[0..3] == b"ID3" {
         return Some(AudioFormat::Mp3);
@@ -265,6 +279,13 @@ fn probe_mp3(head: &[u8]) -> HeaderInfo {
     (None, None, None)
 }
 
+fn probe_ogg(head: &[u8]) -> Result<HeaderInfo, ImportError> {
+    let identification = head.get(27 + usize::from(head[26])..).filter(|packet| {
+        packet.len() >= 30 && packet.starts_with(b"\x01vorbis")
+    }).ok_or_else(|| ImportError::Malformed(AudioFormat::Ogg, "expected Ogg Vorbis audio".into()))?;
+    Ok((u32le(identification, 12), Some(u16::from(identification[11])), None))
+}
+
 /// Minimal ISO-BMFF walk: moov/mvhd for duration; moov/trak/.../stsd/mp4a for rate & channels.
 fn probe_m4a(file: &mut fs::File, size: u64) -> Result<HeaderInfo, ImportError> {
     fn walk(
@@ -367,19 +388,21 @@ pub fn probe_audio_file(path: &Path, max_bytes: u64) -> Result<ProbedAudio, Impo
     let mut file = fs::File::open(path)?;
     let mut head = vec![0u8; HEADER_PROBE_BYTES.min(size as usize)];
     file.read_exact(&mut head)?;
-    match sniff_format(&head) {
-        Some(found) if found == expected => {}
+    let actual = match sniff_format(&head) {
+        Some(found) if found == expected || (expected == AudioFormat::Aac && found == AudioFormat::M4a) => found,
         _ => return Err(ImportError::HeaderMismatch { expected }),
-    }
+    };
 
-    let (sample_rate, channels, duration_ms) = match expected {
+    let (sample_rate, channels, duration_ms) = match actual {
         AudioFormat::Wav => probe_wav(&mut file, size)?,
         AudioFormat::Flac => probe_flac(&head)?,
         AudioFormat::Mp3 => probe_mp3(&head),
+        AudioFormat::Ogg => probe_ogg(&head)?,
         AudioFormat::M4a => probe_m4a(&mut file, size)?,
+        AudioFormat::Aac => (None, None, None),
     };
     Ok(ProbedAudio {
-        format: expected,
+        format: actual,
         bytes: size,
         sample_rate,
         channels,

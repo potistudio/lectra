@@ -1,4 +1,5 @@
 pub mod asr_runtime;
+mod crispasr_engine;
 pub mod audio_capture;
 pub mod audio_import;
 pub mod commands;
@@ -176,9 +177,14 @@ pub fn run() {
             commands::open_privacy_settings,
             commands::detect_zoom_meeting,
         ])
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        fatal_error("Lectra failed to start.\nLectra を起動できませんでした。", &e.to_string());
+        .build(tauri::generate_context!());
+    match result {
+        Ok(app) => app.run(|handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                handle.state::<AppState>().crispasr.shutdown();
+            }
+        }),
+        Err(e) => fatal_error("Lectra failed to start.\nLectra を起動できませんでした。", &e.to_string()),
     }
 }
 

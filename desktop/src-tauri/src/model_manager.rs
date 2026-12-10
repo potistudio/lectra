@@ -19,13 +19,14 @@
 //! This module has no dependency on `server/`.
 
 use crate::settings::looks_like_secret;
-use crate::worker_bridge::{WorkerBridge, WorkerError};
+use crate::asr_runtime;
+use crate::crispasr_engine::{runtime_label, AsrModel, AudioInput, CrispAsrEngine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
@@ -729,6 +730,30 @@ pub fn loopback_request(
     connect_timeout: Duration,
     read_timeout: Duration,
 ) -> Result<LoopbackResponse, String> {
+    loopback_request_with_body(
+        method,
+        url,
+        body.map(|bytes| LoopbackBody { content_type: "application/json", length: bytes.len() as u64, reader: bytes }),
+        None,
+        connect_timeout,
+        read_timeout,
+    )
+}
+
+pub(crate) struct LoopbackBody<'a, R> {
+    pub content_type: &'a str,
+    pub length: u64,
+    pub reader: R,
+}
+
+pub(crate) fn loopback_request_with_body(
+    method: &str,
+    url: &LoopbackUrl,
+    body: Option<LoopbackBody<'_, impl Read>>,
+    bearer: Option<&str>,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<LoopbackResponse, String> {
     let addr = (url.host.as_str(), url.port)
         .to_socket_addrs()
         .map_err(|e| format!("cannot resolve {}: {}", url.host, e))?
@@ -736,22 +761,27 @@ pub fn loopback_request(
         .ok_or_else(|| format!("cannot resolve {}", url.host))?;
     let mut stream = TcpStream::connect_timeout(&addr, connect_timeout)
         .map_err(|e| format!("cannot connect to {}:{}: {}", url.host, url.port, e))?;
-    stream.set_read_timeout(Some(read_timeout)).ok();
-    stream.set_write_timeout(Some(connect_timeout)).ok();
+    stream.set_read_timeout(Some(read_timeout)).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(Some(read_timeout)).map_err(|e| e.to_string())?;
     let host_header = if url.host == "::1" { format!("[::1]:{}", url.port) } else { format!("{}:{}", url.host, url.port) };
     let mut req = format!(
         "{} {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: lectra-desktop\r\nAccept: */*\r\nConnection: close\r\n",
         method, url.path, host_header
     );
-    if let Some(b) = body {
-        req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
+    if let Some(key) = bearer {
+        req.push_str(&format!("Authorization: Bearer {key}\r\n"));
+    }
+    if let Some(b) = &body {
+        req.push_str(&format!("Content-Type: {}\r\nContent-Length: {}\r\n", b.content_type, b.length));
     }
     req.push_str("\r\n");
     stream.write_all(req.as_bytes()).map_err(|e| format!("request write failed: {}", e))?;
     if let Some(b) = body {
-        stream.write_all(b).map_err(|e| format!("request write failed: {}", e))?;
+        let sent = io::copy(&mut b.reader.take(b.length), &mut stream).map_err(|e| format!("request write failed: {}", e))?;
+        if sent != b.length {
+            return Err("request body ended before its Content-Length".into());
+        }
     }
-    stream.flush().ok();
 
     let mut reader = BufReader::new(stream);
     let mut status_line = String::new();
@@ -1993,7 +2023,7 @@ pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck 
                 "local inference worker running (protocol {})",
                 h.get("protocol").and_then(Value::as_str).unwrap_or("?")
             ),
-            Err(e) => format!("worker unavailable ({}); recording and history still work, ASR is queued", redact(e)),
+            Err(e) => format!("worker unavailable ({}); recording, history and CrispASR are independent of the Python worker", redact(e)),
         },
     });
 
@@ -2030,6 +2060,19 @@ pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck 
         },
     });
 
+    let runtime = asr_runtime::installed_runtime(inp.data_dir);
+    let asr_runtime_ready = matches!(runtime, Ok(Some(_)));
+    items.push(PrecheckItem {
+        id: "asr_runtime".into(),
+        status: if asr_runtime_ready { CheckStatus::Ok } else { CheckStatus::Warning },
+        blocking: false,
+        detail: match runtime {
+            Ok(Some(runtime)) => runtime_label(&runtime),
+            Ok(None) => "CrispASR runtime is not installed".into(),
+            Err(e) => redact(&e),
+        },
+    });
+
     let recording_ready = items.iter().filter(|i| i.blocking).all(|i| i.status != CheckStatus::Error);
     EnvironmentPrecheck {
         os,
@@ -2047,7 +2090,7 @@ pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck 
         ollama_reachable,
         installed_models: installed,
         recording_ready,
-        transcription_ready: recording_ready && worker_available && asr_installed,
+        transcription_ready: recording_ready && asr_runtime_ready && asr_installed,
         items,
         checked_at: now(),
     }
@@ -2141,7 +2184,7 @@ pub struct SelfTestReport {
     pub audio: Option<WavInfo>,
     pub worker_available: bool,
     pub runtime_available: Option<bool>,
-    /// The worker ran the offline stub instead of the real model (pipeline check only).
+    /// Retained for consumers of the self-test report. CrispASR does not use a fallback.
     pub fallback_used: bool,
     pub segment_count: usize,
     pub transcript_preview: Option<String>,
@@ -2152,42 +2195,23 @@ pub struct SelfTestReport {
     pub checked_at: String,
 }
 
-/// Run a ~1 s synthetic WAV through the isolated worker. Uses `scratch_root/selftest-<uuid>/`
-/// and removes it afterwards; it never touches sessions in the archive.
-pub fn run_short_audio_self_test(
+/// Exercise the selected model without writing to the session archive.
+pub(crate) fn run_model_self_test(
     models: &ModelManager,
     status: &ModelStatus,
-    scratch_root: &Path,
-    worker: &mut WorkerBridge,
+    data_dir: &Path,
+    engine: &CrispAsrEngine,
 ) -> SelfTestReport {
     let started = Instant::now();
-    let mut reasons = Vec::new();
     let weights_installed = status.state == ModelState::Installed;
-    if !weights_installed {
-        reasons.push(format!("model is {:?}; install it first", status.state).to_ascii_lowercase());
-    }
-    let scratch = scratch_root.join(format!("selftest-{}", uuid::Uuid::new_v4()));
-    let wav_path = scratch.join("selftest.wav");
-    let bytes = test_tone_wav(16_000, 1_000, 440.0, 0.1);
-    let mut audio = None;
-    let write = fs::create_dir_all(&scratch).and_then(|_| fs::write(&wav_path, &bytes));
-    match write.map_err(|e| e.to_string()).and_then(|_| fs::read(&wav_path).map_err(|e| e.to_string())) {
-        Ok(read_back) => match inspect_wav(&read_back) {
-            Ok(info) => audio = Some(info),
-            Err(e) => reasons.push(format!("test audio invalid: {}", e)),
-        },
-        Err(e) => reasons.push(format!("cannot write scratch test audio: {}", e)),
-    }
-    let audio_valid = audio.is_some();
-
     let mut report = SelfTestReport {
         model_id: status.model_id.clone(),
         kind: status.kind,
         passed: false,
         model_state: status.state,
         weights_installed,
-        audio_valid,
-        audio,
+        audio_valid: false,
+        audio: None,
         worker_available: false,
         runtime_available: None,
         fallback_used: false,
@@ -2195,70 +2219,70 @@ pub fn run_short_audio_self_test(
         transcript_preview: None,
         adapter: Value::Null,
         reasons: Vec::new(),
-        scratch_cleaned: false,
+        scratch_cleaned: true,
         duration_ms: 0,
         checked_at: now(),
     };
 
     match status.kind {
-        ModelKind::Asr if audio_valid => {
-            let params = json!({
-                "audio_path": wav_path.to_string_lossy(),
-                "model_id": status.model_id,
-                "language": "auto",
-            });
-            match worker.call("self_test", params) {
-                Ok(v) => {
-                    report.worker_available = true;
-                    report.runtime_available = v.get("runtime_available").and_then(Value::as_bool);
-                    report.fallback_used = v.get("fallback_used").and_then(Value::as_bool).unwrap_or(false);
-                    report.segment_count = v.get("segment_count").and_then(Value::as_u64).unwrap_or(0) as usize;
-                    report.transcript_preview = v.get("transcript_preview").and_then(Value::as_str).map(String::from);
-                    report.adapter = v.get("adapter").cloned().unwrap_or(Value::Null);
-                    if v.pointer("/audio/valid").and_then(Value::as_bool) == Some(false) {
-                        report.audio_valid = false;
-                    }
-                    if let Some(rs) = v.get("reasons").and_then(Value::as_array) {
-                        reasons.extend(rs.iter().filter_map(Value::as_str).map(redact));
-                    }
-                    let worker_passed = v.get("passed").and_then(Value::as_bool).unwrap_or(false);
-                    report.passed = worker_passed && weights_installed && report.audio_valid && !report.fallback_used;
-                }
-                Err(WorkerError::Remote { code, message }) if code == "UNKNOWN_METHOD" => {
-                    report.worker_available = true;
-                    reasons.push(format!("worker does not support self_test ({}); update the worker", redact(&message)));
-                }
-                Err(e) => reasons.push(format!("worker unavailable: {}", redact(&e.to_string()))),
+        ModelKind::Asr => {
+            let bytes = test_tone_wav(16_000, 1_000, 440.0, 0.1);
+            let audio = inspect_wav(&bytes);
+            report.audio_valid = audio.is_ok();
+            let runtime = asr_runtime::installed_runtime(data_dir)
+                .and_then(|runtime| runtime.ok_or("CrispASR runtime is not installed".to_owned()));
+            report.runtime_available = Some(runtime.is_ok());
+            let model = AsrModel::installed(status);
+            for error in [audio.as_ref().err(), runtime.as_ref().err(), model.as_ref().err()].into_iter().flatten() {
+                report.reasons.push(redact(error));
             }
+            if let (Ok(info), Ok(runtime), Ok(model)) = (&audio, runtime, model) {
+                let audio = AudioInput {
+                    extension: "wav",
+                    bytes: bytes.len() as u64,
+                    duration_ms: info.duration_ms as i64,
+                    reader: Cursor::new(bytes),
+                };
+                match engine.transcribe(&runtime, &model, "auto", audio, 0) {
+                    Ok(segments) => {
+                        report.passed = true;
+                        report.segment_count = segments.len();
+                        report.adapter = json!({ "selected": status.model_id, "runtime": runtime_label(&runtime) });
+                        if segments.is_empty() {
+                            report.reasons.push("CrispASR processed the test tone; no words were recognized".into());
+                        } else {
+                            report.transcript_preview = Some(segments[0].verbatim.clone());
+                        }
+                    }
+                    Err(e) => report.reasons.push(redact(&e)),
+                }
+            }
+            report.audio = audio.ok();
         }
-        ModelKind::Asr => {}
         ModelKind::Llm | ModelKind::Embedding => {
-            // Audio is not an input for these models; verify the runtime has the model.
+            if !weights_installed {
+                report.reasons.push(format!("model is {:?}; install it first", status.state).to_ascii_lowercase());
+            }
             match (status.install_method, status.ollama_tag.as_deref()) {
                 (InstallMethod::Ollama, Some(tag)) => match models.ollama_models(Duration::from_secs(2)) {
                     Ok(names) => {
                         report.runtime_available = Some(true);
                         let has = ModelManager::ollama_has(&names, tag);
                         if !has {
-                            reasons.push(format!("'{}' not found in the local Ollama library", tag));
+                            report.reasons.push(format!("'{}' not found in the local Ollama library", tag));
                         }
                         report.passed = has && weights_installed;
                     }
                     Err(e) => {
                         report.runtime_available = Some(false);
-                        reasons.push(format!("Ollama not reachable: {}", redact(&e)));
+                        report.reasons.push(format!("Ollama not reachable: {}", redact(&e)));
                     }
                 },
-                _ => {
-                    report.runtime_available = None;
-                    reasons.push("no local runtime binding to exercise for this model yet".into());
-                }
+                _ => report.reasons.push("no local runtime binding to exercise for this model yet".into()),
             }
         }
     }
 
-    report.scratch_cleaned = fs::remove_dir_all(&scratch).is_ok() || !scratch.exists();
-    report.reasons = reasons;
     report.duration_ms = started.elapsed().as_millis() as u64;
     report
 }

@@ -644,6 +644,25 @@ impl LocalStore {
         revision: &TranscriptRevision,
         set_current: bool,
     ) -> StorageResult<()> {
+        self.save_revision(revision, set_current, None)
+    }
+
+    pub(crate) fn finish_asr_job(
+        &self,
+        job_id: &str,
+        revision: &TranscriptRevision,
+        set_current: bool,
+    ) -> StorageResult<Job> {
+        self.save_revision(revision, set_current, Some(job_id))?;
+        self.get_job(job_id)
+    }
+
+    fn save_revision(
+        &self,
+        revision: &TranscriptRevision,
+        set_current: bool,
+        asr_job_id: Option<&str>,
+    ) -> StorageResult<()> {
         let exists: bool = self
             .conn
             .query_row(
@@ -716,6 +735,9 @@ impl LocalStore {
                 "UPDATE sessions SET current_revision_id = ?1, version = version + 1 WHERE session_id = ?2",
                 params![revision.revision_id, revision.session_id],
             )?;
+        }
+        if let Some(job_id) = asr_job_id {
+            self.update_job_status(job_id, JobStatus::Succeeded, Some(&revision.revision_id), None)?;
         }
         validate_session_id(&revision.session_id)?;
         write_file_durable(&rev_path, &serde_json::to_vec_pretty(revision)?)?;
@@ -1065,7 +1087,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Allowed stored audio container extensions (M1: never derived from untrusted free text).
-pub const ALLOWED_AUDIO_EXTS: &[&str] = &["flac", "wav", "mp3", "m4a"];
+pub const ALLOWED_AUDIO_EXTS: &[&str] = &["flac", "wav", "mp3", "ogg", "m4a", "aac"];
 
 /// `track_id` must match `^[a-zA-Z0-9_-]{1,32}$` (it becomes a directory name).
 pub fn validate_track_id(track_id: &str) -> StorageResult<()> {
@@ -1082,7 +1104,7 @@ pub fn validate_track_id(track_id: &str) -> StorageResult<()> {
     }
 }
 
-/// Normalize and allowlist an audio extension (`flac|wav|mp3|m4a`).
+/// Normalize and allowlist an audio extension.
 pub fn validate_audio_ext(ext: &str) -> StorageResult<String> {
     let lower = ext.trim_start_matches('.').to_ascii_lowercase();
     if ALLOWED_AUDIO_EXTS.contains(&lower.as_str()) {
@@ -1351,6 +1373,7 @@ impl LocalStore {
     ) -> StorageResult<Job> {
         let attempts_inc = if status == JobStatus::Running { 1 } else { 0 };
         let progress: Option<f64> = match status {
+            JobStatus::Running => Some(0.0),
             JobStatus::Succeeded => Some(1.0),
             _ => None,
         };
@@ -1370,6 +1393,14 @@ impl LocalStore {
             ],
         )?;
         self.get_job(job_id)
+    }
+
+    pub(crate) fn update_job_progress(&self, job_id: &str, progress: f64) -> StorageResult<()> {
+        self.conn.execute(
+            "UPDATE jobs SET progress = ?1, updated_at = ?2 WHERE job_id = ?3",
+            params![progress, Utc::now().to_rfc3339(), job_id],
+        )?;
+        Ok(())
     }
 
     // ---------------------------------------------------------------- settings (key-value)

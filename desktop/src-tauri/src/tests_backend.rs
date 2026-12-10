@@ -7,7 +7,9 @@ use crate::models::*;
 use crate::settings;
 use crate::storage::{sha256_hex, LocalStore};
 use crate::sync_outbox::{self as so, ConflictResolution, OutboxEntry, OutboxStatus, ServerCapabilities, SyncEntity, SyncError, SyncOutcome, SyncOwner, SyncTarget, SyncTransport};
-use crate::worker_bridge::{WorkerConfig, WorkerState};
+use crate::worker_bridge::WorkerConfig;
+#[cfg(unix)]
+use crate::worker_bridge::WorkerState;
 use chrono::{Duration, Utc};
 use std::collections::VecDeque;
 use std::fs;
@@ -138,11 +140,11 @@ fn offline_90_minute_chunked_session_lifecycle() {
         assert_eq!(manifest.recording_state, RecordingState::Finalized);
     }
 
-    // Transcribe through the worker: unavailable offline/without Python -> job failed, audio kept,
-    // recorder unaffected.
-    let outcome = state.transcribe_session(&sid, "cohere-transcribe-2.0", "ja", false).unwrap();
+    // Missing local ASR runtime fails the job and preserves recorded audio.
+    let outcome = state.transcribe_session(&sid, "cohere-transcribe-2.0", "ja").unwrap();
     assert_eq!(outcome.job.status, JobStatus::Failed);
     assert!(outcome.revision.is_none());
+    assert!(outcome.job.error.as_deref().unwrap().contains("CrispASR runtime is not installed"));
     assert_eq!(state.recording_state(), RecordingState::Idle);
     assert_eq!(lock_store(&state).list_audio_chunks(&sid).unwrap().len(), total_chunks);
 
@@ -512,8 +514,19 @@ fn audio_import_validation_and_sha256_verification() {
     // Extension/header mismatch, unsupported, too small, too large.
     let fake_mp3 = write(inbox.path(), "fake.mp3", &wav);
     assert!(matches!(probe_audio_file(&fake_mp3, u64::MAX), Err(ImportError::HeaderMismatch { expected: AudioFormat::Mp3 })));
-    let ogg = write(inbox.path(), "a.ogg", &wav);
-    assert!(matches!(probe_audio_file(&ogg, u64::MAX), Err(ImportError::UnsupportedExtension(_))));
+    let fake_ogg = write(inbox.path(), "fake.ogg", &wav);
+    assert!(matches!(probe_audio_file(&fake_ogg, u64::MAX), Err(ImportError::HeaderMismatch { expected: AudioFormat::Ogg })));
+    let mut ogg = [0u8; 64];
+    ogg[..4].copy_from_slice(b"OggS");
+    ogg[26..28].copy_from_slice(&[1, 30]);
+    ogg[28..35].copy_from_slice(b"\x01vorbis");
+    ogg[39] = 1;
+    ogg[40..44].copy_from_slice(&16_000u32.to_le_bytes());
+    let ogg = write(inbox.path(), "a.ogg", &ogg);
+    let p = probe_audio_file(&ogg, u64::MAX).unwrap();
+    assert_eq!((p.format, p.sample_rate, p.channels), (AudioFormat::Ogg, Some(16_000), Some(1)));
+    let unsupported = write(inbox.path(), "a.opus", &wav);
+    assert!(matches!(probe_audio_file(&unsupported, u64::MAX), Err(ImportError::UnsupportedExtension(_))));
     let tiny = write(inbox.path(), "tiny.wav", b"RIFF\0\0\0\0WAVE");
     assert!(matches!(probe_audio_file(&tiny, u64::MAX), Err(ImportError::TooSmall(_))));
     assert!(matches!(probe_audio_file(&wav_path, 100), Err(ImportError::TooLarge { .. })));
@@ -626,7 +639,7 @@ fn worker_crash_does_not_affect_recorder() {
     drop(store);
 
     // Transcription fails cleanly; summary still works via local fallback.
-    let t = state.transcribe_session(&s.session_id, "cohere-transcribe-2.0", "ja", false).unwrap();
+    let t = state.transcribe_session(&s.session_id, "cohere-transcribe-2.0", "ja").unwrap();
     assert_eq!(t.job.status, JobStatus::Failed);
     {
         let store = lock_store(&state);
@@ -1058,34 +1071,34 @@ fn duplicate_transcription_of_same_session_is_rejected() {
     let dir = tempdir().unwrap();
     let state = AppState::new(LocalStore::open(dir.path()).unwrap(), unavailable_worker());
     state.transcribing.lock().unwrap().insert("sess-1".into());
-    let e = state.transcribe_session("sess-1", "m", "auto", false).unwrap_err();
+    let e = state.transcribe_session("sess-1", "m", "auto").unwrap_err();
     assert!(e.contains("already running"), "{}", e);
 }
 
-#[cfg(unix)]
 #[test]
-fn transcription_records_the_model_that_actually_ran() {
+fn asr_idempotency_key_includes_model_quantization_digest_language_and_all_chunks() {
+    use crate::commands::asr_job_key;
+
     let dir = tempdir().unwrap();
-    let rev = serde_json::json!({
-        "revision_id": "r", "session_id": "s", "parent_revision_id": null, "created_at": "2026-12-08T00:00:00Z",
-        "origin": "asr", "model_id": "cohere-transcribe-2.0", "model_revision": "local-stub", "runtime": "local-deterministic-stub",
-        "transcript_mode": "verbatim",
-        "segments": [{"segment_id": "g1", "start_ms": 0, "end_ms": 1000, "speaker_id": null, "speaker_kind": "unknown",
-                      "language": "ja", "verbatim": "x", "clean": null, "edited": null, "words": []}]
-    });
-    let resp = serde_json::json!({"id": "req-1", "ok": true, "result": rev,
-        "meta": {"adapter": {"requested": "cohere-transcribe-2.0", "selected": "local-deterministic-stub", "fallback": true}}});
-    let script = format!("read line; echo '{}'; read line", resp);
-    let state = AppState::new(LocalStore::open(dir.path()).unwrap(), sh_worker(&script, 5_000, 0));
-    let sid = {
-        let store = lock_store(&state);
-        let s = store.create_session("t", SessionSource::Manual, None, vec![], RecordingState::Finalized).unwrap();
-        store.persist_audio_chunk(&s.session_id, "mic", 0, 1_000, 16_000, 1, 0, "audio/wav", "wav", b"pcm").unwrap();
-        s.session_id
-    };
-    let out = state.transcribe_session(&sid, "cohere-transcribe-2.0", "ja", true).unwrap();
-    let rev = out.revision.expect("revision");
-    assert_eq!(rev.model_id.as_deref(), Some("local-deterministic-stub"), "never claim the requested model ran");
+    let store = LocalStore::open(dir.path()).unwrap();
+    let session = store.create_session("t", SessionSource::Manual, None, vec![], RecordingState::Finalized).unwrap();
+    let sid = &session.session_id;
+    for i in 0..2 {
+        store.persist_audio_chunk(sid, "mic", i * 1000, (i + 1) * 1000, 16_000, 1, 0, "audio/wav", "wav", b"pcm").unwrap();
+    }
+    let mut chunks = store.list_audio_chunks(sid).unwrap();
+    let key = asr_job_key(sid, "nano", "q8_0", "aaa", "ja", &chunks);
+    for (model, quant, sha, lang) in [
+        ("2b", "q8_0", "aaa", "ja"),
+        ("nano", "q4_k", "aaa", "ja"),
+        ("nano", "q8_0", "bbb", "ja"),
+        ("nano", "q8_0", "aaa", "en"),
+    ] {
+        assert_ne!(key, asr_job_key(sid, model, quant, sha, lang, &chunks));
+    }
+    assert_eq!(key, asr_job_key(sid, "nano", "q8_0", "aaa", "ja", &chunks));
+    chunks[0].sha256 = "different audio in the first chunk".into();
+    assert_ne!(key, asr_job_key(sid, "nano", "q8_0", "aaa", "ja", &chunks));
 }
 
 #[cfg(unix)]
