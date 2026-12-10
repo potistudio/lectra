@@ -214,7 +214,7 @@ fn catalog_lists_all_spec_models_not_installed() {
     let by = |id: &str| list.iter().find(|s| s.model_id == id).unwrap().clone();
     assert_eq!(by("cohere-transcribe-2.0").kind, ModelKind::Asr);
     assert_eq!(by("cohere-transcribe-2.0").parameters, "2B");
-    assert_eq!(by("cohere-transcribe-2.0").recommended_ram_gb, Some(16));
+    assert_eq!(by("cohere-transcribe-2.0").recommended_ram_gb, Some(8));
     // Sizes describe the default (recommended) quantization.
     assert_eq!(by("cohere-transcribe-2.0").approx_bytes, 2_313_732_064);
     assert!(by(NANO).low_memory);

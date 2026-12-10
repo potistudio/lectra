@@ -185,7 +185,8 @@ pub fn catalog() -> &'static [CatalogEntry] {
             kind: ModelKind::Asr,
             family: "cohere-transcribe",
             parameters: "2B",
-            recommended_ram_gb: Some(16),
+            // q8_0 peaks at ~4.7 GB RSS on CPU (~2.6 GB with GPU offload), measured with CrispASR.
+            recommended_ram_gb: Some(8),
             low_memory: false,
             install_method: InstallMethod::DirectDownload,
             default_quantization: "q8_0",
