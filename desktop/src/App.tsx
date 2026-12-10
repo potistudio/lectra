@@ -765,11 +765,11 @@ export const App: React.FC = () => {
               zoomAutoFillTitle={settings.zoomAutoFillTitle}
               onRefreshZoom={() => void refreshZoom()}
               onSearchChange={(q) => void handleSearch(q)}
-              onStartRecording={async (title, courseId) => {
+              onStartRecording={async (title, courseId, audioSource) => {
                 setErrorMsg(null);
                 try {
                   setElapsedMs(0);
-                  const created = await desktopApi.startManualRecording(title, courseId);
+                  const created = await desktopApi.startManualRecording(title, courseId, audioSource);
                   setSelectedSessionId(created.session_id);
                   await refreshCore();
                 } catch (err) {

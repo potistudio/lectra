@@ -19,7 +19,7 @@ import {
   Upload,
   Video,
 } from "lucide-react";
-import { ZoomWindowStatus, isTauriRuntime } from "../api/client";
+import { RecordingAudioSource, ZoomWindowStatus, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 
 interface HomePageProps {
@@ -36,7 +36,7 @@ interface HomePageProps {
   zoomAutoFillTitle: boolean;
   onRefreshZoom: () => void;
   onSearchChange: (q: string) => void;
-  onStartRecording: (title: string, courseId: string | null) => void;
+  onStartRecording: (title: string, courseId: string | null, audioSource: RecordingAudioSource) => void;
   onPauseRecording: () => void;
   onResumeRecording: () => void;
   onStopRecording: () => void;
@@ -71,6 +71,9 @@ export const HomePage: React.FC<HomePageProps> = ({
   const isJa = locale === "ja";
   const [title, setTitle] = useState("");
   const [courseId, setCourseId] = useState<string>("");
+  const [audioSource, setAudioSource] = useState<RecordingAudioSource>("mic");
+  const [audioSourceTouched, setAudioSourceTouched] = useState(false);
+  const zoomCaptureSupported = zoomStatus?.audio_capture_supported ?? false;
   const isRecording = recordingState === "recording";
   const isPaused = recordingState === "paused";
   const isActive = isRecording || isPaused;
@@ -87,6 +90,13 @@ export const HomePage: React.FC<HomePageProps> = ({
       setCourseId((prev) => (prev === "" ? zoomStatus.matched_course_id ?? prev : prev));
     }
   }, [zoomStatus, zoomAutoFillTitle, isActive]);
+
+  // Switch to Zoom audio once a meeting is detected, unless the user picked a source themselves.
+  useEffect(() => {
+    if (!audioSourceTouched && !isActive && zoomStatus?.in_meeting && zoomCaptureSupported) {
+      setAudioSource("zoom");
+    }
+  }, [zoomStatus, zoomCaptureSupported, audioSourceTouched, isActive]);
 
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -138,12 +148,13 @@ export const HomePage: React.FC<HomePageProps> = ({
               onClick={() =>
                 onStartRecording(
                   zoomStatus.suggested_title ?? title,
-                  zoomStatus.matched_course_id ?? (courseId || null)
+                  zoomStatus.matched_course_id ?? (courseId || null),
+                  zoomCaptureSupported ? "zoom" : audioSource
                 )
               }
             >
               <Mic size={13} />
-              {isJa ? "この授業を録音開始" : "Record Meeting"}
+              {t.home.recordMeeting}
             </button>
           </div>
         </section>
@@ -208,12 +219,29 @@ export const HomePage: React.FC<HomePageProps> = ({
                   </option>
                 ))}
               </select>
+              <select
+                className="select"
+                style={{ maxWidth: 240 }}
+                value={audioSource}
+                disabled={isActive}
+                onChange={(e) => {
+                  setAudioSourceTouched(true);
+                  setAudioSource(e.target.value as RecordingAudioSource);
+                }}
+                aria-label={t.home.audioSource}
+                title={audioSource === "zoom" ? t.home.sourceZoomHint : t.home.audioSource}
+              >
+                <option value="mic">{t.home.sourceMic}</option>
+                <option value="zoom" disabled={!zoomCaptureSupported}>
+                  {zoomCaptureSupported ? t.home.sourceZoom : t.home.sourceZoomUnsupported}
+                </option>
+              </select>
 
               {!isActive ? (
                 <>
                   <button
                     className="btn btn-primary"
-                    onClick={() => onStartRecording(title, courseId || null)}
+                    onClick={() => onStartRecording(title, courseId || null, audioSource)}
                   >
                     <Mic size={14} />
                     {t.home.startRec}

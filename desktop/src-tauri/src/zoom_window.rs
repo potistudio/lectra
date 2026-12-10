@@ -23,6 +23,8 @@ pub struct ZoomWindowStatus {
     /// `"core_graphics"` on macOS, `"win32_windows"` on Windows, `"unsupported"` elsewhere.
     pub detection_method: String,
     pub note: Option<String>,
+    /// True where Lectra can record the Zoom audio itself (Windows process loopback).
+    pub audio_capture_supported: bool,
 }
 
 /// One window as reported by the OS: owning process name and (possibly hidden) title.
@@ -237,6 +239,7 @@ pub fn summarize_zoom_windows(
         matched_course_name: matched.map(|m| m.1),
         detection_method: detection_method.into(),
         note,
+        audio_capture_supported: cfg!(windows),
     }
 }
 

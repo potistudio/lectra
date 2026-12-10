@@ -144,7 +144,12 @@ export interface ZoomWindowStatus {
   matched_course_name: string | null;
   detection_method: string;
   note: string | null;
+  /** True where Lectra can record the Zoom audio itself (Windows process loopback). */
+  audio_capture_supported: boolean;
 }
+
+/** `mic`: default input device. `zoom`: only the Zoom client's audio (Windows). */
+export type RecordingAudioSource = "mic" | "zoom";
 
 export type ModelInstallState =
   | "not_installed"
@@ -852,12 +857,17 @@ export const desktopApi = {
     return Array.from({ length: 8 }, () => 0.2 + Math.random() * 0.7);
   },
 
-  async startManualRecording(title: string, courseId: string | null): Promise<SessionMetadata> {
+  async startManualRecording(
+    title: string,
+    courseId: string | null,
+    audioSource: RecordingAudioSource = "mic"
+  ): Promise<SessionMetadata> {
     if (isTauriRuntime()) {
       return tauriInvoke<SessionMetadata>("start_manual_recording", {
         title: title.trim() || "新規ローカル録音",
         courseId,
         tags: ["manual"],
+        audioSource,
       });
     }
     demoRecordingState = "recording";
@@ -866,7 +876,7 @@ export const desktopApi = {
       schema_version: SCHEMA_VERSION,
       session_id: id,
       device_id: "browser-demo",
-      source: "manual",
+      source: audioSource === "zoom" ? "zoom" : "manual",
       title: title.trim() || "新規ローカル録音",
       course_id: courseId,
       started_at: new Date().toISOString(),
@@ -1586,6 +1596,7 @@ export const desktopApi = {
       matched_course_name: "科学技術社会論",
       detection_method: "browser-demo",
       note: null,
+      audio_capture_supported: true,
     };
   },
 };
