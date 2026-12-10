@@ -12,6 +12,9 @@
   },
   "dependencies": {
     "@lectra/schema": "workspace:*",
+    "@serendie/design-token": "^1.4.6",
+    "@serendie/symbols": "^1.0.3",
+    "@serendie/ui": "^3.7.3",
     "@tauri-apps/api": "^2.5.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
