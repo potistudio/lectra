@@ -168,6 +168,7 @@ pub fn run() {
             commands::list_summaries,
             commands::create_local_summary,
             commands::get_ollama_status,
+            commands::open_help_link,
             commands::list_cloud_api_keys,
             commands::set_cloud_api_key,
             commands::delete_cloud_api_key,

@@ -56,6 +56,7 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   aiProfile: "local_standard",
   cloudProvider: "openai",
   cloudModelId: "gpt-4.1-mini",
+  summaryEngine: "ollama",
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
@@ -944,7 +945,9 @@ export const App: React.FC = () => {
                 try {
                   const out = await desktopApi.generateLocalSummary(selectedSession.session_id, templateId);
                   await loadSessionDetail(selectedSession.session_id);
-                  if (out.note) setNoticeMsg(out.note);
+                  if (out.fallbackReason) {
+                    setNoticeMsg(t.detail.summaryFallback.replace("{reason}", out.fallbackReason));
+                  }
                 } catch (err) {
                   showError(err);
                 }

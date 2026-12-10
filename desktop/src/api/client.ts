@@ -137,6 +137,8 @@ export interface LocalSettingsState {
   aiProfile: AiProfile;
   cloudProvider: string;
   cloudModelId: string;
+  /** Summarizer: local Ollama LLM, a cloud API, or the built-in extractive summary. */
+  summaryEngine: SummaryEngine;
   autoRecordZoom: boolean;
   zoomAutoFillTitle: boolean;
   zoomAutoStart: boolean;
@@ -152,6 +154,31 @@ export interface LocalSettingsState {
   retentionDays: number;
   rawBackend?: Record<string, unknown>;
 }
+
+export type SummaryEngine = "ollama" | "cloud" | "extractive";
+export type CloudProvider = "openai" | "anthropic" | "gemini" | "openrouter";
+export const CLOUD_PROVIDERS: CloudProvider[] = ["openai", "anthropic", "gemini", "openrouter"];
+/** Starting model id per provider; the user can type any model the provider offers. */
+export const DEFAULT_CLOUD_MODEL: Record<CloudProvider, string> = {
+  openai: "gpt-4.1-mini",
+  anthropic: "claude-sonnet-5-5",
+  gemini: "gemini-2.5-flash",
+  openrouter: "openai/gpt-4.1-mini",
+};
+
+export interface OllamaStatus {
+  reachable: boolean;
+  base_url: string;
+  models: string[];
+  error: string | null;
+}
+
+export interface CloudKeyStatus {
+  provider: CloudProvider;
+  configured: boolean;
+}
+
+export type HelpLinkId = "ollama_download" | `${CloudProvider}_keys`;
 
 export interface PermissionActionResult {
   status: "granted" | "prompted" | "denied" | "unavailable";
@@ -499,6 +526,7 @@ let demoSettings: LocalSettingsState = {
   aiProfile: "local_standard",
   cloudProvider: "openai",
   cloudModelId: "gpt-4.1-mini",
+  summaryEngine: "ollama",
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
@@ -650,6 +678,7 @@ let demoModels: ModelItem[] = [
 ];
 
 const activeDownloadTimers = new Map<string, number>();
+const demoCloudKeys = new Set<CloudProvider>();
 
 function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
   return {
@@ -659,6 +688,12 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     aiProfile: (raw.ai_profile as AiProfile) ?? "local_standard",
     cloudProvider: String(raw.cloud_provider ?? "openai"),
     cloudModelId: String(raw.cloud_model_id ?? "gpt-4.1-mini"),
+    summaryEngine:
+      raw.summary_engine === "cloud" || raw.summary_engine === "extractive" || raw.summary_engine === "ollama"
+        ? raw.summary_engine
+        : raw.ai_profile === "cloud_api"
+          ? "cloud"
+          : "ollama",
     autoRecordZoom: Boolean(raw.auto_record_enabled),
     zoomAutoFillTitle: raw.zoom_auto_fill_title !== undefined ? Boolean(raw.zoom_auto_fill_title) : true,
     zoomAutoStart: Boolean(raw.zoom_auto_start ?? false),
@@ -683,8 +718,9 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     language: s.language,
     theme: s.theme,
     ai_profile: s.aiProfile,
-    cloud_provider: s.aiProfile === "cloud_api" ? s.cloudProvider : null,
-    cloud_model_id: s.aiProfile === "cloud_api" ? s.cloudModelId : null,
+    cloud_provider: s.cloudProvider || null,
+    cloud_model_id: s.cloudModelId || null,
+    summary_engine: s.summaryEngine,
     auto_record_enabled: s.autoRecordZoom,
     zoom_auto_fill_title: s.zoomAutoFillTitle,
     zoom_auto_start: s.zoomAutoStart,
@@ -949,6 +985,31 @@ export const desktopApi = {
     return demoRecordingState;
   },
 
+  async getOllamaStatus(): Promise<OllamaStatus> {
+    if (isTauriRuntime()) return tauriInvoke<OllamaStatus>("get_ollama_status");
+    return { reachable: false, base_url: "http://127.0.0.1:11434", models: [], error: "browser demo" };
+  },
+
+  async listCloudApiKeys(): Promise<CloudKeyStatus[]> {
+    if (isTauriRuntime()) return tauriInvoke<CloudKeyStatus[]>("list_cloud_api_keys");
+    return CLOUD_PROVIDERS.map((provider) => ({ provider, configured: demoCloudKeys.has(provider) }));
+  },
+
+  /** Stores the key in the OS secure store; it can never be read back by the UI. */
+  async setCloudApiKey(provider: CloudProvider, key: string): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke<void>("set_cloud_api_key", { provider, key });
+    demoCloudKeys.add(provider);
+  },
+
+  async deleteCloudApiKey(provider: CloudProvider): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke<void>("delete_cloud_api_key", { provider });
+    demoCloudKeys.delete(provider);
+  },
+
+  async openHelpLink(id: HelpLinkId): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke<void>("open_help_link", { id });
+  },
+
   async getStorageLocations(): Promise<StorageLocations> {
     if (isTauriRuntime()) return tauriInvoke<StorageLocations>("get_storage_locations");
     return {
@@ -1099,7 +1160,7 @@ export const desktopApi = {
   async generateLocalSummary(
     sessionId: string,
     templateId: string
-  ): Promise<{ summary: Summary; note: string | null }> {
+  ): Promise<{ summary: Summary; fallbackReason: string | null }> {
     if (isTauriRuntime()) {
       const outcome = await tauriInvoke<{
         summary: Summary;
@@ -1108,9 +1169,7 @@ export const desktopApi = {
       }>("create_local_summary", { sessionId, templateId, useWorker: true });
       return {
         summary: outcome.summary,
-        note: outcome.used_fallback
-          ? `ローカル抽出フォールバックを使用しました（理由: ${outcome.fallback_reason ?? "worker unavailable"}）`
-          : null,
+        fallbackReason: outcome.used_fallback ? outcome.fallback_reason ?? "worker unavailable" : null,
       };
     }
     const revs = demoRevisions[sessionId] ?? [];
@@ -1133,7 +1192,7 @@ export const desktopApi = {
       })),
     };
     demoSummaries[sessionId] = [summary, ...(demoSummaries[sessionId] ?? [])];
-    return { summary, note: null };
+    return { summary, fallbackReason: null };
   },
 
   async updatePolicy(sessionId: string, policy: SessionPolicy): Promise<SessionMetadata> {

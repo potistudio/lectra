@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Cloud, Cpu, ExternalLink, HardDrive, Mic, Server, ShieldCheck, Wand2 } from "lucide-react";
+import { Cloud, Cpu, ExternalLink, HardDrive, Mic, Server, ShieldCheck, Sparkles, Wand2 } from "lucide-react";
 import {
   AsrRuntimeDetection,
   AsrRuntimeStatus,
@@ -12,6 +12,7 @@ import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
+import { SummaryEngineCard } from "../components/SummaryEngineCard";
 
 type SettingsTab = "general" | "models" | "integrations" | "storage";
 
@@ -265,21 +266,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </select>
               </div>
               <div>
-                <label htmlFor="settings-default-llm-model" className="muted" style={{ display: "block", marginBottom: 4 }}>
-                  {t.settings.defaultLlmModelLabel}
-                </label>
-                <select
-                  id="settings-default-llm-model"
-                  className="select"
-                  value={settings.defaultLlmModel}
-                  onChange={(e) => onUpdateSettings({ defaultLlmModel: e.target.value })}
-                >
-                  <option value="qwen3.5:9b">Qwen 3.5 9B（標準推奨 · RAM 16GB+）</option>
-                  <option value="qwen3.5:4b">Qwen 3.5 4B（軽量・高速）</option>
-                  <option value="gemma3:4b">Gemma 3 4B（軽量・自然な日本語）</option>
-                </select>
-              </div>
-              <div>
                 <label htmlFor="settings-asr-target" className="muted" style={{ display: "block", marginBottom: 4 }}>
                   {t.settings.asrTargetLabel}
                 </label>
@@ -318,6 +304,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </select>
               </div>
             </div>
+          </section>
+
+          <section className="card stack">
+            <h2 className="card-title">
+              <Sparkles size={16} aria-hidden="true" />
+              {t.summaryEngine.title}
+            </h2>
+            <SummaryEngineCard
+              locale={locale}
+              settings={settings}
+              models={models}
+              onUpdateSettings={onUpdateSettings}
+              onDownloadModel={(id) => onDownloadModel(id)}
+            />
           </section>
 
           <section className="card stack">

@@ -1129,6 +1129,32 @@ pub async fn create_local_summary(app: AppHandle, session_id: String, template_i
     blocking(app, move |s| s.create_local_summary(&session_id, template_id.as_deref().unwrap_or("lecture_summary"), use_worker.unwrap_or(true))).await
 }
 
+/// Fixed help pages the UI may open in the browser. Only these ids are accepted, so the UI cannot
+/// be used to open arbitrary URLs.
+pub(crate) fn help_link_url(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "ollama_download" => "https://ollama.com/download",
+        "openai_keys" => "https://platform.openai.com/api-keys",
+        "anthropic_keys" => "https://console.anthropic.com/settings/keys",
+        "gemini_keys" => "https://aistudio.google.com/apikey",
+        "openrouter_keys" => "https://openrouter.ai/settings/keys",
+        _ => return None,
+    })
+}
+
+#[tauri::command]
+pub fn open_help_link(id: String) -> Result<(), String> {
+    let url = help_link_url(&id).ok_or_else(|| format!("unknown help link: {id}"))?;
+    #[cfg(windows)]
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    // explorer.exe exits non-zero even on success, so only a failed spawn is an error.
+    cmd.arg(url).spawn().map(|_| ()).map_err(err)
+}
+
 #[tauri::command]
 pub async fn get_ollama_status(app: AppHandle) -> Result<OllamaStatus, String> {
     blocking(app, |s| Ok(s.ollama_status())).await

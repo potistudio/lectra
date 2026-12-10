@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  Cloud,
   Cpu,
   ExternalLink,
   Mic,
@@ -30,6 +29,7 @@ import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { QuantizationSelector } from "../components/QuantizationSelector";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
+import { SummaryEngineCard } from "../components/SummaryEngineCard";
 
 interface OnboardingPageProps {
   /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
@@ -74,8 +74,9 @@ interface OnboardingPageProps {
   onCloseReopen?: () => void;
 }
 
-const STANDARD_BUNDLE = ["cohere-transcribe-2.0", "qwen3.5:9b", "qwen3-embedding:0.6b"];
-const LIGHT_BUNDLE = ["cohere-transcribe-2.0-nano", "qwen3.5:4b", "qwen3-embedding:0.6b"];
+type Step = 1 | 2 | 3 | 4 | 5;
+/** Pulled through Ollama together with the summary LLM (semantic search). */
+const OLLAMA_EMBEDDING_MODEL = "qwen3-embedding:0.6b";
 
 export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   locale,
@@ -113,7 +114,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   onComplete,
   onCloseReopen,
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<Step>(1);
   const [showCustomModels, setShowCustomModels] = useState(false);
   const [profileTouched, setProfileTouched] = useState(false);
   const [asrQuantByModel, setAsrQuantByModel] = useState<Record<string, string>>({});
@@ -145,6 +146,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     { id: 2 as const, label: t.onboarding.step2 },
     { id: 3 as const, label: t.onboarding.step3 },
     { id: 4 as const, label: t.onboarding.step4 },
+    { id: 5 as const, label: t.onboarding.step5 },
   ];
 
   const selectProfile = (profile: AiProfile) => {
@@ -166,19 +168,20 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     }
   };
 
-  const targetBundleIds =
-    selectedProfile === "local_standard"
-      ? STANDARD_BUNDLE
-      : selectedProfile === "local_light"
-        ? LIGHT_BUNDLE
-        : [];
-
   const activeBundleAsrId =
     selectedProfile === "local_standard"
       ? "cohere-transcribe-2.0"
       : selectedProfile === "local_light"
         ? "cohere-transcribe-2.0-nano"
         : null;
+  // "Recording only" downloads nothing; otherwise the ASR model plus, for Ollama summaries,
+  // the chosen LLM and the embedding model.
+  const targetBundleIds = activeBundleAsrId
+    ? [
+        activeBundleAsrId,
+        ...(settings.summaryEngine === "ollama" ? [settings.defaultLlmModel, OLLAMA_EMBEDDING_MODEL] : []),
+      ]
+    : [];
   const activeBundleAsrModel = activeBundleAsrId
     ? models.find((m) => m.model_id === activeBundleAsrId) ?? null
     : null;
@@ -405,7 +408,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           <div>
             <h3 className="card-title">
               <Sparkles size={16} aria-hidden="true" />
-              {isJa ? "文字起こし・要約の方式を選択" : "Choose Transcription & Summary Setup"}
+              {t.onboarding.asrModelTitle}
             </h3>
             <div className="muted" style={{ marginTop: 4 }}>
               {isJa
@@ -436,15 +439,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                       : "CPU / Low RAM",
                   desc: t.onboarding.lightDesc,
                   icon: <Cpu size={15} aria-hidden="true" style={{ color: "var(--success)" }} />,
-                },
-                {
-                  id: "cloud_api" as AiProfile,
-                  title: isJa ? "クラウド API を使う" : "Use Cloud API",
-                  badge: isJa ? "モデルDL不要" : "No Model Download",
-                  desc: isJa
-                    ? "OpenAI / Anthropic / Gemini / OpenRouter 等の API 経由で要約・チャットを利用"
-                    : "Use OpenAI, Anthropic, Gemini, or OpenRouter API for summaries & chat",
-                  icon: <Cloud size={15} aria-hidden="true" style={{ color: "var(--accent)" }} />,
                 },
                 {
                   id: "recording_only" as AiProfile,
@@ -504,49 +498,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             </div>
           )}
 
-          {selectedProfile === "cloud_api" && (
-            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14 }}>
-              <strong style={{ fontSize: 13 }}>
-                {isJa ? "クラウド API 設定（API キーは別途セキュア保管）" : "Cloud API Settings"}
-              </strong>
-              <div className="grid-2">
-                <div>
-                  <label htmlFor="onboarding-cloud-provider" className="muted" style={{ display: "block", marginBottom: 3 }}>
-                    Provider
-                  </label>
-                  <select
-                    id="onboarding-cloud-provider"
-                    className="select"
-                    value={settings.cloudProvider}
-                    onChange={(e) => onUpdateSettings({ cloudProvider: e.target.value })}
-                  >
-                    <option value="openai">OpenAI API</option>
-                    <option value="anthropic">Anthropic API</option>
-                    <option value="gemini">Google Gemini API</option>
-                    <option value="openrouter">OpenRouter</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="onboarding-cloud-model" className="muted" style={{ display: "block", marginBottom: 3 }}>
-                    Model ID
-                  </label>
-                  <input
-                    id="onboarding-cloud-model"
-                    className="input mono"
-                    value={settings.cloudModelId}
-                    onChange={(e) => onUpdateSettings({ cloudModelId: e.target.value })}
-                    placeholder="gpt-4.1-mini / claude-sonnet / gemini-2.5-flash"
-                  />
-                </div>
-              </div>
-              <div className="muted">
-                {isJa
-                  ? "※ セッションごとに外部送信の許可フラグを ON にした講義のみ API へ送信されます。"
-                  : "Data is sent only for sessions where cloud AI is explicitly enabled."}
-              </div>
-            </div>
-          )}
-
           {/* Custom Model Picker Toggle at Bottom */}
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
             <button
@@ -592,8 +543,30 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         </section>
       )}
 
-      {/* Step 4: Download Selected Bundle + Zoom Auto-Title & Finish */}
+      {/* Step 4: Summary engine (Ollama / cloud API / none) */}
       {step === 4 && (
+        <section className="card stack">
+          <div>
+            <h3 className="card-title">
+              <Sparkles size={16} aria-hidden="true" />
+              {t.summaryEngine.title}
+            </h3>
+            <div className="muted" style={{ marginTop: 4 }}>
+              {t.summaryEngine.subtitle}
+            </div>
+          </div>
+          <SummaryEngineCard
+            locale={locale}
+            settings={settings}
+            models={models}
+            onUpdateSettings={onUpdateSettings}
+            onDownloadModel={(id) => onDownloadModel(id)}
+          />
+        </section>
+      )}
+
+      {/* Step 5: Download Selected Bundle + Zoom Auto-Title & Finish */}
+      {step === 5 && (
         <section className="card stack">
           <h3 className="card-title">
             <CheckCircle2 size={16} aria-hidden="true" />
@@ -744,17 +717,17 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           type="button"
           className="btn"
           disabled={step === 1}
-          onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4)}
+          onClick={() => setStep((s) => Math.max(1, s - 1) as Step)}
         >
           <ArrowLeft size={14} aria-hidden="true" />
           {isJa ? "戻る" : "Back"}
         </button>
 
-        {step < 4 ? (
+        {step < 5 ? (
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setStep((s) => Math.min(4, s + 1) as 1 | 2 | 3 | 4)}
+            onClick={() => setStep((s) => Math.min(5, s + 1) as Step)}
           >
             {isJa ? "次へ" : "Next"}
             <ArrowRight size={14} aria-hidden="true" />
