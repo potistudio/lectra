@@ -63,8 +63,13 @@ pub struct AppState {
     /// CrispASR executable install / self-test (DESIGN-crispasr §2). Own lock, like `models`.
     pub asr_runtime: Arc<AsrRuntimeManager>,
     pub(crate) crispasr: CrispAsrEngine,
-    /// Live microphone capture of the active recording (None when idle or capture disabled).
+    /// Live capture of the active recording (None when idle or capture disabled).
     pub capture: Mutex<Option<CaptureHandle>>,
+    /// Own microphone on the separate `mic` track while recording Zoom audio
+    /// (`AppSettings::microphone_enabled`, off by default; SPEC-01 §3.3).
+    pub mic_capture: Mutex<Option<CaptureHandle>>,
+    /// Why the separate microphone track could not start (the Zoom recording continues).
+    mic_capture_error: Mutex<Option<String>>,
     /// Sessions with a `transcribe_session` in progress (duplicate-run guard).
     pub(crate) transcribing: Mutex<HashSet<String>>,
 }
@@ -178,6 +183,8 @@ impl AppState {
             asr_runtime: AsrRuntimeManager::new(data_dir, downloader),
             crispasr,
             capture: Mutex::new(None),
+            mic_capture: Mutex::new(None),
+            mic_capture_error: Mutex::new(None),
             transcribing: Mutex::new(HashSet::new()),
         }
     }
@@ -226,9 +233,26 @@ impl AppState {
                     return Err(format!("録音を開始できませんでした / could not start audio capture: {}", err(e)));
                 }
             }
+            *lock(&self.mic_capture_error) = None;
+            let mic_wanted = matches!(source, CaptureSource::ProcessLoopback { .. })
+                && settings::load_app_settings(&lock(&self.store)).map(|s| s.microphone_enabled).unwrap_or(false);
+            if mic_wanted {
+                // The lecture audio matters most: a failing microphone never stops the Zoom track.
+                let sink = self.chunk_sink(session.session_id.clone(), MIC_TRACK_ID);
+                match CaptureHandle::start(CaptureSource::DefaultInput, sink) {
+                    Ok(handle) => *lock(&self.mic_capture) = Some(handle),
+                    Err(e) => {
+                        *lock(&self.mic_capture_error) =
+                            Some(format!("マイクの別トラックを録音できません / own microphone track unavailable: {}", err(e)))
+                    }
+                }
+            }
         }
         if let Err(e) = rec.start_manual(session.session_id.clone()) {
             if let Some(mut h) = lock(&self.capture).take() {
+                let _ = h.stop();
+            }
+            if let Some(mut h) = lock(&self.mic_capture).take() {
                 let _ = h.stop();
             }
             return Err(err(e));
@@ -267,7 +291,13 @@ impl AppState {
     }
 
     pub fn audio_level(&self) -> AudioLevelReport {
-        lock(&self.capture).as_ref().map(CaptureHandle::level).unwrap_or_default()
+        let mut report = lock(&self.capture).as_ref().map(CaptureHandle::level).unwrap_or_default();
+        if report.error.is_none() {
+            report.error = lock(&self.mic_capture_error)
+                .clone()
+                .or_else(|| lock(&self.mic_capture).as_ref().and_then(|c| c.level().error));
+        }
+        report
     }
 
     fn active_session(rec: &RecordingController) -> Result<String, String> {
@@ -285,6 +315,9 @@ impl AppState {
         if let Some(c) = lock(&self.capture).as_ref() {
             let _ = c.pause(); // store lock is NOT held here (capture thread needs it)
         }
+        if let Some(c) = lock(&self.mic_capture).as_ref() {
+            let _ = c.pause();
+        }
         let store = lock(&self.store);
         store.set_recording_state(&sid, RecordingState::Paused).map_err(err)?;
         Ok(rec.state().clone())
@@ -295,6 +328,9 @@ impl AppState {
         let sid = Self::active_session(&rec)?;
         rec.resume().map_err(err)?;
         if let Some(c) = lock(&self.capture).as_ref() {
+            c.resume()?;
+        }
+        if let Some(c) = lock(&self.mic_capture).as_ref() {
             c.resume()?;
         }
         let store = lock(&self.store);
@@ -340,6 +376,10 @@ impl AppState {
             return Err(format!("cannot stop: recorder is {:?}", rec.state()));
         }
         let capture_result = lock(&self.capture).take().map(|mut c| c.stop());
+        // The microphone track is secondary: its failures are reported through audio_level.
+        if let Some(mut c) = lock(&self.mic_capture).take() {
+            let _ = c.stop();
+        }
         rec.finalize().map_err(err)?;
         if let Some(sid) = sid {
             let store = lock(&self.store);
@@ -466,9 +506,17 @@ impl AppState {
                 return Err("imported audio session must contain one original file".into());
             }
             let mut segments = Vec::new();
+            // Next to a Zoom track, the microphone track is the user's own voice (SPEC-01 §4).
+            let has_zoom_track = chunks.iter().any(|c| c.track_id == ZOOM_TRACK_ID);
             for (index, chunk) in chunks.iter().enumerate() {
                 let audio = asr_audio_input(chunk, &session_dir, &data_dir.join("tmp"))?;
-                segments.extend(self.crispasr.transcribe(&runtime, &model, language, audio, chunk.start_ms)?);
+                let mut segs = self.crispasr.transcribe(&runtime, &model, language, audio, chunk.start_ms)?;
+                if has_zoom_track && chunk.track_id == MIC_TRACK_ID {
+                    for seg in &mut segs {
+                        seg.speaker_kind = "self".into();
+                    }
+                }
+                segments.extend(segs);
                 lock(&self.store).update_job_progress(&job.job_id, (index + 1) as f64 / chunks.len() as f64)
                     .map_err(err)?;
             }

@@ -69,6 +69,12 @@ pub fn assemble(chunks: &[AudioChunk], session_dir: &Path, tmp_dir: &Path) -> Re
         .collect::<Result<_, _>>()?;
 
     if files.iter().all(|b| parse_pcm_wav(b).is_some()) {
+        let mut tracks: Vec<&str> = ordered.iter().map(|c| c.track_id.as_str()).collect();
+        tracks.sort_unstable();
+        tracks.dedup();
+        if tracks.len() > 1 {
+            return mix_tracks(&tracks, &ordered, &files);
+        }
         return concat_wavs(&ordered, &files);
     }
     if ordered.len() == 1 {
@@ -136,6 +142,44 @@ fn concat_wavs(ordered: &[&AudioChunk], files: &[Vec<u8>]) -> Result<SessionAudi
         bytes: encode_wav_pcm16(&samples, rate, channels),
         duration_ms: Some(duration_ms),
         converted: ordered.len() > 1,
+    })
+}
+
+/// Several tracks recorded at the same time (e.g. Zoom + own microphone): lay out each track on
+/// the session timeline and sum them (clipped) so playback hears both, in sync.
+fn mix_tracks(tracks: &[&str], ordered: &[&AudioChunk], files: &[Vec<u8>]) -> Result<SessionAudio, SessionAudioError> {
+    let mut mixed: Vec<i32> = Vec::new();
+    let mut format: Option<(u32, u16)> = None;
+    for track in tracks {
+        let (chunks, bytes): (Vec<&AudioChunk>, Vec<Vec<u8>>) = ordered
+            .iter()
+            .zip(files)
+            .filter(|(c, _)| c.track_id == *track)
+            .map(|(c, b)| (*c, b.clone()))
+            .unzip();
+        let one = concat_wavs(&chunks, &bytes)?;
+        let pcm = parse_pcm_wav(&one.bytes).ok_or_else(|| SessionAudioError::Unsupported("track is not PCM".into()))?;
+        let fmt = (pcm.sample_rate, pcm.channels);
+        if *format.get_or_insert(fmt) != fmt || pcm.bits_per_sample != 16 {
+            return Err(SessionAudioError::Unsupported("tracks use different PCM formats".into()));
+        }
+        let samples = pcm.data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as i32);
+        for (i, v) in samples.enumerate() {
+            if i < mixed.len() {
+                mixed[i] += v;
+            } else {
+                mixed.push(v);
+            }
+        }
+    }
+    let (rate, channels) = format.ok_or(SessionAudioError::NoAudio)?;
+    let samples: Vec<i16> = mixed.into_iter().map(|v| v.clamp(i16::MIN as i32, i16::MAX as i32) as i16).collect();
+    let duration_ms = (samples.len() / channels.max(1) as usize) as i64 * 1000 / rate.max(1) as i64;
+    Ok(SessionAudio {
+        mime_type: "audio/wav".into(),
+        bytes: encode_wav_pcm16(&samples, rate, channels),
+        duration_ms: Some(duration_ms),
+        converted: true,
     })
 }
 
@@ -212,5 +256,25 @@ mod tests {
         let evil = vec![chunk(0, 1, "../../etc/passwd", 1)];
         assert!(matches!(assemble(&evil, dir.path(), dir.path()), Err(SessionAudioError::InvalidPath(_))));
         assert!(matches!(assemble(&[], dir.path(), dir.path()), Err(SessionAudioError::NoAudio)));
+    }
+
+    #[test]
+    fn simultaneous_tracks_are_mixed_on_one_timeline() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("audio/zoom")).unwrap();
+        fs::create_dir_all(dir.path().join("audio/mic")).unwrap();
+        let z = encode_wav_pcm16(&vec![1000i16; 16_000], 16_000, 1); // 0..1 s
+        let m = encode_wav_pcm16(&vec![500i16; 8_000], 16_000, 1); // 0..0.5 s
+        fs::write(dir.path().join("audio/zoom/z.wav"), &z).unwrap();
+        fs::write(dir.path().join("audio/mic/m.wav"), &m).unwrap();
+        let mut zc = chunk(0, 1_000, "audio/zoom/z.wav", z.len() as i64);
+        zc.track_id = "zoom".into();
+        let mc = chunk(0, 500, "audio/mic/m.wav", m.len() as i64);
+        let out = assemble(&[zc, mc], dir.path(), &dir.path().join("tmp")).unwrap();
+        // not concatenated (1.5 s) but overlaid (1 s)
+        assert_eq!(out.duration_ms, Some(1_000));
+        let p = parse_pcm_wav(&out.bytes).unwrap();
+        let s: Vec<i16> = p.data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        assert_eq!((s[0], s[7_999], s[8_000], s[15_999]), (1500, 1500, 1000, 1000));
     }
 }
