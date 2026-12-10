@@ -156,14 +156,12 @@
     padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-extra-small);
   }
 
-  .brand-icon {
+  .brand-mark {
     width: var(--spacing-sd-system-dimension-spacing-two-extra-large);
     height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
-    border-radius: var(--radii-sd-system-dimension-radius-large);
-    background-color: var(--colors-sd-system-color-impression-primary);
-    color: var(--colors-sd-system-color-impression-on-primary);
-    display: grid;
-    place-items: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
   }
 
