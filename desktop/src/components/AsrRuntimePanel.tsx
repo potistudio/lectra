@@ -130,11 +130,6 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
       ? t.asrRuntime.selfTestFailed
       : t.asrRuntime.states[state];
 
-  const recommendedModelLabel =
-    detection?.recommended_model_id === "cohere-transcribe-2.0-nano"
-      ? t.settings.cohereNanoOption
-      : t.settings.cohere2bOption;
-
   const threadsText =
     detection && detection.performance_cores !== null
       ? t.asrRuntime.threadsValue.replace("{n}", String(detection.performance_cores))
@@ -151,13 +146,11 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
           {detection.gpus.map((gpu, idx) => (
             <div key={`${gpu.name}-${idx}`}>
               <div className="runtime-meta-value">{gpu.name}</div>
-              <div className="muted mono">
-                {t.asrRuntime.gpuDriver} {gpu.driver_version}
-                {gpu.compute_cap ? ` · sm_${gpu.compute_cap.replace(".", "")}` : ""}
+              <div className="muted">
+                {gpu.cuda_unsupported_reason
+                  ? t.asrRuntime.cudaUnavailable.replace("{reason}", gpu.cuda_unsupported_reason)
+                  : t.asrRuntime.cudaAvailable}
               </div>
-              {gpu.cuda_unsupported_reason && (
-                <div className="muted">{gpu.cuda_unsupported_reason}</div>
-              )}
             </div>
           ))}
         </div>
@@ -257,7 +250,6 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
                     {variantLabel(detection.variant)} ·{" "}
                     <span className="mono">{formatDownloadBytes(detectedVariantInfo.download_bytes)}</span>
                   </div>
-                  <div className="muted">{detection.reason}</div>
                 </>
               ) : (
                 <div className="muted">{t.asrRuntime.detecting}</div>
@@ -284,23 +276,6 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
                 </>
               ) : (
                 <div className="muted">{t.asrRuntime.detecting}</div>
-              )}
-            </div>
-            <div className="runtime-meta-cell">
-              <div className="runtime-meta-label">{t.asrRuntime.reasonLabel}</div>
-              <div className="runtime-meta-value" style={{ fontWeight: 500 }}>
-                {detection ? detection.reason : t.asrRuntime.detecting}
-              </div>
-            </div>
-            <div className="runtime-meta-cell">
-              <div className="runtime-meta-label">{t.asrRuntime.threadsLabel}</div>
-              <div className="runtime-meta-value">{threadsText}</div>
-              {detection && (
-                <div className="muted" style={{ marginTop: 2 }}>
-                  {t.asrRuntime.recommendedModelHint
-                    .replace("{model}", recommendedModelLabel)
-                    .replace("{quant}", detection.recommended_quantization)}
-                </div>
               )}
             </div>
           </>
