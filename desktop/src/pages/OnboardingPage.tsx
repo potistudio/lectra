@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -16,14 +17,19 @@ import {
 } from "lucide-react";
 import {
   AiProfile,
+  AsrRuntimeDetection,
+  AsrRuntimeStatus,
+  AsrRuntimeVariant,
   EnvironmentPrecheck,
   LocalSettingsState,
   ModelItem,
   PermissionActionResult,
   SelfTestResult,
 } from "../api/client";
+import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
-import { Locale } from "../i18n";
+import { QuantizationSelector } from "../components/QuantizationSelector";
+import { Locale, getMessages } from "../i18n";
 
 interface OnboardingPageProps {
   locale: Locale;
@@ -34,6 +40,17 @@ interface OnboardingPageProps {
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
   permissionResult: PermissionActionResult | null;
+  asrRuntimeDetection: AsrRuntimeDetection | null;
+  detectingAsrRuntime: boolean;
+  asrRuntimeDetectError: string | null;
+  asrRuntimeStatus: AsrRuntimeStatus | null;
+  runningRuntimeSelfTest: boolean;
+  asrRuntimeActionError: string | null;
+  recommendedAsrModelId: string | null;
+  onDetectAsrRuntime: () => void;
+  onInstallAsrRuntime: (variant?: AsrRuntimeVariant) => void;
+  onCancelAsrRuntimeInstall: () => void;
+  onRunAsrRuntimeSelfTest: () => void;
   onChangeLocale: (locale: Locale) => void;
   onChangeTheme: (theme: "light" | "dark") => void;
   onRefreshPrecheck: () => void;
@@ -45,7 +62,7 @@ interface OnboardingPageProps {
     sourceUrl?: string,
     expectedSha256?: string
   ) => void;
-  onDownloadPreset: (modelIds: string[]) => void;
+  onDownloadPreset: (modelIds: string[], quantizations?: Record<string, string>) => void;
   onCancelDownload: (modelId: string) => void;
   onVerifyModel: (modelId: string) => void;
   onDeleteModel: (modelId: string) => void;
@@ -67,6 +84,17 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   selfTestByModel,
   testingModelId,
   permissionResult,
+  asrRuntimeDetection,
+  detectingAsrRuntime,
+  asrRuntimeDetectError,
+  asrRuntimeStatus,
+  runningRuntimeSelfTest,
+  asrRuntimeActionError,
+  recommendedAsrModelId,
+  onDetectAsrRuntime,
+  onInstallAsrRuntime,
+  onCancelAsrRuntimeInstall,
+  onRunAsrRuntimeSelfTest,
   onChangeLocale,
   onChangeTheme,
   onRefreshPrecheck,
@@ -82,20 +110,42 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   onComplete,
   onCloseReopen,
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [showCustomModels, setShowCustomModels] = useState(false);
+  const [profileTouched, setProfileTouched] = useState(false);
+  const [asrQuantByModel, setAsrQuantByModel] = useState<Record<string, string>>({});
   const isJa = locale === "ja";
+  const t = getMessages(locale);
 
   const selectedProfile: AiProfile = settings.aiProfile;
   const installedCount = models.filter((m) => m.state === "installed").length;
+  const recommendedQuant = asrRuntimeDetection?.recommended_quantization ?? "q8_0";
+
+  // Keep local profile aligned with the installed/detected engine until the user picks manually.
+  useEffect(() => {
+    if (profileTouched || !recommendedAsrModelId) return;
+    const isNano = recommendedAsrModelId === "cohere-transcribe-2.0-nano";
+    const expectedProfile: AiProfile = isNano ? "local_light" : "local_standard";
+    const expectedAsr = isNano ? "cohere-transcribe-2.0-nano" : "cohere-transcribe-2.0";
+    const expectedLlm = isNano ? "qwen3.5:4b" : "qwen3.5:9b";
+    if (settings.aiProfile !== expectedProfile || settings.defaultAsrModel !== expectedAsr) {
+      onUpdateSettings({
+        aiProfile: expectedProfile,
+        defaultAsrModel: expectedAsr,
+        defaultLlmModel: expectedLlm,
+      });
+    }
+  }, [profileTouched, recommendedAsrModelId, settings.aiProfile, settings.defaultAsrModel, onUpdateSettings]);
 
   const steps = [
-    { id: 1 as const, label: isJa ? "1. 環境・権限チェック" : "1. System & Permissions" },
-    { id: 2 as const, label: isJa ? "2. モデル・AI構成" : "2. Model & AI Setup" },
-    { id: 3 as const, label: isJa ? "3. 準備・録音ルール" : "3. Ready & Recording" },
+    { id: 1 as const, label: t.onboarding.step1 },
+    { id: 2 as const, label: t.onboarding.step2 },
+    { id: 3 as const, label: t.onboarding.step3 },
+    { id: 4 as const, label: t.onboarding.step4 },
   ];
 
   const selectProfile = (profile: AiProfile) => {
+    setProfileTouched(true);
     if (profile === "local_standard") {
       onUpdateSettings({
         aiProfile: profile,
@@ -120,29 +170,44 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         ? LIGHT_BUNDLE
         : [];
 
+  const activeBundleAsrId =
+    selectedProfile === "local_standard"
+      ? "cohere-transcribe-2.0"
+      : selectedProfile === "local_light"
+        ? "cohere-transcribe-2.0-nano"
+        : null;
+  const activeBundleAsrModel = activeBundleAsrId
+    ? models.find((m) => m.model_id === activeBundleAsrId) ?? null
+    : null;
+  const activeBundleAsrQuant = activeBundleAsrId
+    ? asrQuantByModel[activeBundleAsrId] ??
+      activeBundleAsrModel?.selected_quantization ??
+      recommendedQuant
+    : recommendedQuant;
+
+  const isRecommendedProfile = (id: AiProfile): boolean => {
+    if (!recommendedAsrModelId) return id === "local_standard";
+    if (recommendedAsrModelId === "cohere-transcribe-2.0-nano") return id === "local_light";
+    return id === "local_standard";
+  };
+
   return (
     <div className="stack" style={{ maxWidth: 920, margin: "0 auto" }}>
       {/* Stepper Header: only allow going BACK to completed steps, never skipping forward */}
       <section className="card">
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 14 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: 18 }}>
-              {isJa ? "Lectra 初期セットアップ" : "Lectra Setup"}
-            </h2>
-            <div className="muted" style={{ marginTop: 2 }}>
-              {isJa
-                ? "環境チェックと使用するAI構成を選んで開始します。"
-                : "Check permissions and choose your transcription & summary setup."}
-            </div>
+            <h2 style={{ margin: 0, fontSize: 18 }}>{t.onboarding.title}</h2>
+            <div className="muted" style={{ marginTop: 2 }}>{t.onboarding.subtitle}</div>
           </div>
           {onCloseReopen && (
-            <button className="btn btn-sm" onClick={onCloseReopen}>
-              {isJa ? "アプリに戻る" : "Back to App"}
+            <button type="button" className="btn btn-sm" onClick={onCloseReopen}>
+              {t.onboarding.backToApp}
             </button>
           )}
         </div>
 
-        <div className="grid-3" style={{ gap: 8 }}>
+        <div className="grid-4">
           {steps.map((s) => {
             const isCurrent = step === s.id;
             const isCompleted = step > s.id;
@@ -150,7 +215,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             return (
               <button
                 key={s.id}
+                type="button"
                 disabled={!canClick && !isCurrent}
+                aria-current={isCurrent ? "step" : undefined}
                 onClick={() => canClick && setStep(s.id)}
                 className="btn btn-sm"
                 style={{
@@ -167,7 +234,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   opacity: !canClick && !isCurrent ? 0.6 : 1,
                 }}
               >
-                {isCompleted && <CheckCircle2 size={13} style={{ color: "var(--success)" }} />}
+                {isCompleted && <CheckCircle2 size={13} aria-hidden="true" style={{ color: "var(--success)" }} />}
                 <span>{s.label}</span>
               </button>
             );
@@ -317,12 +384,32 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         </section>
       )}
 
-      {/* Step 2: 4-Option Profile Selection + Expandable Custom Per-Purpose Model Selector */}
+      {/* Step 2: Transcription Engine (CrispASR) */}
       {step === 2 && (
+        <section className="card stack">
+          <AsrRuntimePanel
+            locale={locale}
+            mode="onboarding"
+            detection={asrRuntimeDetection}
+            detecting={detectingAsrRuntime}
+            detectError={asrRuntimeDetectError}
+            status={asrRuntimeStatus}
+            runningSelfTest={runningRuntimeSelfTest}
+            actionError={asrRuntimeActionError}
+            onDetect={onDetectAsrRuntime}
+            onInstall={onInstallAsrRuntime}
+            onCancelInstall={onCancelAsrRuntimeInstall}
+            onRunSelfTest={onRunAsrRuntimeSelfTest}
+          />
+        </section>
+      )}
+
+      {/* Step 3: 4-Option Profile Selection + ASR Quantization Numbers + Custom Model Picker */}
+      {step === 3 && (
         <section className="card stack">
           <div>
             <h3 className="card-title">
-              <Sparkles size={16} />
+              <Sparkles size={16} aria-hidden="true" />
               {isJa ? "文字起こし・要約の方式を選択" : "Choose Transcription & Summary Setup"}
             </h3>
             <div className="muted" style={{ marginTop: 4 }}>
@@ -337,21 +424,23 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               [
                 {
                   id: "local_standard" as AiProfile,
-                  title: isJa ? "標準（ローカル推奨）" : "Standard (Local Recommended)",
-                  badge: "RAM 16GB+",
-                  desc: isJa
-                    ? "Cohere Transcribe 2 (8-bit) + Qwen 3.5 9B (Q4) + Embedding（約 9.0 GB）"
-                    : "Cohere Transcribe 2 (8-bit) + Qwen 3.5 9B (Q4) + Embedding (~9.0 GB)",
-                  icon: <Sparkles size={15} style={{ color: "var(--accent)" }} />,
+                  title: isJa ? "標準（2B 高精度モデル）" : "Standard (2B High Accuracy)",
+                  badge: isRecommendedProfile("local_standard")
+                    ? t.onboarding.recommendedByEngine
+                    : "GPU / RAM 8GB+",
+                  desc: t.onboarding.standardDesc,
+                  icon: <Sparkles size={15} aria-hidden="true" style={{ color: "var(--accent)" }} />,
                 },
                 {
                   id: "local_light" as AiProfile,
-                  title: isJa ? "軽量（省メモリローカル）" : "Lightweight (Low RAM Local)",
-                  badge: isJa ? "高速・省メモリ" : "Fast / Low RAM",
-                  desc: isJa
-                    ? "Cohere Nano (8-bit) + Qwen 3.5 4B (Q4) + Embedding（約 3.9 GB）"
-                    : "Cohere Nano (8-bit) + Qwen 3.5 4B (Q4) + Embedding (~3.9 GB)",
-                  icon: <Cpu size={15} style={{ color: "var(--success)" }} />,
+                  title: isJa ? "軽量（Nano 省メモリモデル）" : "Lightweight (Nano Low RAM)",
+                  badge: isRecommendedProfile("local_light")
+                    ? t.onboarding.recommendedByEngine
+                    : isJa
+                      ? "CPU・省メモリ"
+                      : "CPU / Low RAM",
+                  desc: t.onboarding.lightDesc,
+                  icon: <Cpu size={15} aria-hidden="true" style={{ color: "var(--success)" }} />,
                 },
                 {
                   id: "cloud_api" as AiProfile,
@@ -360,7 +449,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   desc: isJa
                     ? "OpenAI / Anthropic / Gemini / OpenRouter 等の API 経由で要約・チャットを利用"
                     : "Use OpenAI, Anthropic, Gemini, or OpenRouter API for summaries & chat",
-                  icon: <Cloud size={15} style={{ color: "var(--accent)" }} />,
+                  icon: <Cloud size={15} aria-hidden="true" style={{ color: "var(--accent)" }} />,
                 },
                 {
                   id: "recording_only" as AiProfile,
@@ -369,14 +458,17 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   desc: isJa
                     ? "まずは講義の録音とファイル保存だけ開始。モデルは後から追加できます。"
                     : "Start with recording & audio archiving only. Add models later.",
-                  icon: <Mic size={15} style={{ color: "var(--text-muted)" }} />,
+                  icon: <Mic size={15} aria-hidden="true" style={{ color: "var(--text-muted)" }} />,
                 },
               ] as const
             ).map((card) => {
               const active = selectedProfile === card.id;
+              const recommended = isRecommendedProfile(card.id);
               return (
                 <button
                   key={card.id}
+                  type="button"
+                  aria-pressed={active}
                   className="card"
                   onClick={() => selectProfile(card.id)}
                   style={{
@@ -392,13 +484,30 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                       {card.icon}
                       {card.title}
                     </span>
-                    <span className="tag">{card.badge}</span>
+                    <span className={`tag ${recommended ? "accent" : ""}`}>{card.badge}</span>
                   </div>
                   <div className="muted">{card.desc}</div>
                 </button>
               );
             })}
           </div>
+
+          {activeBundleAsrModel && activeBundleAsrModel.available_quantizations.length > 1 && (
+            <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
+              <strong style={{ fontSize: 13 }}>
+                {t.onboarding.asrQuantHeading} · {activeBundleAsrModel.display_name}
+              </strong>
+              <QuantizationSelector
+                locale={locale}
+                modelId={`onboarding-${activeBundleAsrModel.model_id}`}
+                options={activeBundleAsrModel.available_quantizations}
+                value={activeBundleAsrQuant}
+                onChange={(quantId) =>
+                  setAsrQuantByModel((prev) => ({ ...prev, [activeBundleAsrModel.model_id]: quantId }))
+                }
+              />
+            </div>
+          )}
 
           {selectedProfile === "cloud_api" && (
             <div className="card stack" style={{ background: "var(--bg-app)", padding: 14 }}>
@@ -407,8 +516,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               </strong>
               <div className="grid-2">
                 <div>
-                  <label className="muted">Provider</label>
+                  <label htmlFor="onboarding-cloud-provider" className="muted" style={{ display: "block", marginBottom: 3 }}>
+                    Provider
+                  </label>
                   <select
+                    id="onboarding-cloud-provider"
                     className="select"
                     value={settings.cloudProvider}
                     onChange={(e) => onUpdateSettings({ cloudProvider: e.target.value })}
@@ -420,8 +532,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="muted">Model ID</label>
+                  <label htmlFor="onboarding-cloud-model" className="muted" style={{ display: "block", marginBottom: 3 }}>
+                    Model ID
+                  </label>
                   <input
+                    id="onboarding-cloud-model"
                     className="input mono"
                     value={settings.cloudModelId}
                     onChange={(e) => onUpdateSettings({ cloudModelId: e.target.value })}
@@ -440,13 +555,18 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           {/* Custom Model Picker Toggle at Bottom */}
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
             <button
+              type="button"
               className="btn btn-sm"
+              aria-expanded={showCustomModels}
               onClick={() => {
                 setShowCustomModels((v) => !v);
-                if (!showCustomModels) onUpdateSettings({ aiProfile: "custom" });
+                if (!showCustomModels) {
+                  setProfileTouched(true);
+                  onUpdateSettings({ aiProfile: "custom" });
+                }
               }}
             >
-              <Sliders size={13} />
+              <Sliders size={13} aria-hidden="true" />
               {showCustomModels
                 ? isJa
                   ? "カスタム一覧を閉じる"
@@ -465,6 +585,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 selfTestByModel={selfTestByModel}
                 testingModelId={testingModelId}
                 initialCategory="asr"
+                recommendedAsrModelId={recommendedAsrModelId}
                 onDownload={onDownloadModel}
                 onCancel={onCancelDownload}
                 onVerify={onVerifyModel}
@@ -476,13 +597,21 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         </section>
       )}
 
-      {/* Step 3: Download Selected Bundle + Zoom Auto-Title & Finish */}
-      {step === 3 && (
+      {/* Step 4: Download Selected Bundle + Zoom Auto-Title & Finish */}
+      {step === 4 && (
         <section className="card stack">
           <h3 className="card-title">
-            <CheckCircle2 size={16} />
+            <CheckCircle2 size={16} aria-hidden="true" />
             {isJa ? "モデルの取得と録音ルールの確認" : "Download Models & Recording Rules"}
           </h3>
+
+          {asrRuntimeStatus?.state !== "installed" &&
+            (selectedProfile === "local_standard" || selectedProfile === "local_light") && (
+              <div className="callout warning" role="status">
+                <AlertTriangle size={15} aria-hidden="true" />
+                <span className="callout-body">{t.onboarding.engineNotReadyNote}</span>
+              </div>
+            )}
 
           {targetBundleIds.length > 0 && (
             <div className="card stack" style={{ background: "var(--bg-app)", padding: 14 }}>
@@ -491,17 +620,29 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   <strong>
                     {selectedProfile === "local_standard"
                       ? isJa
-                        ? "選択中：標準（ローカル推奨）"
-                        : "Selected: Standard Local"
+                        ? "選択中：標準（2B 高精度モデル）"
+                        : "Selected: Standard (2B)"
                       : isJa
-                        ? "選択中：軽量（省メモリローカル）"
-                        : "Selected: Lightweight Local"}
+                        ? "選択中：軽量（Nano 省メモリモデル）"
+                        : "Selected: Lightweight (Nano)"}
                   </strong>
-                  <div className="muted mono">{targetBundleIds.join(" · ")}</div>
+                  <div className="muted mono">
+                    {targetBundleIds
+                      .map((id) =>
+                        id === activeBundleAsrId ? `${id} (${activeBundleAsrQuant})` : id
+                      )
+                      .join(" · ")}
+                  </div>
                 </div>
                 <button
+                  type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => onDownloadPreset(targetBundleIds)}
+                  onClick={() =>
+                    onDownloadPreset(
+                      targetBundleIds,
+                      activeBundleAsrId ? { [activeBundleAsrId]: activeBundleAsrQuant } : undefined
+                    )
+                  }
                 >
                   {isJa ? "選択セットを取得開始" : "Start Bundle Download"}
                 </button>
@@ -615,25 +756,27 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       {/* Footer Navigation */}
       <div className="row" style={{ justifyContent: "space-between" }}>
         <button
+          type="button"
           className="btn"
           disabled={step === 1}
-          onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3)}
+          onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4)}
         >
-          <ArrowLeft size={14} />
+          <ArrowLeft size={14} aria-hidden="true" />
           {isJa ? "戻る" : "Back"}
         </button>
 
-        {step < 3 ? (
+        {step < 4 ? (
           <button
+            type="button"
             className="btn btn-primary"
-            onClick={() => setStep((s) => Math.min(3, s + 1) as 1 | 2 | 3)}
+            onClick={() => setStep((s) => Math.min(4, s + 1) as 1 | 2 | 3 | 4)}
           >
             {isJa ? "次へ" : "Next"}
-            <ArrowRight size={14} />
+            <ArrowRight size={14} aria-hidden="true" />
           </button>
         ) : (
-          <button className="btn btn-primary" onClick={onComplete}>
-            <CheckCircle2 size={14} />
+          <button type="button" className="btn btn-primary" onClick={onComplete}>
+            <CheckCircle2 size={14} aria-hidden="true" />
             {isJa ? "セットアップを完了して開始" : "Finish Setup"}
           </button>
         )}

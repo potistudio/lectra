@@ -1,6 +1,14 @@
 import React, { useState } from "react";
 import { Cloud, Cpu, ExternalLink, HardDrive, Mic, Server, ShieldCheck, Wand2 } from "lucide-react";
-import { LocalSettingsState, ModelItem, SelfTestResult } from "../api/client";
+import {
+  AsrRuntimeDetection,
+  AsrRuntimeStatus,
+  AsrRuntimeVariant,
+  LocalSettingsState,
+  ModelItem,
+  SelfTestResult,
+} from "../api/client";
+import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { Locale, getMessages } from "../i18n";
 
@@ -12,6 +20,17 @@ interface SettingsPageProps {
   models: ModelItem[];
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
+  asrRuntimeDetection: AsrRuntimeDetection | null;
+  detectingAsrRuntime: boolean;
+  asrRuntimeDetectError: string | null;
+  asrRuntimeStatus: AsrRuntimeStatus | null;
+  runningRuntimeSelfTest: boolean;
+  asrRuntimeActionError: string | null;
+  recommendedAsrModelId: string | null;
+  onDetectAsrRuntime: () => void;
+  onInstallAsrRuntime: (variant?: AsrRuntimeVariant) => void;
+  onCancelAsrRuntimeInstall: () => void;
+  onRunAsrRuntimeSelfTest: () => void;
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
   onDownloadModel: (
     modelId: string,
@@ -34,6 +53,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   models,
   selfTestByModel,
   testingModelId,
+  asrRuntimeDetection,
+  detectingAsrRuntime,
+  asrRuntimeDetectError,
+  asrRuntimeStatus,
+  runningRuntimeSelfTest,
+  asrRuntimeActionError,
+  recommendedAsrModelId,
+  onDetectAsrRuntime,
+  onInstallAsrRuntime,
+  onCancelAsrRuntimeInstall,
+  onRunAsrRuntimeSelfTest,
   onUpdateSettings,
   onDownloadModel,
   onCancelDownload,
@@ -141,9 +171,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </label>
             <div className="row" style={{ justifyContent: "space-between", paddingTop: 4 }}>
               <div>
-                <div style={{ fontWeight: 500 }}>
+                <label htmlFor="settings-zoom-grace" style={{ fontWeight: 500, display: "block" }}>
                   {isJa ? "短時間切断の再接続猶予（秒）" : "Reconnect grace window (sec)"}
-                </div>
+                </label>
                 <div className="muted">
                   {isJa
                     ? "猶予内の再参加は同一セッションへ継続記録します（初期30秒）。"
@@ -151,6 +181,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </div>
               </div>
               <input
+                id="settings-zoom-grace"
                 className="input mono"
                 type="number"
                 style={{ width: 96 }}
@@ -192,26 +223,52 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {tab === "models" && (
         <div className="stack">
           <section className="card stack">
+            <AsrRuntimePanel
+              locale={locale}
+              mode="settings"
+              detection={asrRuntimeDetection}
+              detecting={detectingAsrRuntime}
+              detectError={asrRuntimeDetectError}
+              status={asrRuntimeStatus}
+              runningSelfTest={runningRuntimeSelfTest}
+              actionError={asrRuntimeActionError}
+              onDetect={onDetectAsrRuntime}
+              onInstall={onInstallAsrRuntime}
+              onCancelInstall={onCancelAsrRuntimeInstall}
+              onRunSelfTest={onRunAsrRuntimeSelfTest}
+            />
+          </section>
+
+          <section className="card stack">
             <h2 className="card-title">
-              <Cpu size={16} />
+              <Cpu size={16} aria-hidden="true" />
               {t.settings.modelsTitle}
             </h2>
             <div className="grid-2">
               <div>
-                <label className="muted">Default ASR Model</label>
+                <label htmlFor="settings-default-asr-model" className="muted" style={{ display: "block", marginBottom: 4 }}>
+                  {t.settings.defaultAsrModelLabel}
+                </label>
                 <select
+                  id="settings-default-asr-model"
                   className="select"
-                  value={settings.defaultAsrModel}
+                  value={
+                    settings.defaultAsrModel === "cohere-transcribe-2.0-nano"
+                      ? "cohere-transcribe-2.0-nano"
+                      : "cohere-transcribe-2.0"
+                  }
                   onChange={(e) => onUpdateSettings({ defaultAsrModel: e.target.value })}
                 >
-                  <option value="cohere-transcribe-2.0">Cohere Transcribe 2 (2B)</option>
-                  <option value="cohere-transcribe-2.0-nano">Cohere Transcribe 2 Nano (450M)</option>
-                  <option value="faster-whisper-large-v3">faster-whisper large-v3</option>
+                  <option value="cohere-transcribe-2.0">{t.settings.cohere2bOption}</option>
+                  <option value="cohere-transcribe-2.0-nano">{t.settings.cohereNanoOption}</option>
                 </select>
               </div>
               <div>
-                <label className="muted">Default Local Summary LLM (Ollama)</label>
+                <label htmlFor="settings-default-llm-model" className="muted" style={{ display: "block", marginBottom: 4 }}>
+                  {t.settings.defaultLlmModelLabel}
+                </label>
                 <select
+                  id="settings-default-llm-model"
                   className="select"
                   value={settings.defaultLlmModel}
                   onChange={(e) => onUpdateSettings({ defaultLlmModel: e.target.value })}
@@ -222,8 +279,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </select>
               </div>
               <div>
-                <label className="muted">ASR Execution Target</label>
+                <label htmlFor="settings-asr-target" className="muted" style={{ display: "block", marginBottom: 4 }}>
+                  {t.settings.asrTargetLabel}
+                </label>
                 <select
+                  id="settings-asr-target"
                   className="select"
                   value={settings.asrTarget}
                   onChange={(e) =>
@@ -238,8 +298,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </select>
               </div>
               <div>
-                <label className="muted">Summary Execution Target</label>
+                <label htmlFor="settings-summary-target" className="muted" style={{ display: "block", marginBottom: 4 }}>
+                  {t.settings.summaryTargetLabel}
+                </label>
                 <select
+                  id="settings-summary-target"
                   className="select"
                   value={settings.summaryTarget}
                   onChange={(e) =>
@@ -264,6 +327,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               selfTestByModel={selfTestByModel}
               testingModelId={testingModelId}
               initialCategory="asr"
+              recommendedAsrModelId={recommendedAsrModelId}
               onDownload={onDownloadModel}
               onCancel={onCancelDownload}
               onVerify={onVerifyModel}
@@ -326,9 +390,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </h2>
           <div className="row" style={{ justifyContent: "space-between" }}>
             <div>
-              <div style={{ fontWeight: 500 }}>
+              <label htmlFor="settings-retention-days" style={{ fontWeight: 500, display: "block" }}>
                 {isJa ? "ローカル音声保持期間（日）" : "Local audio retention (days)"}
-              </div>
+              </label>
               <div className="muted">
                 {isJa
                   ? "元音声と文字データは独立管理されます。"
@@ -336,6 +400,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
             </div>
             <input
+              id="settings-retention-days"
               className="input mono"
               type="number"
               style={{ width: 96 }}

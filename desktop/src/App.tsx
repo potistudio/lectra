@@ -25,6 +25,9 @@ import {
   X,
 } from "lucide-react";
 import {
+  AsrRuntimeDetection,
+  AsrRuntimeStatus,
+  AsrRuntimeVariant,
   EnvironmentPrecheck,
   LocalSettingsState,
   ModelItem,
@@ -111,10 +114,19 @@ export const App: React.FC = () => {
   const [selfTestByModel, setSelfTestByModel] = useState<Record<string, SelfTestResult | undefined>>({});
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
 
+  const [asrRuntimeDetection, setAsrRuntimeDetection] = useState<AsrRuntimeDetection | null>(null);
+  const [detectingAsrRuntime, setDetectingAsrRuntime] = useState(false);
+  const [asrRuntimeDetectError, setAsrRuntimeDetectError] = useState<string | null>(null);
+  const [asrRuntimeStatus, setAsrRuntimeStatus] = useState<AsrRuntimeStatus | null>(null);
+  const [runningRuntimeSelfTest, setRunningRuntimeSelfTest] = useState(false);
+  const [asrRuntimeActionError, setAsrRuntimeActionError] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
 
   const detailReqId = useRef(0);
+  const runtimePollTimer = useRef<number | null>(null);
+  const autoSelectedOnboardingProfile = useRef(false);
   const t = getMessages(locale);
 
   useEffect(() => {
@@ -132,6 +144,135 @@ export const App: React.FC = () => {
       showError(err);
     }
   }, [showError]);
+
+  const stopRuntimePolling = useCallback(() => {
+    if (runtimePollTimer.current !== null) {
+      window.clearInterval(runtimePollTimer.current);
+      runtimePollTimer.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopRuntimePolling, [stopRuntimePolling]);
+
+  const startRuntimePolling = useCallback(
+    (expectSelfTest: boolean) => {
+      stopRuntimePolling();
+      let postInstallSelfTestPolls = 0;
+      runtimePollTimer.current = window.setInterval(() => {
+        void desktopApi
+          .getAsrRuntimeStatus()
+          .then((st) => {
+            setAsrRuntimeStatus(st);
+            const active =
+              st.state === "downloading" || st.state === "verifying" || st.state === "extracting";
+            if (active) {
+              setRunningRuntimeSelfTest(false);
+              return;
+            }
+            if (st.state === "installed" && expectSelfTest && st.self_test === null) {
+              // Rust runs the post-install self-test right after flipping state to "installed".
+              setRunningRuntimeSelfTest(true);
+              postInstallSelfTestPolls += 1;
+              if (postInstallSelfTestPolls < 160) {
+                return;
+              }
+            }
+            stopRuntimePolling();
+            setRunningRuntimeSelfTest(false);
+            if (st.state === "installed") {
+              void refreshPrecheck();
+            }
+          })
+          .catch((err) => {
+            stopRuntimePolling();
+            setRunningRuntimeSelfTest(false);
+            setAsrRuntimeActionError(err instanceof Error ? err.message : String(err));
+          });
+      }, 400);
+    },
+    [refreshPrecheck, stopRuntimePolling]
+  );
+
+  const refreshAsrRuntime = useCallback(async () => {
+    setDetectingAsrRuntime(true);
+    setAsrRuntimeDetectError(null);
+    const [detectRes, statusRes] = await Promise.allSettled([
+      desktopApi.detectAsrRuntime(),
+      desktopApi.getAsrRuntimeStatus(),
+    ]);
+    if (detectRes.status === "fulfilled") {
+      setAsrRuntimeDetection(detectRes.value);
+    } else {
+      setAsrRuntimeDetectError(
+        detectRes.reason instanceof Error ? detectRes.reason.message : String(detectRes.reason)
+      );
+    }
+    if (statusRes.status === "fulfilled") {
+      const st = statusRes.value;
+      setAsrRuntimeStatus(st);
+      if (st.state === "downloading" || st.state === "verifying" || st.state === "extracting") {
+        startRuntimePolling(true);
+      }
+    }
+    setDetectingAsrRuntime(false);
+  }, [startRuntimePolling]);
+
+  const handleInstallAsrRuntime = useCallback(
+    async (variant?: AsrRuntimeVariant) => {
+      setAsrRuntimeActionError(null);
+      setRunningRuntimeSelfTest(false);
+      stopRuntimePolling();
+      try {
+        const st = await desktopApi.startAsrRuntimeInstall(variant);
+        setAsrRuntimeStatus(st);
+        const active =
+          st.state === "downloading" || st.state === "verifying" || st.state === "extracting";
+        if (active || (st.state === "installed" && st.self_test === null)) {
+          startRuntimePolling(true);
+        } else if (st.state === "installed") {
+          void refreshPrecheck();
+        }
+      } catch (err) {
+        setAsrRuntimeActionError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [refreshPrecheck, startRuntimePolling, stopRuntimePolling]
+  );
+
+  const handleCancelAsrRuntimeInstall = useCallback(async () => {
+    setAsrRuntimeActionError(null);
+    try {
+      const st = await desktopApi.cancelAsrRuntimeInstall();
+      setAsrRuntimeStatus(st);
+      const active =
+        st.state === "downloading" || st.state === "verifying" || st.state === "extracting";
+      if (active) {
+        startRuntimePolling(false);
+      } else {
+        stopRuntimePolling();
+        setRunningRuntimeSelfTest(false);
+      }
+    } catch (err) {
+      setAsrRuntimeActionError(err instanceof Error ? err.message : String(err));
+    }
+  }, [startRuntimePolling, stopRuntimePolling]);
+
+  const handleRunAsrRuntimeSelfTest = useCallback(async () => {
+    setAsrRuntimeActionError(null);
+    setRunningRuntimeSelfTest(true);
+    try {
+      const report = await desktopApi.runAsrRuntimeSelfTest();
+      const st = await desktopApi.getAsrRuntimeStatus().catch(() => null);
+      setAsrRuntimeStatus((prev) => {
+        const base = st ?? prev;
+        return base ? { ...base, self_test: report } : base;
+      });
+    } catch (err) {
+      setAsrRuntimeActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunningRuntimeSelfTest(false);
+    }
+  }, []);
 
   const refreshZoom = useCallback(async () => {
     try {
@@ -178,9 +319,30 @@ export const App: React.FC = () => {
       }
       await refreshCore();
       void refreshPrecheck();
+      void refreshAsrRuntime();
       void refreshZoom();
     })();
-  }, [refreshCore, refreshPrecheck, refreshZoom, showError]);
+  }, [refreshAsrRuntime, refreshCore, refreshPrecheck, refreshZoom, showError]);
+
+  // Pre-select recommended ASR model during initial onboarding (GPU -> 2B, CPU -> Nano).
+  useEffect(() => {
+    if (!settingsReady || settings.onboardingCompleted || !asrRuntimeDetection) return;
+    if (autoSelectedOnboardingProfile.current) return;
+    autoSelectedOnboardingProfile.current = true;
+    const isNano = asrRuntimeDetection.recommended_model_id === "cohere-transcribe-2.0-nano";
+    const nextProfile: LocalSettingsState["aiProfile"] = isNano ? "local_light" : "local_standard";
+    const nextAsr = isNano ? "cohere-transcribe-2.0-nano" : "cohere-transcribe-2.0";
+    const nextLlm = isNano ? "qwen3.5:4b" : "qwen3.5:9b";
+    if (settings.aiProfile === nextProfile && settings.defaultAsrModel === nextAsr) return;
+    const next: LocalSettingsState = {
+      ...settings,
+      aiProfile: nextProfile,
+      defaultAsrModel: nextAsr,
+      defaultLlmModel: nextLlm,
+    };
+    setSettings(next);
+    void desktopApi.saveSettings(next).then(setSettings).catch(() => {});
+  }, [asrRuntimeDetection, settings, settingsReady]);
 
   // Periodically check Zoom window title while idle on Home
   useEffect(() => {
@@ -304,14 +466,27 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleDownloadPreset = (modelIds: string[]) => {
+  const handleDownloadPreset = (modelIds: string[], quantizations?: Record<string, string>) => {
     for (const id of modelIds) {
       const target = models.find((m) => m.model_id === id);
       if (target && target.state !== "installed" && target.state !== "downloading") {
-        handleDownloadModel(id);
+        handleDownloadModel(id, quantizations?.[id]);
       }
     }
   };
+
+  // Derive recommended ASR model from the installed variant (if any) or detected hardware.
+  const recommendedAsrModelId: string | null = (() => {
+    if (asrRuntimeStatus?.state === "installed" && asrRuntimeStatus.variant && asrRuntimeDetection) {
+      const installedInfo = asrRuntimeDetection.variants.find(
+        (v) => v.variant === asrRuntimeStatus.variant
+      );
+      if (installedInfo) {
+        return installedInfo.gpu ? "cohere-transcribe-2.0" : "cohere-transcribe-2.0-nano";
+      }
+    }
+    return asrRuntimeDetection?.recommended_model_id ?? null;
+  })();
 
   const handleSelfTestModel = async (modelId: string) => {
     setTestingModelId(modelId);
@@ -399,6 +574,17 @@ export const App: React.FC = () => {
             selfTestByModel={selfTestByModel}
             testingModelId={testingModelId}
             permissionResult={permissionResult}
+            asrRuntimeDetection={asrRuntimeDetection}
+            detectingAsrRuntime={detectingAsrRuntime}
+            asrRuntimeDetectError={asrRuntimeDetectError}
+            asrRuntimeStatus={asrRuntimeStatus}
+            runningRuntimeSelfTest={runningRuntimeSelfTest}
+            asrRuntimeActionError={asrRuntimeActionError}
+            recommendedAsrModelId={recommendedAsrModelId}
+            onDetectAsrRuntime={() => void refreshAsrRuntime()}
+            onInstallAsrRuntime={(variant) => void handleInstallAsrRuntime(variant)}
+            onCancelAsrRuntimeInstall={() => void handleCancelAsrRuntimeInstall()}
+            onRunAsrRuntimeSelfTest={() => void handleRunAsrRuntimeSelfTest()}
             onChangeLocale={(l) => void persistSettings({ language: l })}
             onChangeTheme={(th) => void persistSettings({ theme: th })}
             onRefreshPrecheck={() => void refreshPrecheck()}
@@ -780,6 +966,17 @@ export const App: React.FC = () => {
               models={models}
               selfTestByModel={selfTestByModel}
               testingModelId={testingModelId}
+              asrRuntimeDetection={asrRuntimeDetection}
+              detectingAsrRuntime={detectingAsrRuntime}
+              asrRuntimeDetectError={asrRuntimeDetectError}
+              asrRuntimeStatus={asrRuntimeStatus}
+              runningRuntimeSelfTest={runningRuntimeSelfTest}
+              asrRuntimeActionError={asrRuntimeActionError}
+              recommendedAsrModelId={recommendedAsrModelId}
+              onDetectAsrRuntime={() => void refreshAsrRuntime()}
+              onInstallAsrRuntime={(variant) => void handleInstallAsrRuntime(variant)}
+              onCancelAsrRuntimeInstall={() => void handleCancelAsrRuntimeInstall()}
+              onRunAsrRuntimeSelfTest={() => void handleRunAsrRuntimeSelfTest()}
               onUpdateSettings={(patch) => void persistSettings(patch)}
               onDownloadModel={handleDownloadModel}
               onCancelDownload={async (id) => {
