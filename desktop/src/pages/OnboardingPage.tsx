@@ -299,14 +299,14 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                       : "warning"
                   }`}
                 >
-                  {permissionResult?.status === "granted"
-                    ? isJa
-                      ? "許可済み"
-                      : "Granted"
-                    : precheck.audio_permission_label}
+                  {permissionResult?.status === "granted" || precheck.audio_permission_ok
+                    ? t.onboarding.micGranted
+                    : t.onboarding.micUnchecked}
                 </span>
               </div>
-              {permissionResult?.message && permissionResult.status !== "granted" && <div className="muted">{permissionResult.message}</div>}
+              {permissionResult && permissionResult.status !== "granted" && (
+                <div className="muted">{t.onboarding.micReasons[permissionResult.reason] ?? ""}</div>
+              )}
               <div className="row">
                 <button className="btn btn-primary btn-sm" onClick={onRequestMicPermission}>
                   <Mic size={13} />

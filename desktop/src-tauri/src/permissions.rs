@@ -29,8 +29,8 @@ pub struct PermissionActionResult {
     /// Which permission this is about (`"microphone"`).
     pub kind: String,
     pub status: PermissionStatus,
-    /// Human-readable, bilingual explanation for the UI.
-    pub message: String,
+    /// Why: `granted | prompted | denied | restricted | no_device | unknown`. The UI localizes it.
+    pub reason: String,
     /// Settings pane kind (for `open_privacy_settings`) that fixes a denial, if any.
     pub settings_kind: Option<String>,
 }
@@ -114,10 +114,10 @@ impl MicAuthorization {
     }
 }
 
-fn result(status: PermissionStatus, message: &str) -> PermissionActionResult {
+fn result(status: PermissionStatus, reason: &str) -> PermissionActionResult {
     let settings_kind = matches!(status, PermissionStatus::Denied | PermissionStatus::Prompted)
         .then(|| "microphone".to_string());
-    PermissionActionResult { kind: "microphone".into(), status, message: message.into(), settings_kind }
+    PermissionActionResult { kind: "microphone".into(), status, reason: reason.into(), settings_kind }
 }
 
 /// Pure mapping from (status before, status after the probe, probe outcome) to the result.
@@ -129,39 +129,25 @@ pub fn decide_microphone_result(
     probe: Option<&Result<(), String>>,
 ) -> PermissionActionResult {
     let effective = if before == MicAuthorization::NotDetermined { after } else { before };
+    let no_device = |e: &String| {
+        eprintln!("microphone probe failed: {}", e);
+        result(PermissionStatus::Unavailable, "no_device")
+    };
     match effective {
         MicAuthorization::Authorized => match probe {
-            Some(Err(e)) if before != MicAuthorization::Authorized => result(
-                PermissionStatus::Unavailable,
-                &format!("Microphone access is allowed but no input device could be opened: {} / マイクは許可されていますが入力デバイスを開けませんでした。", e),
-            ),
-            _ => result(PermissionStatus::Granted, "Microphone access is granted. / マイクへのアクセスは許可されています。"),
+            Some(Err(e)) if before != MicAuthorization::Authorized => no_device(e),
+            _ => result(PermissionStatus::Granted, "granted"),
         },
-        MicAuthorization::Denied => result(
-            PermissionStatus::Denied,
-            "Microphone access is denied. Allow Lectra in System Settings > Privacy & Security > Microphone. / マイクへのアクセスが拒否されています。システム設定 > プライバシーとセキュリティ > マイク で Lectra を許可してください。",
-        ),
-        MicAuthorization::Restricted => result(
-            PermissionStatus::Denied,
-            "Microphone access is restricted by a system policy (MDM / Screen Time). / マイクへのアクセスはシステムポリシーにより制限されています。",
-        ),
+        MicAuthorization::Denied => result(PermissionStatus::Denied, "denied"),
+        MicAuthorization::Restricted => result(PermissionStatus::Denied, "restricted"),
         MicAuthorization::NotDetermined => match probe {
-            Some(Err(e)) => result(
-                PermissionStatus::Unavailable,
-                &format!("No microphone could be opened: {} / マイクを開けませんでした。", e),
-            ),
-            _ => result(
-                PermissionStatus::Prompted,
-                "macOS is asking for microphone access. Please choose \"Allow\" in the dialog. / macOS のダイアログで「許可」を選んでください。",
-            ),
+            Some(Err(e)) => no_device(e),
+            _ => result(PermissionStatus::Prompted, "prompted"),
         },
         MicAuthorization::Unknown => match probe {
-            Some(Ok(())) => result(PermissionStatus::Granted, "Microphone input opened successfully. / マイク入力を開けました。"),
-            Some(Err(e)) => result(
-                PermissionStatus::Unavailable,
-                &format!("No microphone could be opened: {} / マイクを開けませんでした。", e),
-            ),
-            None => result(PermissionStatus::Unavailable, "Microphone status is unknown. / マイクの状態を取得できません。"),
+            Some(Ok(())) => result(PermissionStatus::Granted, "granted"),
+            Some(Err(e)) => no_device(e),
+            None => result(PermissionStatus::Unavailable, "unknown"),
         },
     }
 }
@@ -321,7 +307,7 @@ mod tests {
         // Dialog shown, user has not answered yet.
         let p = decide_microphone_result(NotDetermined, NotDetermined, Some(&ok));
         assert_eq!(p.status, P::Prompted);
-        assert!(p.message.contains("許可"));
+        assert_eq!(p.reason, "prompted");
         // User answered while the probe was open.
         assert_eq!(decide_microphone_result(NotDetermined, Authorized, Some(&ok)).status, P::Granted);
         assert_eq!(decide_microphone_result(NotDetermined, Denied, Some(&ok)).status, P::Denied);

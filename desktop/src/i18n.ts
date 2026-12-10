@@ -292,6 +292,15 @@ const dict = {
       },
     },
     onboarding: {
+      micGranted: "許可済み",
+      micUnchecked: "未確認",
+      micReasons: {
+        prompted: "ダイアログで「許可」を選んでください。",
+        denied: "システム設定 > プライバシーとセキュリティ > マイク で Lectra を許可してください。",
+        restricted: "システムのポリシーでマイクが制限されています。",
+        no_device: "マイクが見つかりません。",
+        unknown: "マイクの状態を確認できません。",
+      } as Record<string, string>,
       title: "セットアップ",
       backToApp: "アプリに戻る",
       step1: "1. 環境・権限",
@@ -600,6 +609,15 @@ const dict = {
       },
     },
     onboarding: {
+      micGranted: "Allowed",
+      micUnchecked: "Not checked",
+      micReasons: {
+        prompted: "Choose \"Allow\" in the dialog.",
+        denied: "Allow Lectra in System Settings > Privacy & Security > Microphone.",
+        restricted: "Microphone access is restricted by a system policy.",
+        no_device: "No microphone found.",
+        unknown: "Couldn't check the microphone.",
+      } as Record<string, string>,
       title: "Setup",
       backToApp: "Back to App",
       step1: "1. Permissions",

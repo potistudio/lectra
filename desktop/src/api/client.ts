@@ -201,7 +201,7 @@ export type HelpLinkId = "ollama_download" | `${CloudProvider}_keys`;
 
 export interface PermissionActionResult {
   status: "granted" | "prompted" | "denied" | "unavailable";
-  message: string;
+  reason: string;
 }
 
 export interface ZoomWindowStatus {
@@ -350,7 +350,6 @@ export interface EnvironmentPrecheck {
   models_dir: string;
   disk_free_gb: number;
   audio_permission_ok: boolean;
-  audio_permission_label: string;
   zoom_sdk_ready: boolean;
   worker_available: boolean;
   ollama_reachable: boolean | null;
@@ -1391,7 +1390,6 @@ export const desktopApi = {
         models_dir: res.models_dir,
         disk_free_gb: res.free_disk_bytes ? res.free_disk_bytes / 1_000_000_000 : 0,
         audio_permission_ok: res.audio_permission === "granted",
-        audio_permission_label: res.audio_permission,
         zoom_sdk_ready: Boolean(res.zoom_sdk_available),
         worker_available: Boolean(res.worker_available),
         ollama_reachable: res.ollama_reachable ?? null,
@@ -1406,7 +1404,6 @@ export const desktopApi = {
       models_dir: "(browser demo)",
       disk_free_gb: 64.5,
       audio_permission_ok: true,
-      audio_permission_label: "Demo Mode",
       zoom_sdk_ready: false,
       worker_available: true,
       ollama_reachable: null,
@@ -1721,7 +1718,7 @@ export const desktopApi = {
     }
     return {
       status: "granted",
-      message: "ブラウザデモ: 実機では macOS のマイク許可ダイアログが表示されます",
+      reason: "granted",
     };
   },
 

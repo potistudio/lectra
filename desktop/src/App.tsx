@@ -106,7 +106,6 @@ export const App: React.FC = () => {
     models_dir: "",
     disk_free_gb: 0,
     audio_permission_ok: false,
-    audio_permission_label: "Checking...",
     zoom_sdk_ready: false,
     worker_available: false,
     ollama_reachable: null,
