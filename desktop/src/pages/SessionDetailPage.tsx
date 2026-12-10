@@ -255,6 +255,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
       <div className="row-between">
         <Tabs
           value={tab}
+          className="sd-tabs-bar sd-tabs-inline"
           onValueChange={(details) => {
             if (
               details.value === "transcript" ||

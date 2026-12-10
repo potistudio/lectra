@@ -88,17 +88,16 @@ export const SerendieSelect: React.FC<SerendieSelectProps> = ({
   const selectedKey = value === "" ? EMPTY_SENTINEL : value;
   const hasMatch = mappedItems.some((item) => item.value === selectedKey);
 
-  return (
+  const selectElement = (
     <Select
       id={id}
       size={size}
-      label={label}
       placeholder={placeholder}
       disabled={disabled}
       items={mappedItems}
       value={hasMatch ? [selectedKey] : []}
       className={className ? `sd-select-control ${className}` : "sd-select-control"}
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? label}
       onValueChange={(details) => {
         const picked = details.value[0];
         if (picked === undefined) return;
@@ -106,6 +105,15 @@ export const SerendieSelect: React.FC<SerendieSelectProps> = ({
         onChange(picked === EMPTY_SENTINEL ? "" : picked);
       }}
     />
+  );
+
+  if (!label) return selectElement;
+
+  return (
+    <div className="sd-select-field-wrap">
+      <span className="sd-field-label">{label}</span>
+      {selectElement}
+    </div>
   );
 };
 

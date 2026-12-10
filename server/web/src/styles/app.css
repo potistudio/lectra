@@ -75,6 +75,16 @@
 
   .sd-token-field {
     width: var(--server-token-width);
+    max-width: 100%;
+  }
+
+  .sd-token-field > div {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .sd-token-field input {
+    min-width: 0;
   }
 
   .sd-select-field {

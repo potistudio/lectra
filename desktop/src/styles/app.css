@@ -96,6 +96,21 @@
   /* Serendie component adapters */
   .sd-select-control {
     width: 100%;
+    max-width: 100%;
+  }
+
+  .sd-select-field-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    width: 100%;
+    min-width: 0;
+  }
+
+  .sd-field-label {
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-two-extra-small);
+    font-weight: var(--font-weights-sd-reference-typography-font-weight-bold);
+    color: var(--colors-sd-system-color-component-on-surface-variant);
   }
 
   .sd-select-sm {
@@ -120,6 +135,21 @@
 
   .sd-field-number {
     width: var(--lectra-number-input-width);
+    max-width: 100%;
+  }
+
+  /* Constrain @serendie/ui TextField inner min-width when placed in compact containers */
+  .sd-select-md > div,
+  .sd-select-sm > div,
+  .sd-field-number > div {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .sd-select-md input,
+  .sd-select-sm input,
+  .sd-field-number input {
+    min-width: 0;
   }
 
   .sd-status-badge {
@@ -167,18 +197,27 @@
     width: 100%;
   }
 
+  .sd-tabs-inline {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .sd-tabs-bar [role="tab"] {
+    white-space: nowrap;
+  }
+
   .sd-file-label {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--spacing-sd-system-dimension-spacing-extra-small);
-    padding: var(--spacing-sd-system-dimension-spacing-extra-small) var(--spacing-sd-system-dimension-spacing-medium);
-    min-height: var(--spacing-sd-system-dimension-spacing-three-extra-large);
+    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-small);
+    height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
     border-radius: var(--radii-sd-system-dimension-radius-full);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline);
     background-color: var(--colors-sd-system-color-component-surface);
     color: var(--colors-sd-system-color-component-on-surface);
-    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-extra-small);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-two-extra-small);
     font-weight: var(--font-weights-sd-reference-typography-font-weight-bold);
     cursor: pointer;
     transition: background-color 120ms ease;
@@ -414,11 +453,13 @@
   }
 
   .card-accent {
-    background-color: var(--colors-sd-system-color-impression-primary-container);
-    border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-impression-primary);
-    color: var(--colors-sd-system-color-impression-on-primary-container);
+    background-color: var(--colors-sd-system-color-component-surface);
+    border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
+    border-left: var(--border-widths-sd-system-dimension-border-extra-thick) solid var(--colors-sd-system-color-impression-primary);
+    color: var(--colors-sd-system-color-component-on-surface);
     border-radius: var(--radii-sd-system-dimension-radius-large);
     padding: var(--spacing-sd-system-dimension-spacing-medium) var(--spacing-sd-system-dimension-spacing-large);
+    box-shadow: var(--shadows-sd-system-elevation-shadow-level1);
   }
 
   .card-state-positive {
@@ -712,6 +753,18 @@
   .switch-row {
     padding: var(--spacing-sd-system-dimension-spacing-small) var(--spacing-sd-system-dimension-spacing-none);
     border-bottom: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
+  }
+
+  .switch-row > label {
+    width: 100%;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-medium);
+  }
+
+  .switch-row > label > div {
+    flex: 1;
+    max-width: none;
   }
 
   .switch-row:last-child {
