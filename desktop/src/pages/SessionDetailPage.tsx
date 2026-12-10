@@ -89,7 +89,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   );
 
   if (!session) {
-    return <div className="card empty-state">ホームまたはライブラリからセッションを選択してください。</div>;
+    return <div className="card empty-state">セッションを選んでください。</div>;
   }
 
   const totalMs = Math.max(audioDurationMs, session.duration_ms, 1000);
@@ -141,7 +141,8 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           <div>
             <h2 style={{ margin: 0, fontSize: 17 }}>{session.title}</h2>
             <div className="muted mono" style={{ marginTop: 2 }}>
-              {session.started_at} · v{session.version} · {activeRevision?.model_id ?? "未文字起こし"}
+              {new Date(session.started_at).toLocaleString(locale === "ja" ? "ja-JP" : "en-US")} ·{" "}
+              {activeRevision?.model_id ?? (locale === "ja" ? "未文字起こし" : "Not transcribed")}
             </div>
           </div>
           <div className="row">
@@ -156,8 +157,8 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                   ? "文字起こし中..."
                   : "Transcribing..."
                 : locale === "ja"
-                  ? "ローカル文字起こし実行"
-                  : "Run Local ASR"}
+                  ? "文字起こし"
+                  : "Transcribe"}
             </button>
             {activeRevision && (
               <span className="tag accent">
@@ -181,7 +182,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             className="btn btn-primary"
             onClick={togglePlay}
             disabled={!audioDataUrl}
-            title={audioDataUrl ? "Play / Pause" : "音声チャンクがありません"}
+            title={audioDataUrl ? "Play / Pause" : "音声がありません"}
             aria-label={playing ? "Pause" : "Play"}
           >
             {playing ? <Pause size={15} /> : <Play size={15} />}
@@ -216,7 +217,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         </div>
         {!audioDataUrl && (
           <div className="muted" style={{ marginTop: 6 }}>
-            再生可能な音声チャンクはまだ読み込まれていません。
+            音声がありません。
           </div>
         )}
       </section>
@@ -267,7 +268,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         <section className="card">
           {!activeRevision || activeRevision.segments.length === 0 ? (
             <div className="empty-state">
-              文字起こしはまだありません。右上の「ローカル文字起こし実行」で開始できます。
+              まだ文字起こししていません。
             </div>
           ) : (
             <div className="stack" style={{ gap: 6 }}>
@@ -280,7 +281,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                     <button
                       className="ts-chip mono"
                       onClick={() => seekTo(seg.start_ms)}
-                      title="Jump audio to this segment"
+                      title={t.detail.jumpToSegment}
                     >
                       {formatMsShort(seg.start_ms)}
                     </button>
@@ -337,7 +338,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                           <div>{text}</div>
                           {seg.edited && seg.edited !== seg.verbatim && (
                             <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
-                              Verbatim原本: {seg.verbatim}
+                              原文：{seg.verbatim}
                             </div>
                           )}
                         </div>
@@ -382,7 +383,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           </div>
 
           {summaries.length === 0 ? (
-            <div className="empty-state">このセッションの要約はまだありません。</div>
+            <div className="empty-state">まだ要約がありません。</div>
           ) : (
             summaries.map((sum) => (
               <div
@@ -434,19 +435,18 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           </div>
           {(
             [
-              ["server_sync_allowed", "任意ホストサーバーへの同期を許可"],
-              ["remote_audio_allowed", "元音声チャンクのリモート送信を許可"],
-              ["remote_transcript_allowed", "文字起こしテキストのリモート送信を許可"],
-              ["remote_summary_allowed", "要約データのリモート送信を許可"],
-              ["cloud_ai_allowed", "外部クラウドAI APIへの送信を許可"],
-              ["cloud_storage_allowed", "Google Drive 等の外部ストレージ同期を許可"],
-              ["mcp_allowed", "サーバー経由の読み取り専用MCP公開を許可"],
+              ["server_sync_allowed", "サーバーに同期"],
+              ["remote_audio_allowed", "音声をサーバーに送信"],
+              ["remote_transcript_allowed", "文字起こしをサーバーに送信"],
+              ["remote_summary_allowed", "要約をサーバーに送信"],
+              ["cloud_ai_allowed", "クラウド AI に送信"],
+              ["cloud_storage_allowed", "Google Drive などに保存"],
+              ["mcp_allowed", "MCP で公開"],
             ] as [keyof SessionPolicy, string][]
           ).map(([key, label]) => (
             <label key={key} className="toggle-row" style={{ cursor: "pointer" }}>
               <div>
                 <div style={{ fontWeight: 500 }}>{label}</div>
-                <div className="muted mono">{key}</div>
               </div>
               <input
                 type="checkbox"

@@ -97,7 +97,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             value={tagFilter}
             onChange={(e) => setTagFilter(e.target.value)}
           >
-            <option value="all"># All Tags</option>
+            <option value="all">{t.library.allTags}</option>
             {allTags.map((tg) => (
               <option key={tg} value={tg}>
                 #{tg}
@@ -112,7 +112,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             style={{ maxWidth: 220 }}
             value={newCourseName}
             onChange={(e) => setNewCourseName(e.target.value)}
-            placeholder={locale === "ja" ? "新しい科目名（例：法学概論）" : "New course name"}
+            placeholder={locale === "ja" ? "科目名" : "Course name"}
           />
           <input
             className="input mono"
@@ -153,7 +153,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                         onClick={() => {
                           if (
                             window.confirm(
-                              `セッション「${session.title}」を削除しますか？（ローカル原本を削除します。同期先にコピーが残る場合は通知されます）`
+                              `「${session.title}」を削除しますか？元に戻せません。`
                             )
                           ) {
                             onDeleteSession(session.session_id, "soft");

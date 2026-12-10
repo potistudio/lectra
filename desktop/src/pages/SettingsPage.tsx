@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Cloud, Cpu, ExternalLink, HardDrive, Mic, Server, ShieldCheck, Sparkles, Wand2 } from "lucide-react";
+import { Cloud, Cpu, ExternalLink, HardDrive, Mic, Server, Sparkles, Wand2 } from "lucide-react";
 import {
   AsrRuntimeDetection,
   AsrRuntimeStatus,
@@ -87,10 +87,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const isJa = locale === "ja";
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
-    { id: "general", label: isJa ? "一般・録音" : "General & Recording", icon: <Mic size={14} /> },
-    { id: "models", label: isJa ? "AI・モデル管理" : "AI & Models", icon: <Cpu size={14} /> },
-    { id: "integrations", label: isJa ? "外部連携・サーバー" : "Integrations", icon: <Server size={14} /> },
-    { id: "storage", label: isJa ? "ストレージ・詳細" : "Storage & Setup", icon: <HardDrive size={14} /> },
+    { id: "general", label: isJa ? "録音" : "Recording", icon: <Mic size={14} /> },
+    { id: "models", label: isJa ? "AI・モデル" : "AI & Models", icon: <Cpu size={14} /> },
+    { id: "integrations", label: isJa ? "連携" : "Integrations", icon: <Server size={14} /> },
+    { id: "storage", label: isJa ? "ストレージ" : "Storage", icon: <HardDrive size={14} /> },
   ];
 
   return (
@@ -120,14 +120,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <label className="toggle-row" style={{ cursor: "pointer" }}>
               <div>
                 <div style={{ fontWeight: 500 }}>
-                  {isJa
-                    ? "Zoom のウィンドウ名から授業名を自動入力する"
-                    : "Auto-fill lecture title from Zoom window"}
-                </div>
-                <div className="muted">
-                  {isJa
-                    ? "Zoom 会議ウィンドウのタイトルから授業名と一致科目を自動で補完します。"
-                    : "Automatically sets the lecture title and matches registered courses."}
+                  {isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"}
                 </div>
               </div>
               <input
@@ -172,12 +165,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div className="row" style={{ justifyContent: "space-between", paddingTop: 4 }}>
               <div>
                 <label htmlFor="settings-zoom-grace" style={{ fontWeight: 500, display: "block" }}>
-                  {isJa ? "短時間切断の再接続猶予（秒）" : "Reconnect grace window (sec)"}
+                  {isJa ? "再接続の猶予（秒）" : "Reconnect grace (sec)"}
                 </label>
                 <div className="muted">
                   {isJa
-                    ? "猶予内の再参加は同一セッションへ継続記録します（初期30秒）。"
-                    : "Rejoining within this window resumes the same session."}
+                    ? "この時間内に会議へ戻れば、同じ録音を続けます。"
+                    : "Rejoining within this time continues the same recording."}
                 </div>
               </div>
               <input
@@ -197,11 +190,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           {showMacPermissions && (
           <section className="card stack">
-            <h2 className="card-title">{isJa ? "macOS 権限設定" : "macOS Permissions"}</h2>
+            <h2 className="card-title">{isJa ? "macOS の権限" : "macOS Permissions"}</h2>
             <div className="row">
               <button className="btn btn-sm btn-primary" onClick={onRequestMicPermission}>
                 <Mic size={13} />
-                {isJa ? "マイク権限ダイアログを表示" : "Request Microphone Access"}
+                {isJa ? "マイクを許可" : "Allow Microphone"}
               </button>
               <button className="btn btn-sm" onClick={() => onOpenPrivacySettings("microphone")}>
                 <ExternalLink size={12} />
@@ -209,11 +202,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </button>
               <button className="btn btn-sm" onClick={() => onOpenPrivacySettings("audio_capture")}>
                 <ExternalLink size={12} />
-                {isJa ? "音声収録設定" : "Audio Capture Settings"}
+                {isJa ? "システム音声の設定" : "System Audio Settings"}
               </button>
               <button className="btn btn-sm" onClick={() => onOpenPrivacySettings("screen_recording")}>
                 <ExternalLink size={12} />
-                {isJa ? "画面収録設定" : "Screen Recording"}
+                {isJa ? "画面収録の設定" : "Screen Recording Settings"}
               </button>
             </div>
           </section>
@@ -279,9 +272,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     })
                   }
                 >
-                  <option value="local">local（既定）</option>
-                  <option value="server_preferred">server_preferred（不可時はローカル代替）</option>
-                  <option value="server_only">server_only（不可時は保留）</option>
+                  <option value="local">{isJa ? "この PC" : "This PC"}</option>
+                  <option value="server_preferred">{isJa ? "サーバー優先" : "Server preferred"}</option>
+                  <option value="server_only">{isJa ? "サーバーのみ" : "Server only"}</option>
                 </select>
               </div>
               <div>
@@ -298,9 +291,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     })
                   }
                 >
-                  <option value="local">local（既定）</option>
-                  <option value="server_preferred">server_preferred</option>
-                  <option value="server_only">server_only</option>
+                  <option value="local">{isJa ? "この PC" : "This PC"}</option>
+                  <option value="server_preferred">{isJa ? "サーバー優先" : "Server preferred"}</option>
+                  <option value="server_only">{isJa ? "サーバーのみ" : "Server only"}</option>
                 </select>
               </div>
             </div>
@@ -321,7 +314,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </section>
 
           <section className="card stack">
-            <h2 className="card-title">{isJa ? "用途別モデル管理" : "Models by Purpose"}</h2>
+            <h2 className="card-title">{isJa ? "モデル" : "Models"}</h2>
             <ModelDownloaderPanel
               locale={locale}
               models={models}
@@ -347,14 +340,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <Cloud size={16} />
               {t.settings.googleTitle}
             </h2>
-            <div className="muted">
-              OAuth 2.0 PKCE + ループバック方式・最小スコープ <code>drive.file</code>。
-            </div>
             <div className="row">
-              <span className="status-pill">未連携</span>
-              <button className="btn btn-sm" disabled>
-                Google OAuth を構成（準備中）
-              </button>
+              <span className="status-pill">{isJa ? "準備中" : "Coming soon"}</span>
             </div>
           </section>
 
@@ -363,9 +350,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <Server size={16} />
               {t.settings.serverTitle}
             </h2>
-            <div className="muted">
-              接続しただけで既存データを自動送信することはありません。
-            </div>
             <input
               className="input mono"
               value={settings.serverUrl}
@@ -373,10 +357,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               placeholder="https://lectra.home.lan:8765"
             />
             <div className="row">
-              <span className="status-pill">未接続</span>
-              <button className="btn btn-sm" disabled>
-                接続テスト（準備中）
-              </button>
+              <span className="status-pill">{isJa ? "準備中" : "Coming soon"}</span>
             </div>
           </section>
         </div>
@@ -394,13 +375,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <div className="row" style={{ justifyContent: "space-between" }}>
             <div>
               <label htmlFor="settings-retention-days" style={{ fontWeight: 500, display: "block" }}>
-                {isJa ? "ローカル音声保持期間（日）" : "Local audio retention (days)"}
+                {isJa ? "音声の保持期間（日）" : "Audio retention (days)"}
               </label>
-              <div className="muted">
-                {isJa
-                  ? "元音声と文字データは独立管理されます。"
-                  : "Audio and transcripts are managed independently."}
-              </div>
             </div>
             <input
               id="settings-retention-days"
@@ -417,25 +393,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
           <div className="row" style={{ justifyContent: "space-between", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
             <div>
-              <div style={{ fontWeight: 500 }}>
-                {isJa ? "初期セットアップウィザード" : "Initial Setup Wizard"}
-              </div>
-              <div className="muted">
-                {isJa
-                  ? "権限チェックやモデル構成をもう一度やり直せます。"
-                  : "Re-run permissions and model preset setup."}
-              </div>
+              <div style={{ fontWeight: 500 }}>{isJa ? "初期設定" : "Setup"}</div>
             </div>
             <button className="btn btn-sm" onClick={onOpenOnboarding}>
               <Wand2 size={13} />
-              {isJa ? "ウィザードを開く" : "Open Wizard"}
+              {isJa ? "やり直す" : "Run Again"}
             </button>
-          </div>
-          <div className="status-pill local" style={{ borderRadius: 8 }}>
-            <ShieldCheck size={14} />
-            {isJa
-              ? "APIキー・トークンはローカルDBや診断ログに保存・出力されません。"
-              : "API keys and tokens are never stored in SQLite or diagnostic logs."}
           </div>
         </section>
         </div>

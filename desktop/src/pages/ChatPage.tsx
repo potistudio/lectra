@@ -34,7 +34,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
       id: "welcome",
       role: "assistant",
       content:
-        "ローカルの全文索引・埋め込み検索を使って講義アーカイブに質問できます。回答の根拠タイムスタンプをクリックすると該当箇所の音声を開きます。",
+        "講義の内容について質問できます。",
     },
   ]);
 
@@ -59,12 +59,12 @@ export const ChatPage: React.FC<ChatPageProps> = ({
 
     const answerContent =
       hits.length > 0
-        ? `該当する発言が ${hits.length} 件見つかりました。\n\n` +
+        ? `${hits.length} 件見つかりました。\n\n` +
           hits
             .slice(0, 3)
             .map((h) => `• **${h.title}** [${formatMsShort(h.start_ms)}]: ${h.excerpt}`)
             .join("\n")
-        : "該当する記録が見つかりませんでした。検索語を短くするか、対象科目の絞り込みを解除して再試行してください。";
+        : "見つかりませんでした。";
 
     const assistantMsg: ChatMessage = {
       id: crypto.randomUUID(),

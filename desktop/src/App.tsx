@@ -565,7 +565,7 @@ export const App: React.FC = () => {
               onClick={() => void persistSettings({ theme: theme === "light" ? "dark" : "light" })}
             >
               {theme === "light" ? <Moon size={13} /> : <Sun size={13} />}
-              {theme === "light" ? "Dark" : "Light"}
+              {theme === "light" ? t.common.themeDark : t.common.themeLight}
             </button>
           </div>
         </header>
@@ -743,7 +743,7 @@ export const App: React.FC = () => {
               aria-label="Toggle color theme"
             >
               {theme === "light" ? <Moon size={13} /> : <Sun size={13} />}
-              {theme === "light" ? "Dark" : "Light"}
+              {theme === "light" ? t.common.themeDark : t.common.themeLight}
             </button>
           </div>
         </header>
@@ -826,7 +826,7 @@ export const App: React.FC = () => {
                   setMeterLevels([0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08]);
                   await refreshCore();
                   await loadSessionDetail(selectedSessionId);
-                  setNoticeMsg("録音を確定し、音声チャンクをローカル保存しました。");
+                  setNoticeMsg("録音を保存しました。");
                 } catch (err) {
                   showError(err);
                 }
@@ -838,9 +838,9 @@ export const App: React.FC = () => {
                   if (!imported) return;
                   await refreshCore();
                   if (imported.warnings.length > 0) {
-                    setNoticeMsg(`取り込み完了（注意: ${imported.warnings.join(" / ")}）`);
+                    setNoticeMsg(`取り込みました（注意：${imported.warnings.join(" / ")}）`);
                   } else {
-                    setNoticeMsg(`取り込み完了: ${imported.session.title}`);
+                    setNoticeMsg(`「${imported.session.title}」を取り込みました。`);
                   }
                   handleOpenSession(imported.session.session_id);
                 } catch (err) {
@@ -987,7 +987,7 @@ export const App: React.FC = () => {
           )}
 
           {page === "jobs" && (
-            <JobsPage locale={locale} jobs={jobs} onRefresh={() => void refreshCore()} />
+            <JobsPage locale={locale} jobs={jobs} sessions={sessions} onRefresh={() => void refreshCore()} />
           )}
 
           {page === "settings" && (

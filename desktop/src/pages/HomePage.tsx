@@ -128,7 +128,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
               {zoomStatus.matched_course_name && (
                 <div className="muted">
-                  {isJa ? `一致科目: ${zoomStatus.matched_course_name}` : `Matched course: ${zoomStatus.matched_course_name}`}
+                  {isJa ? `科目：${zoomStatus.matched_course_name}` : `Course: ${zoomStatus.matched_course_name}`}
                 </div>
               )}
             </div>
@@ -365,13 +365,12 @@ export const HomePage: React.FC<HomePageProps> = ({
               <FileAudio size={16} />
               {t.home.recentSessions}
             </h2>
-            <span className="muted">{sessions.length} sessions</span>
           </div>
           {sessions.length === 0 ? (
             <div className="empty-state">
               {isJa
-                ? "まだセッションがありません。上の「手動録音を開始」または「音声ファイル取り込み」から始められます。"
-                : "No sessions yet. Start a recording or import an audio file above."}
+                ? "まだセッションがありません。"
+                : "No sessions yet."}
             </div>
           ) : (
             <div className="stack" style={{ gap: 10 }}>
@@ -401,7 +400,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                     </div>
                     <div className="row" style={{ marginTop: 6 }}>
                       {course && <span className="tag accent">{course.name}</span>}
-                      <span className="tag">{session.source.toUpperCase()}</span>
+                      <span className="tag">{t.common.sources[session.source] ?? session.source}</span>
                       <span className="muted mono" style={{ marginLeft: "auto" }}>
                         {session.started_at.slice(0, 10)}
                       </span>
@@ -416,7 +415,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         <section className="card">
           <div className="card-header">
             <h2 className="card-title">{t.home.pendingJobs}</h2>
-            <span className="tag">{activeJobs.length} active</span>
+            {activeJobs.length > 0 && <span className="tag">{t.jobs.statuses.running} {activeJobs.length}</span>}
           </div>
           {jobs.length === 0 ? (
             <div className="empty-state">{t.jobs.empty}</div>
@@ -433,15 +432,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                   }}
                 >
                   <div className="row" style={{ justifyContent: "space-between" }}>
-                    <span style={{ fontWeight: 600, textTransform: "uppercase", fontSize: 12 }}>
-                      {job.kind}
-                    </span>
+                    <span style={{ fontWeight: 600, fontSize: 12 }}>{t.jobs.kinds[job.kind] ?? job.kind}</span>
                     <span className={`tag ${job.status === "succeeded" ? "accent" : ""}`}>
-                      {job.status} · {job.execution_target ?? "local"}
+                      {t.jobs.statuses[job.status] ?? job.status}
                     </span>
                   </div>
-                  <div className="muted mono" style={{ marginTop: 4 }}>
-                    session {job.session_id.slice(0, 8)} · attempts {job.attempts}
+                  <div className="muted" style={{ marginTop: 4 }}>
+                    {sessions.find((s) => s.session_id === job.session_id)?.title ?? ""}
                   </div>
                 </div>
               ))}

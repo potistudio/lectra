@@ -328,7 +328,6 @@ export interface ModelItem {
   display_name: string;
   category: "asr" | "llm" | "embedding";
   runtime: string;
-  description: string;
   recommended_profile: string;
   is_default_recommended: boolean;
   total_bytes: number;
@@ -569,7 +568,6 @@ let demoModels: ModelItem[] = [
     display_name: "Cohere Transcribe 2.0 (2B)",
     category: "asr",
     runtime: "Hugging Face",
-    description: "高精度なローカル文字起こしモデル（CrispASR / GGUF。GPU 環境で推奨）",
     recommended_profile: "RAM 8GB+",
     is_default_recommended: true,
     total_bytes: 2_313_732_064,
@@ -590,7 +588,6 @@ let demoModels: ModelItem[] = [
     display_name: "Cohere Transcribe 2.0 Nano (450M)",
     category: "asr",
     runtime: "Hugging Face",
-    description: "軽量・省メモリ向けのローカル文字起こしモデル（CrispASR / GGUF。CPU 環境で推奨）",
     recommended_profile: "省メモリ",
     is_default_recommended: false,
     total_bytes: 504_498_240,
@@ -610,7 +607,6 @@ let demoModels: ModelItem[] = [
     display_name: "Qwen 3.5 9B",
     category: "llm",
     runtime: "Ollama",
-    description: "日本語の講義要約・構造化・課題抽出に最適な標準モデル（16GB Mac 推奨）",
     recommended_profile: "RAM 16GB+",
     is_default_recommended: true,
     total_bytes: 5_800_000_000,
@@ -629,7 +625,6 @@ let demoModels: ModelItem[] = [
     display_name: "Qwen 3.5 4B",
     category: "llm",
     runtime: "Ollama",
-    description: "省メモリ・高速に動く軽量ローカル要約モデル",
     recommended_profile: "省メモリ / 高速",
     is_default_recommended: false,
     total_bytes: 2_700_000_000,
@@ -648,7 +643,6 @@ let demoModels: ModelItem[] = [
     display_name: "Gemma 3 4B",
     category: "llm",
     runtime: "Ollama",
-    description: "自然で読みやすい日本語要約に強い軽量モデル",
     recommended_profile: "省メモリ / 自然な日本語",
     is_default_recommended: false,
     total_bytes: 3_300_000_000,
@@ -667,7 +661,6 @@ let demoModels: ModelItem[] = [
     display_name: "Qwen3 Embedding 0.6B",
     category: "embedding",
     runtime: "Ollama",
-    description: "超軽量・高速な多言語/日本語向け意味検索モデル（推奨）",
     recommended_profile: "全環境推奨",
     is_default_recommended: true,
     total_bytes: 640_000_000,
@@ -683,8 +676,7 @@ let demoModels: ModelItem[] = [
     display_name: "BGE-M3",
     category: "embedding",
     runtime: "Ollama",
-    description: "日英混在テキスト向けの高精度ローカル埋め込みモデル",
-    recommended_profile: "標準",
+    recommended_profile: "",
     is_default_recommended: false,
     total_bytes: 1_200_000_000,
     downloaded_bytes: 0,
@@ -1431,7 +1423,6 @@ export const desktopApi = {
           display_name: string;
           kind: "asr" | "llm" | "embedding";
           install_method: "direct_download" | "ollama";
-          notes: string;
           recommended_ram_gb?: number | null;
           low_memory: boolean;
           approx_bytes: number;
@@ -1452,12 +1443,11 @@ export const desktopApi = {
         display_name: b.display_name,
         category: b.kind,
         runtime: b.install_method === "ollama" ? "Ollama" : "Hugging Face",
-        description: b.notes,
         recommended_profile: b.low_memory
           ? "省メモリ"
           : b.recommended_ram_gb
             ? `RAM ${b.recommended_ram_gb}GB+`
-            : "標準",
+            : "",
         is_default_recommended:
           b.model_id === "cohere-transcribe-2.0" ||
           b.model_id === "qwen3.5:9b" ||

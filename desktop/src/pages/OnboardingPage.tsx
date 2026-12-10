@@ -224,7 +224,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 18 }}>{t.onboarding.title}</h2>
-            <div className="muted" style={{ marginTop: 2 }}>{t.onboarding.subtitle}</div>
           </div>
           {onCloseReopen && (
             <button type="button" className="btn btn-sm" onClick={onCloseReopen}>
@@ -291,7 +290,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <strong>
                   <Mic size={14} style={{ verticalAlign: "-2px", marginRight: 5 }} />
-                  {isJa ? "マイク・音声権限" : "Microphone & Audio Permission"}
+                  {isJa ? "マイク" : "Microphone"}
                 </strong>
                 <span
                   className={`status-pill ${
@@ -307,16 +306,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                     : precheck.audio_permission_label}
                 </span>
               </div>
-              <div className="muted">
-                {permissionResult?.message ??
-                  (isJa
-                    ? "下のボタンから macOS の権限許可ダイアログを呼び出せます。"
-                    : "Trigger the OS permission prompt below before recording.")}
-              </div>
+              {permissionResult?.message && permissionResult.status !== "granted" && <div className="muted">{permissionResult.message}</div>}
               <div className="row">
                 <button className="btn btn-primary btn-sm" onClick={onRequestMicPermission}>
                   <Mic size={13} />
-                  {isJa ? "マイク権限を許可する" : "Request Microphone Access"}
+                  {isJa ? "許可する" : "Allow"}
                 </button>
                 <button
                   className="btn btn-sm"
@@ -331,13 +325,13 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             {/* System Audio / Screen Recording for Zoom Capture & Window Titles */}
             <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong>{isJa ? "システム音声・Zoomウィンドウ検知" : "System Audio & Zoom Detection"}</strong>
+                <strong>{isJa ? "システム音声・画面収録" : "System Audio & Screen Recording"}</strong>
                 <span className="status-pill">{precheck.platform_label}</span>
               </div>
               <div className="muted">
                 {isJa
-                  ? "Zoom の講義音声やウィンドウタイトル（授業名）の取得には、システム設定で音声収録・画面収録の許可が必要です。"
-                  : "System audio capture and Zoom window title reading use macOS Privacy settings."}
+                  ? "Zoom の音声と会議名の取得に使います。"
+                  : "Used to capture Zoom audio and the meeting name."}
               </div>
               <div className="row">
                 <button
@@ -345,14 +339,14 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   onClick={() => onOpenPrivacySettings("audio_capture")}
                 >
                   <ExternalLink size={12} />
-                  {isJa ? "音声収録の権限を開く" : "Audio Capture Settings"}
+                  {isJa ? "システム音声の設定" : "System Audio Settings"}
                 </button>
                 <button
                   className="btn btn-sm"
                   onClick={() => onOpenPrivacySettings("screen_recording")}
                 >
                   <ExternalLink size={12} />
-                  {isJa ? "画面収録の権限を開く" : "Screen Recording"}
+                  {isJa ? "画面収録の設定" : "Screen Recording Settings"}
                 </button>
               </div>
             </div>
@@ -425,24 +419,17 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       {/* Step 3: 4-Option Profile Selection + ASR Quantization Numbers + Custom Model Picker */}
       {step === 3 && (
         <section className="card stack">
-          <div>
-            <h3 className="card-title">
-              <Sparkles size={16} aria-hidden="true" />
-              {t.onboarding.asrModelTitle}
-            </h3>
-            <div className="muted" style={{ marginTop: 4 }}>
-              {isJa
-                ? "後から設定画面でいつでも変更できます。"
-                : "You can change this anytime in Settings."}
-            </div>
-          </div>
+          <h3 className="card-title">
+            <Sparkles size={16} aria-hidden="true" />
+            {t.onboarding.asrModelTitle}
+          </h3>
 
           <div className="grid-2" style={{ gap: 12 }}>
             {(
               [
                 {
                   id: "local_standard" as AiProfile,
-                  title: isJa ? "標準（2B 高精度モデル）" : "Standard (2B High Accuracy)",
+                  title: isJa ? "標準" : "Standard",
                   badge: isRecommendedProfile("local_standard")
                     ? t.onboarding.recommendedByEngine
                     : "GPU / RAM 8GB+",
@@ -451,7 +438,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 },
                 {
                   id: "local_light" as AiProfile,
-                  title: isJa ? "軽量（Nano 省メモリモデル）" : "Lightweight (Nano Low RAM)",
+                  title: isJa ? "軽量" : "Light",
                   badge: isRecommendedProfile("local_light")
                     ? t.onboarding.recommendedByEngine
                     : isJa
@@ -462,11 +449,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 },
                 {
                   id: "recording_only" as AiProfile,
-                  title: isJa ? "録音のみ（後で設定）" : "Recording Only (Configure Later)",
-                  badge: isJa ? "すぐ開始" : "Quick Start",
-                  desc: isJa
-                    ? "まずは講義の録音とファイル保存だけ開始。モデルは後から追加できます。"
-                    : "Start with recording & audio archiving only. Add models later.",
+                  title: isJa ? "録音のみ" : "Recording Only",
+                  badge: "",
+                  desc: isJa ? "文字起こしモデルは後で取得します。" : "Get a transcription model later.",
                   icon: <Mic size={15} aria-hidden="true" style={{ color: "var(--text-muted)" }} />,
                 },
               ] as const
@@ -493,7 +478,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                       {card.icon}
                       {card.title}
                     </span>
-                    <span className={`tag ${recommended ? "accent" : ""}`}>{card.badge}</span>
+                    {card.badge && <span className={`tag ${recommended ? "accent" : ""}`}>{card.badge}</span>}
                   </div>
                   <div className="muted">{card.desc}</div>
                 </button>
@@ -535,11 +520,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               <Sliders size={13} aria-hidden="true" />
               {showCustomModels
                 ? isJa
-                  ? "カスタム一覧を閉じる"
-                  : "Hide Custom Models"
+                  ? "閉じる"
+                  : "Close"
                 : isJa
-                  ? "カスタム（用途別にモデルを個別に選ぶ）"
-                  : "Custom (Pick Models by Purpose)"}
+                  ? "モデルを個別に選ぶ"
+                  : "Pick Models Individually"}
             </button>
           </div>
 
@@ -566,15 +551,10 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       {/* Step 4: Summary engine (Ollama / cloud API / none) */}
       {step === 4 && (
         <section className="card stack">
-          <div>
-            <h3 className="card-title">
-              <Sparkles size={16} aria-hidden="true" />
-              {t.summaryEngine.title}
-            </h3>
-            <div className="muted" style={{ marginTop: 4 }}>
-              {t.summaryEngine.subtitle}
-            </div>
-          </div>
+          <h3 className="card-title">
+            <Sparkles size={16} aria-hidden="true" />
+            {t.summaryEngine.title}
+          </h3>
           <SummaryEngineCard
             locale={locale}
             settings={settings}
@@ -590,7 +570,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         <section className="card stack">
           <h3 className="card-title">
             <CheckCircle2 size={16} aria-hidden="true" />
-            {isJa ? "モデルの取得と録音ルールの確認" : "Download Models & Recording Rules"}
+            {isJa ? "仕上げ" : "Finish"}
           </h3>
 
           {asrRuntimeStatus?.state !== "installed" &&
@@ -606,13 +586,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <div>
                   <strong>
-                    {selectedProfile === "local_standard"
-                      ? isJa
-                        ? "選択中：標準（2B 高精度モデル）"
-                        : "Selected: Standard (2B)"
-                      : isJa
-                        ? "選択中：軽量（Nano 省メモリモデル）"
-                        : "Selected: Lightweight (Nano)"}
+                    {selectedProfile === "local_standard" ? (isJa ? "標準" : "Standard") : isJa ? "軽量" : "Light"}
                   </strong>
                   <div className="muted mono">
                     {targetBundleIds
@@ -628,13 +602,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   disabled={ollamaSetup.active}
                   onClick={() => void startBundle()}
                 >
-                  {isJa ? "選択セットを取得開始" : "Start Bundle Download"}
+                  {isJa ? "まとめて取得" : "Download All"}
                 </button>
               </div>
               {needsOllama && ollamaSetup.status && <OllamaSetupProgress locale={locale} setup={ollamaSetup} />}
-              <div className="muted">
-                {bundleOllamaIds.length > 0 ? t.summaryEngine.bundleNoteOllama : t.summaryEngine.bundleNote}
-              </div>
+              {needsOllama && <div className="muted">{t.summaryEngine.bundleNoteOllama}</div>}
             </div>
           )}
 
@@ -650,7 +622,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                     onClick={() => onSelfTestModel(m.model_id)}
                   >
                     <PlayCircle size={13} />
-                    {m.display_name} {isJa ? "をテスト" : "Test"}
+                    {m.display_name} {isJa ? "動作チェック" : "Check"}
                   </button>
                 ))}
             </div>
@@ -673,14 +645,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             <label className="toggle-row" style={{ cursor: "pointer" }}>
               <div>
                 <div style={{ fontWeight: 500 }}>
-                  {isJa
-                    ? "Zoom のウィンドウ名から授業名を自動入力する"
-                    : "Auto-fill lecture title from Zoom window title"}
-                </div>
-                <div className="muted">
-                  {isJa
-                    ? "会議ウィンドウのタイトルを整形し、登録済みの科目も自動で割り当てます。"
-                    : "Extracts meeting title and matches registered courses automatically."}
+                  {isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"}
                 </div>
               </div>
               <input
@@ -750,7 +715,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         ) : (
           <button type="button" className="btn btn-primary" onClick={onComplete}>
             <CheckCircle2 size={14} aria-hidden="true" />
-            {isJa ? "セットアップを完了して開始" : "Finish Setup"}
+            {isJa ? "完了" : "Done"}
           </button>
         )}
       </div>

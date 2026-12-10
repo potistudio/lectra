@@ -1,15 +1,16 @@
 import React from "react";
-import { Job } from "@lectra/schema";
+import { Job, SessionMetadata } from "@lectra/schema";
 import { Activity, RefreshCw } from "lucide-react";
 import { Locale, getMessages } from "../i18n";
 
 interface JobsPageProps {
   locale: Locale;
   jobs: Job[];
+  sessions: SessionMetadata[];
   onRefresh: () => void;
 }
 
-export const JobsPage: React.FC<JobsPageProps> = ({ locale, jobs, onRefresh }) => {
+export const JobsPage: React.FC<JobsPageProps> = ({ locale, jobs, sessions, onRefresh }) => {
   const t = getMessages(locale);
 
   return (
@@ -20,10 +21,9 @@ export const JobsPage: React.FC<JobsPageProps> = ({ locale, jobs, onRefresh }) =
           {t.jobs.title}
         </h2>
         <div className="row">
-          <span className="muted">{jobs.length} total</span>
           <button className="btn btn-sm" onClick={onRefresh}>
             <RefreshCw size={12} />
-            更新
+            {t.jobs.refresh}
           </button>
         </div>
       </div>
@@ -46,9 +46,11 @@ export const JobsPage: React.FC<JobsPageProps> = ({ locale, jobs, onRefresh }) =
               >
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <div className="row">
-                    <strong style={{ textTransform: "uppercase" }}>{job.kind}</strong>
-                    <span className="tag accent">{job.status}</span>
-                    <span className="tag">{job.execution_target ?? "local"}</span>
+                    <strong>{t.jobs.kinds[job.kind] ?? job.kind}</strong>
+                    <span className="tag accent">{t.jobs.statuses[job.status] ?? job.status}</span>
+                    {job.execution_target && job.execution_target !== "local" && (
+                      <span className="tag">{t.jobs.onServer}</span>
+                    )}
                   </div>
                   <span className="muted mono">{pct}%</span>
                 </div>
@@ -71,11 +73,8 @@ export const JobsPage: React.FC<JobsPageProps> = ({ locale, jobs, onRefresh }) =
                   />
                 </div>
 
-                <div className="row muted mono" style={{ justifyContent: "space-between" }}>
-                  <span>
-                    job {job.job_id.slice(0, 8)} · session {job.session_id.slice(0, 8)} · attempts{" "}
-                    {job.attempts}
-                  </span>
+                <div className="muted">
+                  {sessions.find((s) => s.session_id === job.session_id)?.title ?? ""}
                 </div>
                 {job.error && (
                   <div className="status-pill recording" style={{ marginTop: 8, borderRadius: 6 }}>

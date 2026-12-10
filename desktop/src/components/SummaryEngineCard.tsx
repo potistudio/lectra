@@ -358,10 +358,6 @@ export const OllamaSetupProgress: React.FC<{ locale: Locale; setup: ReturnType<t
   }
   if (st.state === "installing") return <div className="muted">{t.setupInstalling}</div>;
   if (st.state === "starting") return <div className="muted">{t.setupStarting}</div>;
-  if (!st.supported) return null;
-  return (
-    <div className="muted">
-      {st.installed ? t.setupStartHint : t.setupHint.replace("{size}", formatDownloadBytes(st.total_bytes))}
-    </div>
-  );
+  if (!st.supported || st.installed) return null;
+  return <div className="muted">{t.setupHint.replace("{size}", formatDownloadBytes(st.total_bytes))}</div>;
 };

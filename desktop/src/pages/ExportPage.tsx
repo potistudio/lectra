@@ -54,7 +54,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
         if (!cancelled) setPreview(res);
       })
       .catch((err) => {
-        if (!cancelled) onError(`エクスポートプレビュー生成失敗: ${String(err)}`);
+        if (!cancelled) onError(`プレビューを作れませんでした：${String(err)}`);
       })
       .finally(() => {
         if (!cancelled) setPreviewLoading(false);
@@ -76,9 +76,9 @@ export const ExportPage: React.FC<ExportPageProps> = ({
     if (isTauriRuntime()) {
       try {
         const res = await desktopApi.writeExportFile(selectedSession, options, preview.suggestedFilename);
-        if (res) onNotice(`書き出し完了: ${res.path} (${res.bytes} bytes)`);
+        if (res) onNotice(`書き出しました：${res.path}`);
       } catch (err) {
-        onError(`ファイル書き出し失敗: ${String(err)}`);
+        onError(`書き出せませんでした：${String(err)}`);
       }
       return;
     }
@@ -169,23 +169,23 @@ export const ExportPage: React.FC<ExportPageProps> = ({
                   setOptions({ ...options, timestamp_style: e.target.value as TimestampStyle })
                 }
               >
-                <option value="none">なし (none)</option>
-                <option value="start">開始時刻のみ (start)</option>
-                <option value="start_end">開始・終了 (start_end)</option>
-                <option value="word">単語時刻優先 (word)</option>
+                <option value="none">なし</option>
+                <option value="start">開始時刻</option>
+                <option value="start_end">開始・終了</option>
+                <option value="word">単語ごと</option>
               </select>
             </div>
           </div>
 
           {(
             [
-              ["include_transcript", "全文文字起こしを含める"],
+              ["include_transcript", "文字起こしを含める"],
               ["include_summary", "要約を含める"],
-              ["include_metadata", "メタデータ（日時・長さ等）を含める"],
-              ["include_speaker", "話者名を表示する"],
-              ["remove_fillers", "フィラー（えーと・あのー等）を除去"],
-              ["remove_repetitions", "言い直し・繰り返しを除去"],
-              ["use_edited_if_available", "編集版があれば優先（OFFで原本Verbatim固定）"],
+              ["include_metadata", "日時・長さを含める"],
+              ["include_speaker", "話者名を含める"],
+              ["remove_fillers", "フィラー（えーと等）を除く"],
+              ["remove_repetitions", "言い直しを除く"],
+              ["use_edited_if_available", "編集版を使う"],
             ] as [keyof ExportOptions, string][]
           ).map(([key, label]) => (
             <label key={key} className="toggle-row" style={{ cursor: "pointer" }}>
@@ -233,7 +233,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
 
         <div className="code-preview">
           {detailLoading || previewLoading
-            ? "プレビュー生成中..."
+            ? "生成中…"
             : preview?.content ?? "セッションを選択してください。"}
         </div>
       </section>

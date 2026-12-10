@@ -184,9 +184,11 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
             <Cpu size={16} aria-hidden="true" />
             {mode === "settings" ? t.settings.asrEngineTitle : t.asrRuntime.sectionTitle}
           </h3>
-          <div className="muted" style={{ marginTop: 3 }}>
-            {mode === "settings" ? t.asrRuntime.subtitleSettings : t.asrRuntime.subtitleOnboarding}
-          </div>
+          {mode !== "settings" && (
+            <div className="muted" style={{ marginTop: 3 }}>
+              {t.asrRuntime.subtitleOnboarding}
+            </div>
+          )}
         </div>
         <div className="row">
           <span className={`status-pill ${statusTone()}`}>

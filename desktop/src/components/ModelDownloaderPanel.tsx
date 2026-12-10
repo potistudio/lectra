@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
-  HardDrive,
   Info,
   PlayCircle,
   RefreshCw,
@@ -110,10 +109,6 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
               </button>
             ))}
           </div>
-          <span className="muted">
-            <HardDrive size={12} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 4 }} />
-            {t.models.storedSeparately}
-          </span>
         </div>
       )}
 
@@ -174,7 +169,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                 <div>
                   <div className="row" style={{ gap: 6 }}>
                     <strong style={{ fontSize: 14 }}>{model.display_name}</strong>
-                    <span className="tag">{model.recommended_profile}</span>
+                    {model.recommended_profile && <span className="tag">{model.recommended_profile}</span>}
                     {isRecommended && (
                       <span className="status-pill local" style={{ padding: "1px 7px", fontSize: 11 }}>
                         <CheckCircle2 size={11} aria-hidden="true" />
@@ -184,9 +179,11 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="muted" style={{ marginTop: 4 }}>
-                    {model.description}
-                  </div>
+                  {t.models.descriptions[model.model_id as keyof typeof t.models.descriptions] && (
+                    <div className="muted" style={{ marginTop: 4 }}>
+                      {t.models.descriptions[model.model_id as keyof typeof t.models.descriptions]}
+                    </div>
+                  )}
                   <div className="muted mono" style={{ marginTop: 4 }}>
                     {model.model_id} · {model.runtime} · {formatDownloadBytes(displayBytes)}
                     {currentQuant && currentQuant !== "default" ? ` · ${currentQuant}` : ""}
