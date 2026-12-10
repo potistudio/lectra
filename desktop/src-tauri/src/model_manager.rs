@@ -923,7 +923,7 @@ pub fn dir_writable(dir: &Path) -> Result<(), String> {
     res.map_err(|e| e.to_string())
 }
 
-fn write_json_atomic(path: &Path, value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write_json_atomic(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     {
         let mut f = File::create(&tmp)?;

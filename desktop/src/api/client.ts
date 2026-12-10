@@ -154,6 +154,85 @@ export type ModelInstallState =
   | "failed"
   | "cancelled";
 
+export type AsrRuntimeVariant = "windows-cuda13" | "windows-vulkan" | "windows-cpu" | "macos-arm64";
+
+export interface AsrRuntimeGpuInfo {
+  name: string;
+  driver_version: string;
+  compute_cap: string;
+  /** Why this GPU cannot use the CUDA 13 build (null = it can). */
+  cuda_unsupported_reason: string | null;
+}
+
+export interface AsrRuntimeVariantInfo {
+  variant: AsrRuntimeVariant;
+  asset: string;
+  download_bytes: number;
+  gpu: boolean;
+  recommended: boolean;
+}
+
+/** `detect_asr_runtime` (DESIGN-crispasr §2.2). */
+export interface AsrRuntimeDetection {
+  version: string;
+  variant: AsrRuntimeVariant;
+  reason: string;
+  gpus: AsrRuntimeGpuInfo[];
+  nvidia_smi_error: string | null;
+  vulkan_loader_present: boolean | null;
+  performance_cores: number | null;
+  performance_cores_error: string | null;
+  /** 2B q8_0 on GPU variants, Nano q8_0 on CPU. */
+  recommended_model_id: string;
+  recommended_quantization: string;
+  /** Variants selectable on this OS. */
+  variants: AsrRuntimeVariantInfo[];
+}
+
+export type AsrRuntimeInstallState =
+  | "not_installed"
+  | "downloading"
+  | "verifying"
+  | "extracting"
+  | "installed"
+  | "failed"
+  | "cancelled";
+
+export interface AsrRuntimeDevice {
+  kind: string;
+  name: string;
+  description: string;
+}
+
+export interface AsrRuntimeSelfTest {
+  passed: boolean;
+  variant: AsrRuntimeVariant;
+  version: string | null;
+  backends: string | null;
+  devices: AsrRuntimeDevice[];
+  summary: string;
+  error: string | null;
+  duration_ms: number;
+  checked_at: string;
+}
+
+export interface AsrRuntimeStatus {
+  state: AsrRuntimeInstallState;
+  version: string;
+  variant: AsrRuntimeVariant | null;
+  downloaded_bytes: number;
+  total_bytes: number;
+  progress: number;
+  install_dir: string | null;
+  exe_path: string | null;
+  sha256: string | null;
+  installed_at: string | null;
+  error: string | null;
+  notice: string | null;
+  self_test: AsrRuntimeSelfTest | null;
+  updated_at: string;
+}
+
 export interface QuantizationOption {
   id: string;
   label: string;
@@ -223,6 +302,44 @@ export interface TranscribeResult {
 }
 
 // ---------- Browser-only Demo State (NEVER used when isTauriRuntime() is true) ----------
+
+const DEMO_RUNTIME_VARIANTS: AsrRuntimeVariantInfo[] = [
+  { variant: "windows-cuda13", asset: "crispasr-windows-x86_64-cuda13.zip", download_bytes: 615_137_224, gpu: true, recommended: true },
+  { variant: "windows-vulkan", asset: "crispasr-windows-x86_64-vulkan.zip", download_bytes: 38_167_471, gpu: true, recommended: false },
+  { variant: "windows-cpu", asset: "crispasr-windows-x86_64-cpu.zip", download_bytes: 9_989_655, gpu: false, recommended: false },
+];
+
+let demoRuntimeStatus: AsrRuntimeStatus = {
+  state: "not_installed",
+  version: "0.8.58",
+  variant: null,
+  downloaded_bytes: 0,
+  total_bytes: 0,
+  progress: 0,
+  install_dir: null,
+  exe_path: null,
+  sha256: null,
+  installed_at: null,
+  error: null,
+  notice: null,
+  self_test: null,
+  updated_at: new Date().toISOString(),
+};
+let demoRuntimeTimer: number | null = null;
+
+function demoRuntimeSelfTest(variant: AsrRuntimeVariant): AsrRuntimeSelfTest {
+  return {
+    passed: true,
+    variant,
+    version: "0.8.58",
+    backends: variant === "windows-cpu" ? "cpu" : "cpu,cuda",
+    devices: [],
+    summary: `ブラウザデモ: crispasr 0.8.58 (${variant})`,
+    error: null,
+    duration_ms: 180,
+    checked_at: new Date().toISOString(),
+  };
+}
 
 const COURSE_STS = "c1111111-1111-4111-8111-111111111111";
 const COURSE_ML = "c2222222-2222-4222-8222-222222222222";
@@ -1343,6 +1460,109 @@ export const desktopApi = {
       message: "ブラウザデモ: 実機セルフテストはデスクトップアプリで実行されます",
       elapsed_ms: 120,
     };
+  },
+
+  async detectAsrRuntime(): Promise<AsrRuntimeDetection> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<AsrRuntimeDetection>("detect_asr_runtime");
+    }
+    return {
+      version: "0.8.58",
+      variant: "windows-cuda13",
+      reason: "ブラウザデモ: NVIDIA GeForce RTX 4070 Ti / driver 621.40 / sm_89 → CUDA",
+      gpus: [
+        { name: "NVIDIA GeForce RTX 4070 Ti", driver_version: "621.40", compute_cap: "8.9", cuda_unsupported_reason: null },
+      ],
+      nvidia_smi_error: null,
+      vulkan_loader_present: true,
+      performance_cores: 8,
+      performance_cores_error: null,
+      recommended_model_id: "cohere-transcribe-2.0",
+      recommended_quantization: "q8_0",
+      variants: DEMO_RUNTIME_VARIANTS.map((v) => ({ ...v })),
+    };
+  },
+
+  /** `variant` omitted = the detected variant. Poll `getAsrRuntimeStatus` for progress. */
+  async startAsrRuntimeInstall(variant?: AsrRuntimeVariant): Promise<AsrRuntimeStatus> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<AsrRuntimeStatus>("start_asr_runtime_install", { variant: variant ?? null });
+    }
+    if (demoRuntimeTimer !== null) return { ...demoRuntimeStatus };
+    const chosen = variant ?? "windows-cuda13";
+    const total = DEMO_RUNTIME_VARIANTS.find((v) => v.variant === chosen)?.download_bytes ?? 0;
+    demoRuntimeStatus = {
+      ...demoRuntimeStatus,
+      state: "downloading",
+      variant: chosen,
+      total_bytes: total,
+      downloaded_bytes: 0,
+      progress: 0,
+      error: null,
+      notice: null,
+      self_test: null,
+      updated_at: new Date().toISOString(),
+    };
+    demoRuntimeTimer = window.setInterval(() => {
+      const s = demoRuntimeStatus;
+      if (s.state === "downloading") {
+        const progress = Math.min(1, s.progress + 0.25);
+        demoRuntimeStatus = {
+          ...s,
+          progress,
+          downloaded_bytes: Math.round(s.total_bytes * progress),
+          state: progress >= 1 ? "verifying" : "downloading",
+        };
+      } else if (s.state === "verifying") {
+        demoRuntimeStatus = { ...s, state: "extracting" };
+      } else {
+        if (demoRuntimeTimer !== null) window.clearInterval(demoRuntimeTimer);
+        demoRuntimeTimer = null;
+        if (s.state === "extracting") {
+          demoRuntimeStatus = {
+            ...s,
+            state: "installed",
+            install_dir: `demo/runtimes/crispasr-0.8.58/${chosen}`,
+            exe_path: `demo/runtimes/crispasr-0.8.58/${chosen}/crispasr.exe`,
+            sha256: "demo",
+            installed_at: new Date().toISOString(),
+            self_test: demoRuntimeSelfTest(chosen),
+          };
+        }
+      }
+    }, 300);
+    return { ...demoRuntimeStatus };
+  },
+
+  async getAsrRuntimeStatus(): Promise<AsrRuntimeStatus> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<AsrRuntimeStatus>("get_asr_runtime_status");
+    }
+    return { ...demoRuntimeStatus };
+  },
+
+  async cancelAsrRuntimeInstall(): Promise<AsrRuntimeStatus> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<AsrRuntimeStatus>("cancel_asr_runtime_install");
+    }
+    if (demoRuntimeTimer !== null) {
+      window.clearInterval(demoRuntimeTimer);
+      demoRuntimeTimer = null;
+      demoRuntimeStatus = { ...demoRuntimeStatus, state: "cancelled", progress: 0, downloaded_bytes: 0, notice: "install cancelled by user" };
+    }
+    return { ...demoRuntimeStatus };
+  },
+
+  async runAsrRuntimeSelfTest(): Promise<AsrRuntimeSelfTest> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<AsrRuntimeSelfTest>("run_asr_runtime_self_test");
+    }
+    if (demoRuntimeStatus.state !== "installed" || !demoRuntimeStatus.variant) {
+      throw new Error("CrispASR runtime is not installed");
+    }
+    const report = demoRuntimeSelfTest(demoRuntimeStatus.variant);
+    demoRuntimeStatus = { ...demoRuntimeStatus, self_test: report };
+    return report;
   },
 
   async requestMicrophonePermission(): Promise<PermissionActionResult> {

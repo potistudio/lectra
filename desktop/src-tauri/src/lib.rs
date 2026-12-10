@@ -1,3 +1,4 @@
+pub mod asr_runtime;
 pub mod audio_capture;
 pub mod audio_import;
 pub mod commands;
@@ -15,6 +16,8 @@ pub mod sync_outbox;
 pub mod worker_bridge;
 pub mod zoom_window;
 
+#[cfg(test)]
+mod tests_asr_runtime;
 #[cfg(test)]
 mod tests_backend;
 #[cfg(test)]
@@ -163,6 +166,11 @@ pub fn run() {
             commands::verify_model,
             commands::delete_model,
             commands::run_model_self_test,
+            commands::detect_asr_runtime,
+            commands::start_asr_runtime_install,
+            commands::get_asr_runtime_status,
+            commands::cancel_asr_runtime_install,
+            commands::run_asr_runtime_self_test,
             commands::complete_onboarding,
             commands::request_microphone_permission,
             commands::open_privacy_settings,

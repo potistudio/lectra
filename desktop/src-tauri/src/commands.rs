@@ -14,6 +14,7 @@
 //! dialog is `async` and runs its blocking body on `tauri::async_runtime::spawn_blocking`, so
 //! the WebView/UI thread never waits on SQLite, file IO, the Python worker or a slow flush.
 
+use crate::asr_runtime::{self, AsrRuntimeManager, RuntimeDetection, RuntimeSelfTest, RuntimeStatus};
 use crate::audio_capture::{AudioLevelReport, CaptureHandle, CaptureSource, ChunkSink, PcmChunk};
 use crate::audio_import::{self, ImportOptions, ImportResult};
 use crate::exporter::{
@@ -54,6 +55,8 @@ pub struct AppState {
     /// Model catalog/downloads. Independent of `recorder`/`store` locks: a stuck or failed
     /// download can never block recording (SPEC-01 §4).
     pub models: Arc<ModelManager>,
+    /// CrispASR executable install / self-test (DESIGN-crispasr §2). Own lock, like `models`.
+    pub asr_runtime: Arc<AsrRuntimeManager>,
     /// Live microphone capture of the active recording (None when idle or capture disabled).
     pub capture: Mutex<Option<CaptureHandle>>,
     /// Sessions with a `transcribe_session` in progress (duplicate-run guard).
@@ -114,6 +117,7 @@ impl AppState {
         recorder.set_auto_record(loaded.auto_record_enabled);
         recorder.set_reconnect_grace_ms(loaded.reconnect_grace_ms);
         let models_dir = settings::effective_models_dir(&store, &loaded);
+        let data_dir = store.data_dir().to_path_buf();
         // The worker discovers installed weights through LECTRA_MODELS_DIR.
         if !worker.env.iter().any(|(k, _)| k == "LECTRA_MODELS_DIR") {
             worker.env.push(("LECTRA_MODELS_DIR".into(), models_dir.to_string_lossy().into_owned()));
@@ -122,7 +126,8 @@ impl AppState {
             store: Arc::new(Mutex::new(store)),
             recorder: Mutex::new(recorder),
             worker: Mutex::new(WorkerBridge::new(worker)),
-            models: ModelManager::new(models_dir, downloader),
+            models: ModelManager::new(models_dir, downloader.clone()),
+            asr_runtime: AsrRuntimeManager::new(data_dir, downloader),
             capture: Mutex::new(None),
             transcribing: Mutex::new(HashSet::new()),
         }
@@ -649,6 +654,29 @@ impl AppState {
         Ok(model_manager::run_short_audio_self_test(&self.models, &status, &scratch_root, &mut worker))
     }
 
+    // ------------------------------------------------------------------ CrispASR runtime
+
+    pub fn detect_asr_runtime(&self) -> Result<RuntimeDetection, String> {
+        asr_runtime::detect()
+    }
+
+    /// `variant` = `RuntimeVariant` id (`None` = the detected variant).
+    pub fn start_asr_runtime_install(&self, variant: Option<&str>) -> Result<RuntimeStatus, String> {
+        self.asr_runtime.start_install(variant).map_err(err)
+    }
+
+    pub fn asr_runtime_status(&self) -> RuntimeStatus {
+        self.asr_runtime.status()
+    }
+
+    pub fn cancel_asr_runtime_install(&self) -> RuntimeStatus {
+        self.asr_runtime.cancel()
+    }
+
+    pub fn run_asr_runtime_self_test(&self) -> Result<RuntimeSelfTest, String> {
+        self.asr_runtime.self_test().map_err(err)
+    }
+
     pub fn complete_onboarding(&self) -> Result<AppSettings, String> {
         settings::complete_onboarding(&lock(&self.store)).map_err(err)
     }
@@ -994,6 +1022,35 @@ pub async fn delete_model(app: AppHandle, model_id: String) -> Result<ModelStatu
 #[tauri::command]
 pub async fn run_model_self_test(app: AppHandle, model_id: String) -> Result<SelfTestReport, String> {
     blocking(app, move |s| s.run_model_self_test(&model_id)).await
+}
+
+// ---------------------------------------------------------------- CrispASR runtime
+
+#[tauri::command]
+pub async fn detect_asr_runtime(app: AppHandle) -> Result<RuntimeDetection, String> {
+    // Runs nvidia-smi / sysctl: off the UI thread.
+    blocking(app, |s| s.detect_asr_runtime()).await
+}
+
+#[tauri::command]
+pub async fn start_asr_runtime_install(app: AppHandle, variant: Option<String>) -> Result<RuntimeStatus, String> {
+    blocking(app, move |s| s.start_asr_runtime_install(variant.as_deref())).await
+}
+
+#[tauri::command]
+pub fn get_asr_runtime_status(state: State<'_, AppState>) -> RuntimeStatus {
+    // Only touches the runtime manager's own short-lived lock (polled frequently).
+    state.asr_runtime_status()
+}
+
+#[tauri::command]
+pub async fn cancel_asr_runtime_install(app: AppHandle) -> Result<RuntimeStatus, String> {
+    blocking(app, |s| Ok(s.cancel_asr_runtime_install())).await
+}
+
+#[tauri::command]
+pub async fn run_asr_runtime_self_test(app: AppHandle) -> Result<RuntimeSelfTest, String> {
+    blocking(app, |s| s.run_asr_runtime_self_test()).await
 }
 
 #[tauri::command]

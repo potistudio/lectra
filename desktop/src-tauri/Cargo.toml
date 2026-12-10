@@ -29,5 +29,10 @@ uuid = { version = "1", features = ["v4", "serde"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# GetLogicalProcessorInformationEx (P-core count for CrispASR `-t`); already in the dependency
+# graph via tauri, and the only API that exposes the core EfficiencyClass.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }
+
 [dev-dependencies]
 tempfile = "3"
