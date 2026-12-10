@@ -657,10 +657,10 @@ fn worker_crash_does_not_affect_recorder() {
 fn worker_bridge_roundtrip_timeout_and_spawn_failure() {
     use crate::worker_bridge::{WorkerBridge, WorkerError};
     // Minimal JSON-lines echo worker written in POSIX sh.
-    let script = r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/'); echo 'noise line'; printf '{"id":"%s","ok":true,"result":{"asr_runtime":"sh-stub","llm_provider":"none","embedding_model":"none"}}\n' "$id"; done"#;
+    let script = r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/'); echo 'noise line'; printf '{"id":"%s","ok":true,"result":{"llm_provider":"sh-test","embedding_model":"none"}}\n' "$id"; done"#;
     let mut w = WorkerBridge::new(sh_worker(script, 5_000, 0));
     let h = w.health().unwrap();
-    assert_eq!(h.asr_runtime.as_deref(), Some("sh-stub"));
+    assert_eq!(h.llm_provider.as_deref(), Some("sh-test"));
     assert!(w.health().is_ok(), "second request reuses the same process");
     assert_eq!(w.status().state, WorkerState::Running);
     w.shutdown();
@@ -779,7 +779,7 @@ fn metadata_policy_updates_and_soft_hard_delete() {
 /// Runs against `desktop/worker/.venv` when it exists (`uv sync --extra dev`); skipped otherwise.
 #[test]
 fn real_python_worker_schema_compatibility() {
-    use crate::worker_bridge::{TranscribeParams, WorkerBridge};
+    use crate::worker_bridge::WorkerBridge;
     let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
     let python = if cfg!(windows) {
         worker_dir.join(".venv/Scripts/python.exe")
@@ -801,29 +801,9 @@ fn real_python_worker_schema_compatibility() {
     });
     let health = w.health().unwrap();
     assert_eq!(health.offline, Some(true));
-    assert_eq!(health.asr_adapters.as_array().map(|a| a.len()), Some(4));
     assert_eq!(health.installed_models, serde_json::json!([]));
 
-    let audio = models.path().join("c.wav");
-    fs::write(&audio, b"RIFF....").unwrap();
     let sid = Uuid::new_v4().to_string();
-    let mut params = TranscribeParams {
-        session_id: sid.clone(),
-        audio_path: audio.to_string_lossy().into_owned(),
-        model_id: "cohere-transcribe-2.0".into(),
-        language: "ja".into(),
-        mode: "verbatim".into(),
-        chunk_offset_ms: 30_000,
-        allow_fallback: false,
-    };
-    // No runtime installed -> honest refusal by default.
-    let e = w.transcribe(&params).unwrap_err().to_string();
-    assert!(e.contains("ASR_RUNTIME_UNAVAILABLE"), "{}", e);
-    params.allow_fallback = true;
-    let out = w.transcribe(&params).unwrap();
-    assert_eq!(out.adapter["fallback"], serde_json::json!(true));
-    assert_eq!(out.revision.segments[0].start_ms, 30_000);
-
     let chunks: Vec<AudioChunk> = (0..3)
         .map(|i| AudioChunk {
             chunk_id: Uuid::new_v4().to_string(),

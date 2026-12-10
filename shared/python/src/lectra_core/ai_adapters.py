@@ -117,38 +117,6 @@ def validate_citations(revision: TranscriptRevision, citations: list[Citation]) 
     return verified
 
 
-class LocalDeterministicASRAdapter(ASRAdapter):
-    """Offline fallback/test ASR adapter that never invents word timings when unavailable."""
-
-    runtime_name = "local-deterministic-stub"
-
-    def transcribe(self, request: ASRRequest) -> TranscriptRevision:
-        now = datetime.now(timezone.utc)
-        seg = Segment(
-            segment_id=uuid4(),
-            start_ms=request.chunk_offset_ms,
-            end_ms=request.chunk_offset_ms + 15_000,
-            speaker_id=None,
-            speaker_kind="unknown",
-            language=None if request.language == "auto" else request.language,
-            verbatim=f"[Local ASR stub: {request.audio_path.name}]",
-            clean=None,
-            edited=None,
-            words=[],
-        )
-        return TranscriptRevision(
-            revision_id=uuid4(),
-            session_id=request.session_id,
-            parent_revision_id=None,
-            created_at=now,
-            origin="clean_asr" if request.mode == "clean" else "asr",
-            model_id=self.runtime_name,
-            runtime=self.runtime_name,
-            transcript_mode=request.mode,
-            segments=[seg],
-        )
-
-
 class LocalExtractiveLLMAdapter(LLMAdapter):
     """Offline extractive summarizer that always grounds output in verified segment citations."""
 

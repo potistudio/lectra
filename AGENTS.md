@@ -42,7 +42,7 @@ lectra/                      pnpm workspace（shared/schema, desktop, server/web
   必要ならブラウザデモ側の挙動も合わせる、の 4 点をセットで変更する。
 - **Rust → ワーカー**: `worker_bridge.rs` が `uv run ... python -m lectra_worker.main` を遅延起動。
   プロトコルは `worker/src/lectra_worker/main.py` 冒頭の docstring 参照
-  （methods: `health | transcribe | summarize | embed | list_adapters | self_test`）。
+  （methods: `health | summarize | embed`）。文字起こしは Rust から CrispASR を呼び出す。
   ワーカーの stdout はプロトコル専用。ログは stderr へ。ワーカーが落ちても録音は止めない設計を維持する。
 - **バンドル**: `tauri.conf.json` の `resources` でワーカーと `shared/python` の `lectra_core` を同梱。
   ワーカーや lectra-core のファイル構成を変える場合はここも更新する。

@@ -283,13 +283,9 @@ pub struct WorkerBridge {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkerHealth {
     #[serde(default)]
-    pub asr_runtime: Option<String>,
-    #[serde(default)]
     pub llm_provider: Option<String>,
     #[serde(default)]
     pub embedding_model: Option<String>,
-    #[serde(default)]
-    pub asr_adapters: Value,
     #[serde(default)]
     pub offline: Option<bool>,
     /// Models with a `model.json` manifest under `LECTRA_MODELS_DIR` (worker >= 0.3).
@@ -297,25 +293,6 @@ pub struct WorkerHealth {
     pub installed_models: Value,
     #[serde(default)]
     pub models_dir: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TranscribeParams {
-    pub session_id: String,
-    pub audio_path: String,
-    pub model_id: String,
-    pub language: String,
-    pub mode: String,
-    pub chunk_offset_ms: i64,
-    /// When false (default for real sessions) the worker refuses to emit placeholder text if the
-    /// requested ASR runtime/weights are not installed.
-    pub allow_fallback: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TranscribeOutput {
-    pub revision: TranscriptRevision,
-    pub adapter: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -561,19 +538,6 @@ impl WorkerBridge {
     pub fn health(&mut self) -> Result<WorkerHealth, WorkerError> {
         let v = self.call("health", json!({}))?;
         serde_json::from_value(v).map_err(|e| WorkerError::Protocol(e.to_string()))
-    }
-
-    pub fn transcribe(&mut self, p: &TranscribeParams) -> Result<TranscribeOutput, WorkerError> {
-        let params = serde_json::to_value(p).map_err(|e| WorkerError::Protocol(e.to_string()))?;
-        let mut v = self.call("transcribe", params)?;
-        let adapter = v
-            .as_object_mut()
-            .and_then(|o| o.remove("__meta"))
-            .and_then(|m| m.get("adapter").cloned())
-            .unwrap_or(Value::Null);
-        let revision: TranscriptRevision =
-            serde_json::from_value(v).map_err(|e| WorkerError::Protocol(e.to_string()))?;
-        Ok(TranscribeOutput { revision, adapter })
     }
 
     pub fn summarize(

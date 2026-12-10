@@ -9,11 +9,9 @@ from uuid import uuid4
 import pytest
 
 from lectra_core import (
-    ASRRequest,
     BUILTIN_PRESETS,
     Citation,
     ExportOptions,
-    LocalDeterministicASRAdapter,
     LocalExtractiveLLMAdapter,
     LocalHashEmbeddingAdapter,
     PolicyAction,
@@ -110,14 +108,8 @@ def test_schema_default_policy_is_all_false_and_ignores_unknown_fields() -> None
     assert "future_policy" not in future_policy.model_dump()
 
 
-def test_local_adapters_record_the_implementation_used(tmp_path) -> None:
+def test_local_summary_records_the_implementation_used() -> None:
     session, revision = _sample_session_and_revision()
-    asr = LocalDeterministicASRAdapter()
-    transcript = asr.transcribe(ASRRequest(session_id=session.session_id, audio_path=tmp_path / "audio.wav",
-                                           model_id="external-asr"))
-    assert transcript.model_id == transcript.runtime == asr.runtime_name
-    assert "external-asr" not in transcript.segments[0].verbatim
-
     llm = LocalExtractiveLLMAdapter()
     summary = llm.summarize(SummaryRequest(session_id=session.session_id, revision=revision,
                                            provider="external-provider", model_id="external-llm"))

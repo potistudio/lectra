@@ -12,8 +12,7 @@ from uuid import uuid4
 
 import pytest
 
-from lectra_worker import main as worker_main
-from lectra_worker.main import ASR_ADAPTER_SPECS, LocalInferenceWorker, serve_stdio
+from lectra_worker.main import serve_stdio
 
 
 def _revision(session_id: str) -> dict:
@@ -60,13 +59,6 @@ def models_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return d
 
 
-@pytest.fixture()
-def audio_file(tmp_path: Path) -> Path:
-    p = tmp_path / "chunk-0001.wav"
-    p.write_bytes(b"RIFF" + b"\0" * 60)
-    return p
-
-
 def run_stdio(requests: list, env_models: Path) -> list[dict]:
     """Drive the real worker entry point in a separate process, exactly as the Rust bridge does."""
     lines = "".join((r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)) + "\n" for r in requests)
@@ -88,53 +80,25 @@ def run_stdio(requests: list, env_models: Path) -> list[dict]:
 # ---------------------------------------------------------------- stdio protocol (subprocess)
 
 
-def test_stdio_health_transcribe_summarize_embed_roundtrip(models_dir: Path, audio_file: Path) -> None:
+def test_stdio_health_summarize_embed_roundtrip(models_dir: Path) -> None:
     session_id = str(uuid4())
     revision = _revision(session_id)
     responses = run_stdio(
         [
             {"id": "h", "method": "health"},
-            {
-                "id": "t",
-                "method": "transcribe",
-                "params": {
-                    "session_id": session_id,
-                    "audio_path": str(audio_file),
-                    "model_id": "cohere-transcribe-2.0",
-                    "language": "ja",
-                    "chunk_offset_ms": 60_000,
-                    "allow_fallback": True,
-                },
-            },
             {"id": "s", "method": "summarize", "params": {"session_id": session_id, "revision": revision}},
             {"id": "e", "method": "embed", "params": {"texts": ["技術ガバナンス", "技術ガバナンスの基本", "天気"]}},
         ],
         models_dir,
     )
     by_id = {r["id"]: r for r in responses}
-    assert [r["id"] for r in responses] == ["h", "t", "s", "e"]
+    assert [r["id"] for r in responses] == ["h", "s", "e"]
     assert all(r["ok"] for r in responses), responses
 
     health = by_id["h"]["result"]
     assert health["offline"] is True
     assert health["protocol"] == "jsonl-v1"
-    assert {a["model_id"] for a in health["asr_adapters"]} == {
-        "cohere-transcribe-2.0",
-        "cohere-transcribe-2.0-nano",
-        "faster-whisper-large-v3",
-        "faster-whisper",
-    }
     assert health["installed_models"] == []
-
-    # Transcribe: runtime/weights missing -> explicit fallback metadata, offsets preserved, no fake words.
-    t = by_id["t"]
-    assert t["meta"]["adapter"]["fallback"] is True
-    assert t["meta"]["adapter"]["requested"] == "cohere-transcribe-2.0"
-    assert "not" in t["meta"]["adapter"]["reason"]
-    seg = t["result"]["segments"][0]
-    assert seg["start_ms"] == 60_000
-    assert seg["words"] == []
-    assert t["result"]["session_id"] == session_id
 
     # Summarize: every citation is a real segment with matching time range.
     summary = by_id["s"]["result"]
@@ -158,7 +122,7 @@ def test_stdio_health_transcribe_summarize_embed_roundtrip(models_dir: Path, aud
     assert cos(vecs[0], vecs[1]) > cos(vecs[0], vecs[2])
 
 
-def test_stdio_policy_denial_for_unpermitted_cloud_requests(models_dir: Path, audio_file: Path) -> None:
+def test_stdio_policy_denial_for_unpermitted_cloud_requests(models_dir: Path) -> None:
     session_id = str(uuid4())
     revision = _revision(session_id)
     responses = run_stdio(
@@ -171,11 +135,6 @@ def test_stdio_policy_denial_for_unpermitted_cloud_requests(models_dir: Path, au
             },
             {"id": "e1", "method": "embed", "params": {"texts": ["x"], "is_cloud_provider": True}},
             {
-                "id": "t1",
-                "method": "transcribe",
-                "params": {"session_id": session_id, "audio_path": str(audio_file), "is_cloud_provider": True, "allow_fallback": True},
-            },
-            {
                 "id": "ok",
                 "method": "summarize",
                 "params": {"session_id": session_id, "revision": revision, "is_cloud_provider": True, "policy": {"cloud_ai_allowed": True}},
@@ -184,7 +143,7 @@ def test_stdio_policy_denial_for_unpermitted_cloud_requests(models_dir: Path, au
         models_dir,
     )
     by_id = {r["id"]: r for r in responses}
-    for rid in ("s1", "s2", "e1", "t1"):
+    for rid in ("s1", "s2", "e1"):
         assert by_id[rid]["ok"] is False
         assert by_id[rid]["error"]["code"] == "POLICY_DENIED"
         assert "cloud_ai" in by_id[rid]["error"]["message"]
@@ -197,7 +156,7 @@ def test_stdio_survives_bad_input(models_dir: Path) -> None:
             "this is not json",
             "[1, 2, 3]",
             {"id": "u", "method": "does_not_exist"},
-            {"id": "m", "method": "transcribe", "params": {"session_id": str(uuid4())}},
+            {"id": "m", "method": "summarize", "params": {"session_id": str(uuid4())}},
             {"id": "p", "method": "embed", "params": {"texts": "not-a-list"}},
             {"id": "h", "method": "health"},
         ],
@@ -206,59 +165,6 @@ def test_stdio_survives_bad_input(models_dir: Path) -> None:
     codes = [r.get("error", {}).get("code") for r in responses]
     assert codes == ["INVALID_JSON", "INVALID_REQUEST", "UNKNOWN_METHOD", "INVALID_PARAMS", "INVALID_PARAMS", None]
     assert responses[-1]["ok"] is True, "worker keeps serving after bad requests"
-
-
-# ---------------------------------------------------------------- adapter selection (in-process)
-
-
-def test_adapter_metadata_and_no_silent_fallback(models_dir: Path, audio_file: Path) -> None:
-    w = LocalInferenceWorker(models_dir=models_dir)
-    meta = {a["model_id"]: a for a in w.list_adapters()}
-    assert meta["cohere-transcribe-2.0"]["parameters"] == "2B"
-    assert meta["cohere-transcribe-2.0-nano"]["parameters"] == "450M"
-    assert meta["faster-whisper"]["supports_word_timestamps"] is True
-    assert not any(a["available"] for a in meta.values())
-
-    # allow_fallback defaults to False: placeholder text is never produced silently.
-    resp = w.handle_request(
-        {"id": 1, "method": "transcribe", "params": {"session_id": str(uuid4()), "audio_path": str(audio_file), "model_id": "cohere-transcribe-2.0-nano"}}
-    )
-    assert resp["ok"] is False
-    assert resp["error"]["code"] == "ASR_RUNTIME_UNAVAILABLE"
-
-    resp = w.handle_request(
-        {"id": 2, "method": "transcribe", "params": {"session_id": str(uuid4()), "audio_path": str(audio_file), "model_id": "unknown-asr"}}
-    )
-    assert resp["error"]["code"] == "ASR_RUNTIME_UNAVAILABLE"
-    assert "unknown" in resp["error"]["message"]
-
-    resp = w.handle_request(
-        {"id": 3, "method": "transcribe", "params": {"session_id": str(uuid4()), "audio_path": str(audio_file.with_name("missing.wav")), "allow_fallback": True}}
-    )
-    assert resp["error"]["code"] == "AUDIO_NOT_FOUND"
-
-
-def test_adapter_selection_when_runtime_and_weights_present(models_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    for spec in ASR_ADAPTER_SPECS.values():
-        wdir = models_dir / spec.weights_dirname
-        wdir.mkdir()
-        (wdir / "model.bin").write_bytes(b"weights")
-    monkeypatch.setattr(worker_main, "_module_available", lambda name: True)
-    w = LocalInferenceWorker(models_dir=models_dir)
-
-    fw = w.describe_adapter("faster-whisper")
-    assert fw["available"] is True and fw["weights_present"] is True
-    adapter, selection = w.select_asr_adapter("faster-whisper", allow_fallback=False)
-    assert isinstance(adapter, worker_main.FasterWhisperASRAdapter)
-    assert selection == {"requested": "faster-whisper", "selected": "faster-whisper", "fallback": False, "reason": None}
-
-    # Cohere runs through the optional mlx-audio binding once its runtime + weights exist.
-    co = w.describe_adapter("cohere-transcribe-2.0")
-    assert co["runtime_module"] == "mlx_audio" and co["weights_present"] is True
-    assert co["available"] is True and co["reason"] is None
-    adapter, sel = w.select_asr_adapter("cohere-transcribe-2.0", allow_fallback=False)
-    assert isinstance(adapter, worker_main.MlxAudioASRAdapter)
-    assert sel["fallback"] is False
 
 
 def test_serve_stdio_in_process_streams() -> None:
@@ -310,26 +216,17 @@ def test_library_prints_never_corrupt_ipc_stdout(models_dir: Path, tmp_path: Pat
     assert "native write to fd 1" in proc.stderr
 
 
-def test_fallback_transcript_and_summary_record_the_model_that_actually_ran(models_dir: Path, audio_file: Path) -> None:
+def test_summary_records_the_model_that_actually_ran(models_dir: Path) -> None:
     session_id = str(uuid4())
     revision = _revision(session_id)
     responses = run_stdio(
         [
-            {
-                "id": "t",
-                "method": "transcribe",
-                "params": {"session_id": session_id, "audio_path": str(audio_file), "model_id": "cohere-transcribe-2.0", "allow_fallback": True},
-            },
             {"id": "s", "method": "summarize", "params": {"session_id": session_id, "revision": revision, "model_id": "qwen2.5:7b-instruct-q4"}},
             {"id": "s0", "method": "summarize", "params": {"session_id": session_id, "revision": revision}},
         ],
         models_dir,
     )
     by_id = {r["id"]: r for r in responses}
-    t = by_id["t"]
-    assert t["meta"]["adapter"]["fallback"] is True
-    assert t["result"]["model_id"] == t["meta"]["adapter"]["selected"] != "cohere-transcribe-2.0"
-
     s = by_id["s"]
     assert s["ok"], s
     assert "qwen" not in s["result"]["model_id"]
