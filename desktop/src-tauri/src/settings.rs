@@ -158,15 +158,15 @@ pub fn complete_onboarding(store: &LocalStore) -> StorageResult<AppSettings> {
     save_app_settings(store, &s)
 }
 
-/// Effective models directory: the validated override, or `<data_dir>/models`.
-pub fn effective_models_dir(store: &LocalStore, settings: &AppSettings) -> std::path::PathBuf {
+/// Effective models directory: the validated override, or `<app_dir>/models`.
+pub fn effective_models_dir(app_dir: &std::path::Path, settings: &AppSettings) -> std::path::PathBuf {
     settings
         .models_dir_override
         .as_deref()
         .map(str::trim)
         .filter(|d| !d.is_empty() && std::path::Path::new(d).is_absolute())
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| store.data_dir().join("models"))
+        .unwrap_or_else(|| app_dir.join("models"))
 }
 
 /// Load typed settings, filling missing fields with defaults (forward compatible).

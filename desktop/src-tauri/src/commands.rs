@@ -63,6 +63,8 @@ pub struct AppState {
     /// CrispASR executable install / self-test (DESIGN-crispasr §2). Own lock, like `models`.
     pub asr_runtime: Arc<AsrRuntimeManager>,
     pub(crate) crispasr: CrispAsrEngine,
+    /// Fixed app folder: runtimes, temporary files, `storage.json`, default models folder.
+    app_dir: PathBuf,
     /// Live capture of the active recording (None when idle or capture disabled).
     pub capture: Mutex<Option<CaptureHandle>>,
     /// Own microphone on the separate `mic` track while recording Zoom audio
@@ -163,13 +165,20 @@ impl AppState {
     }
 
     /// Same as `new` with a custom model download transport (tests, mirrors).
-    pub fn new_with_downloader(store: LocalStore, mut worker: WorkerConfig, downloader: Arc<dyn ModelDownloader>) -> Self {
+    pub fn new_with_downloader(store: LocalStore, worker: WorkerConfig, downloader: Arc<dyn ModelDownloader>) -> Self {
+        let app_dir = store.data_dir().to_path_buf();
+        Self::with_app_dir(store, app_dir, worker, downloader)
+    }
+
+    /// `app_dir` holds runtimes, temporary files and the default models folder; the store (database
+    /// and recordings) may live elsewhere (`storage_location`).
+    pub fn with_app_dir(store: LocalStore, app_dir: PathBuf, mut worker: WorkerConfig, downloader: Arc<dyn ModelDownloader>) -> Self {
         let mut recorder = RecordingController::default();
         let loaded = settings::load_app_settings(&store).unwrap_or_default();
         recorder.set_auto_record(loaded.auto_record_enabled);
         recorder.set_reconnect_grace_ms(loaded.reconnect_grace_ms);
-        let models_dir = settings::effective_models_dir(&store, &loaded);
-        let data_dir = store.data_dir().to_path_buf();
+        let models_dir = settings::effective_models_dir(&app_dir, &loaded);
+        let data_dir = app_dir.clone();
         // The worker discovers installed weights through LECTRA_MODELS_DIR.
         if !worker.env.iter().any(|(k, _)| k == "LECTRA_MODELS_DIR") {
             worker.env.push(("LECTRA_MODELS_DIR".into(), models_dir.to_string_lossy().into_owned()));
@@ -182,6 +191,7 @@ impl AppState {
             models: ModelManager::new(models_dir, downloader.clone()),
             asr_runtime: AsrRuntimeManager::new(data_dir, downloader),
             crispasr,
+            app_dir,
             capture: Mutex::new(None),
             mic_capture: Mutex::new(None),
             mic_capture_error: Mutex::new(None),
@@ -401,6 +411,57 @@ impl AppState {
 
     pub fn active_session_id(&self) -> Option<String> {
         lock(&self.recorder).active_session_id().map(str::to_string)
+    }
+
+    // ------------------------------------------------------------------ save locations
+
+    pub fn storage_locations(&self) -> StorageLocations {
+        let recordings_dir = lock(&self.store).data_dir().to_path_buf();
+        let models_dir = self.models.models_dir().to_path_buf();
+        StorageLocations {
+            recordings_free_bytes: model_manager::free_disk_bytes(&recordings_dir),
+            models_free_bytes: model_manager::free_disk_bytes(&models_dir),
+            recordings_dir: recordings_dir.to_string_lossy().into_owned(),
+            models_dir: models_dir.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// Moving is refused while anything could write into the locations.
+    fn ensure_idle_for_move(&self) -> Result<(), String> {
+        if *lock(&self.recorder).state() != RecordingState::Idle {
+            return Err("録音中は保存先を変更できません / stop recording before changing the location".into());
+        }
+        if !lock(&self.transcribing).is_empty() {
+            return Err("文字起こし中は保存先を変更できません / wait for transcription to finish".into());
+        }
+        if self.models.list().iter().any(|m| matches!(m.state, model_manager::ModelState::Downloading | model_manager::ModelState::Verifying)) {
+            return Err("モデルのダウンロード中は保存先を変更できません / wait for model downloads to finish".into());
+        }
+        Ok(())
+    }
+
+    /// Copy database + recordings + exports to `target` and switch on the next start.
+    pub fn change_recordings_dir(&self, target: &str) -> Result<u64, String> {
+        self.ensure_idle_for_move()?;
+        // Hold the store for the whole copy so nothing writes into the old database meanwhile.
+        let store = lock(&self.store);
+        crate::storage_location::move_recordings(&self.app_dir, Path::new(target), || store.checkpoint().map_err(err))
+    }
+
+    /// Copy the models folder to `target`, save it as the models location, switch on next start.
+    pub fn change_models_dir(&self, target: &str) -> Result<u64, String> {
+        self.ensure_idle_for_move()?;
+        let current = self.models.models_dir().to_path_buf();
+        let target_path = Path::new(target);
+        let copied = crate::storage_location::copy_models(&current, target_path)?;
+        let mut s = self.get_app_settings()?;
+        s.models_dir_override = Some(target.to_string());
+        if let Err(e) = self.save_app_settings(&s) {
+            let _ = std::fs::remove_dir_all(target_path);
+            return Err(e);
+        }
+        crate::storage_location::queue_cleanup(&self.app_dir, crate::storage_location::LocationKind::Models, &current)?;
+        Ok(copied)
     }
 
     pub fn list_courses(&self) -> Result<Vec<Course>, String> {
@@ -676,7 +737,7 @@ impl AppState {
     // ------------------------------------------------------------------ onboarding / models
 
     fn data_dir(&self) -> PathBuf {
-        lock(&self.store).data_dir().to_path_buf()
+        self.app_dir.clone()
     }
 
     pub fn environment_precheck(&self, check_ollama: bool) -> EnvironmentPrecheck {
@@ -1171,6 +1232,45 @@ pub async fn pick_audio_file() -> Result<Option<String>, String> {
         .pick_file()
         .await;
     Ok(picked.map(|f| f.path().to_string_lossy().into_owned()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StorageLocations {
+    pub recordings_dir: String,
+    pub models_dir: String,
+    pub recordings_free_bytes: Option<u64>,
+    pub models_free_bytes: Option<u64>,
+}
+
+#[tauri::command]
+pub async fn get_storage_locations(app: AppHandle) -> Result<StorageLocations, String> {
+    blocking(app, |s| Ok(s.storage_locations())).await
+}
+
+/// Native folder picker. `None` when cancelled.
+#[tauri::command]
+pub async fn pick_folder(title: String) -> Result<Option<String>, String> {
+    let picked = rfd::AsyncFileDialog::new().set_title(&title).pick_folder().await;
+    Ok(picked.map(|f| f.path().to_string_lossy().into_owned()))
+}
+
+/// `kind`: `"recordings"` | `"models"`. Copies the data, then restarts the app to switch over
+/// (the old copy is deleted after the restart). Returns the number of bytes copied.
+#[tauri::command]
+pub async fn change_storage_location(app: AppHandle, kind: String, path: String) -> Result<u64, String> {
+    let handle = app.clone();
+    let copied = blocking(app, move |s| match kind.as_str() {
+        "recordings" => s.change_recordings_dir(&path),
+        "models" => s.change_models_dir(&path),
+        other => Err(format!("unknown location kind {:?}", other)),
+    })
+    .await?;
+    // Let the UI show the result first, then restart from the new location.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        handle.restart();
+    });
+    Ok(copied)
 }
 
 /// Native "save export as" dialog pre-filled with `default_name`. `None` when cancelled.

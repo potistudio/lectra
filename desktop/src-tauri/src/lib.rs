@@ -15,6 +15,7 @@ pub mod settings;
 pub mod storage;
 pub mod sync_outbox;
 pub mod worker_bridge;
+pub mod storage_location;
 pub mod zoom_auto;
 pub mod zoom_window;
 
@@ -69,12 +70,15 @@ fn data_dir_candidates(app: &tauri::App) -> Vec<PathBuf> {
     out
 }
 
+/// Open the store in the first usable app folder. The database and recordings may live in a
+/// user-chosen location recorded in `<app folder>/storage.json`. Returns (store, app folder).
 fn open_store(candidates: &[PathBuf]) -> Result<(LocalStore, PathBuf), String> {
     let mut errors = Vec::new();
     for dir in candidates {
-        match LocalStore::open(dir) {
+        let recordings = storage_location::recordings_dir(dir);
+        match LocalStore::open(&recordings) {
             Ok(store) => return Ok((store, dir.clone())),
-            Err(e) => errors.push(format!("{}: {}", dir.display(), e)),
+            Err(e) => errors.push(format!("{}: {}", recordings.display(), e)),
         }
     }
     if errors.is_empty() {
@@ -116,7 +120,16 @@ pub fn run() {
             };
             let _ = sync_outbox::recover_in_flight(&store);
             let worker = worker_config(&resolve_worker_dir(app), &data_dir);
-            app.manage(AppState::new(store, worker));
+            let state = AppState::with_app_dir(
+                store,
+                data_dir.clone(),
+                worker,
+                std::sync::Arc::new(model_manager::HttpDownloader::default()),
+            );
+            // Old copies of moved locations are deleted only now, after the new ones opened.
+            let recordings_dir = storage_location::recordings_dir(&data_dir);
+            storage_location::run_cleanup(&data_dir, &recordings_dir, state.models.models_dir());
+            app.manage(state);
             let handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("lectra-zoom-auto".into())
@@ -138,6 +151,9 @@ pub fn run() {
             commands::read_session_audio_wav,
             commands::read_session_audio,
             commands::pick_audio_file,
+            commands::pick_folder,
+            commands::get_storage_locations,
+            commands::change_storage_location,
             commands::pick_export_path,
             commands::import_audio_file,
             commands::update_session_policy,

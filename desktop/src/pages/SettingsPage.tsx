@@ -11,6 +11,7 @@ import {
 import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { Locale, getMessages } from "../i18n";
+import { StorageLocationsCard } from "../components/StorageLocationsCard";
 
 type SettingsTab = "general" | "models" | "integrations" | "storage";
 
@@ -383,6 +384,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       {/* Tab 4: Storage & Setup */}
       {tab === "storage" && (
+        <div className="stack">
+        <StorageLocationsCard locale={locale} />
         <section className="card stack">
           <h2 className="card-title">
             <HardDrive size={16} />
@@ -435,6 +438,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               : "API keys and tokens are never stored in SQLite or diagnostic logs."}
           </div>
         </section>
+        </div>
       )}
     </div>
   );

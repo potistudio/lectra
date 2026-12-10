@@ -41,7 +41,6 @@ impl LocalStore {
     pub fn open(data_dir: impl AsRef<Path>) -> StorageResult<Self> {
         let data_dir = data_dir.as_ref().to_path_buf();
         fs::create_dir_all(data_dir.join("recordings"))?;
-        fs::create_dir_all(data_dir.join("models"))?;
         fs::create_dir_all(data_dir.join("exports"))?;
 
         let db_path = data_dir.join("archive.sqlite3");
@@ -61,6 +60,12 @@ impl LocalStore {
 
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// Fold the WAL into the main database file (before copying it elsewhere).
+    pub fn checkpoint(&self) -> StorageResult<()> {
+        self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
     }
 
     pub fn device_id(&self) -> &str {

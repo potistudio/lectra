@@ -7,7 +7,6 @@ import {
   Cloud,
   Cpu,
   ExternalLink,
-  HardDrive,
   Mic,
   PlayCircle,
   RefreshCw,
@@ -30,6 +29,7 @@ import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { QuantizationSelector } from "../components/QuantizationSelector";
 import { Locale, getMessages } from "../i18n";
+import { StorageLocationsCard } from "../components/StorageLocationsCard";
 
 interface OnboardingPageProps {
   /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
@@ -336,21 +336,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             </>
             )}
 
-            {/* Storage */}
-            <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <strong>
-                  <HardDrive size={14} style={{ verticalAlign: "-2px", marginRight: 5 }} />
-                  {isJa ? "保存先・空き容量" : "Storage & Free Space"}
-                </strong>
-                <span className={`status-pill ${precheck.disk_free_gb >= 12 ? "local" : "warning"}`}>
-                  {precheck.disk_free_gb.toFixed(1)} GB {isJa ? "空き" : "free"}
-                </span>
-              </div>
-              <div className="muted mono" style={{ marginTop: 6, wordBreak: "break-all" }}>
-                {precheck.models_dir}
-              </div>
-            </div>
+            {/* Storage locations (recordings / models), changeable */}
+            <StorageLocationsCard locale={locale} />
 
             {/* Display Preferences */}
             <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>

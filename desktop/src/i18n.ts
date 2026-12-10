@@ -2,6 +2,21 @@ export type Locale = "ja" | "en";
 
 const dict = {
   ja: {
+    storage: {
+      title: "保存先・空き容量",
+      recordings: "録音・文字起こしデータ",
+      models: "モデル",
+      free: "{gb} GB 空き",
+      freeUnknown: "空き容量不明",
+      change: "変更",
+      pickRecordings: "録音・文字起こしデータの保存先を選択（空のフォルダ）",
+      pickModels: "モデルの保存先を選択（空のフォルダ）",
+      confirm: "{path} にコピーしてから切り替えます。終わるとアプリが再起動し、元の場所のデータは再起動後に削除されます。",
+      move: "移動する",
+      cancel: "キャンセル",
+      moving: "コピー中…終わるとアプリが再起動します",
+      moved: "{size} をコピーしました。アプリを再起動します…",
+    },
     zoomAuto: {
       started: "Zoom 会議を検出したので録音を開始しました：{title}",
       paused: "Zoom 会議の画面が閉じたので一時停止しました。猶予時間内に戻れば同じ録音を続けます。",
@@ -245,6 +260,21 @@ const dict = {
     },
   },
   en: {
+    storage: {
+      title: "Storage & Free Space",
+      recordings: "Recordings & transcripts",
+      models: "Models",
+      free: "{gb} GB free",
+      freeUnknown: "Free space unknown",
+      change: "Change",
+      pickRecordings: "Choose a location for recordings & transcripts (empty folder)",
+      pickModels: "Choose a location for models (empty folder)",
+      confirm: "Data will be copied to {path} first. The app then restarts, and the old copy is deleted after the restart.",
+      move: "Move",
+      cancel: "Cancel",
+      moving: "Copying… the app restarts when done",
+      moved: "Copied {size}. Restarting the app…",
+    },
     zoomAuto: {
       started: "Zoom meeting detected; recording started: {title}",
       paused: "The Zoom meeting window closed, so recording is paused. Rejoin within the grace period to continue the same recording.",

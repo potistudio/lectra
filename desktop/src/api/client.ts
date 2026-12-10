@@ -30,6 +30,15 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return invoke<T>(cmd, args);
 }
 
+export type StorageLocationKind = "recordings" | "models";
+
+export interface StorageLocations {
+  recordings_dir: string;
+  models_dir: string;
+  recordings_free_bytes: number | null;
+  models_free_bytes: number | null;
+}
+
 /** Emitted by the Rust Zoom auto-recorder (`zoom_auto.rs`). */
 export interface ZoomAutoRecordEvent {
   kind: "started" | "paused" | "resumed" | "stopped" | "error";
@@ -938,6 +947,28 @@ export const desktopApi = {
       active.duration_ms = Math.max(durationMs, 5_000);
     }
     return demoRecordingState;
+  },
+
+  async getStorageLocations(): Promise<StorageLocations> {
+    if (isTauriRuntime()) return tauriInvoke<StorageLocations>("get_storage_locations");
+    return {
+      recordings_dir: "~/Library/Application Support/Lectra",
+      models_dir: "~/Library/Application Support/Lectra/models",
+      recordings_free_bytes: 250_000_000_000,
+      models_free_bytes: 250_000_000_000,
+    };
+  },
+
+  /** Native folder picker; `null` when cancelled (or outside the desktop app). */
+  async pickFolder(title: string): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    return tauriInvoke<string | null>("pick_folder", { title });
+  },
+
+  /** Copy the data to `path`; the app then restarts from the new location. Returns bytes copied. */
+  async changeStorageLocation(kind: StorageLocationKind, path: string): Promise<number> {
+    if (!isTauriRuntime()) throw new Error("保存先の変更はデスクトップアプリで利用できます。");
+    return tauriInvoke<number>("change_storage_location", { kind, path });
   },
 
   async pickAndImportAudioFile(courseId: string | null): Promise<{ session: SessionMetadata; warnings: string[] } | null> {
