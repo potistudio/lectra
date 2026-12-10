@@ -1598,7 +1598,7 @@ impl ModelManager {
         Ok((hex::encode(hasher.finalize()), written))
     }
 
-    fn ollama_url(&self, path: &str) -> Result<LoopbackUrl, String> {
+    pub(crate) fn ollama_url(&self, path: &str) -> Result<LoopbackUrl, String> {
         let base = self.ollama_base_url();
         let mut u = parse_loopback_http(&base)
             .ok_or_else(|| format!("Ollama URL must be http://127.0.0.1 / localhost (got {})", display_url(&base)))?;

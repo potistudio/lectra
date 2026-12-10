@@ -8,6 +8,7 @@ import { OllamaSetupStatus, desktopApi, isOllamaSetupActive } from "../api/clien
 export function useOllamaSetup(onReady?: () => void) {
   const [status, setStatus] = useState<OllamaSetupStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
   const waiting = useRef(false);
   const readyRef = useRef(onReady);
   readyRef.current = onReady;
@@ -16,6 +17,7 @@ export function useOllamaSetup(onReady?: () => void) {
     try {
       const s = await desktopApi.getOllamaSetupStatus();
       setStatus(s);
+      setError(null);
       if (waiting.current && !isOllamaSetupActive(s)) {
         waiting.current = false;
         if (s.state === "done" || s.running) readyRef.current?.();
@@ -40,13 +42,17 @@ export function useOllamaSetup(onReady?: () => void) {
 
   const start = useCallback(async () => {
     setError(null);
+    setStarting(true);
     try {
+      const started = await desktopApi.startOllamaSetup();
       waiting.current = true;
-      setStatus(await desktopApi.startOllamaSetup());
+      setStatus(started);
       await refresh();
     } catch (e) {
       waiting.current = false;
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStarting(false);
     }
   }, [refresh]);
 
@@ -58,5 +64,5 @@ export function useOllamaSetup(onReady?: () => void) {
     }
   }, []);
 
-  return { status, error, active, start, cancel, refresh };
+  return { status, error, active: active || starting, start, cancel, refresh };
 }

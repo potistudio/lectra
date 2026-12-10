@@ -29,6 +29,7 @@ interface SummaryEngineCardProps {
   models: ModelItem[];
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
   onDownloadModel: (modelId: string) => void;
+  onSetupActiveChange?: (active: boolean) => void;
 }
 
 /** Choose the summarizer: local Ollama LLM, a cloud API (key in the OS secure store), or none. */
@@ -38,6 +39,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   models,
   onUpdateSettings,
   onDownloadModel,
+  onSetupActiveChange,
 }) => {
   const t = getMessages(locale).summaryEngine;
   const engine = settings.summaryEngine;
@@ -53,6 +55,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const setup = useOllamaSetup(() => void checkOllama());
+  useEffect(() => onSetupActiveChange?.(setup.active), [onSetupActiveChange, setup.active]);
 
   const checkOllama = useCallback(async () => {
     setChecking(true);
@@ -370,8 +373,7 @@ export const OllamaSetupProgress: React.FC<{
 }> = ({ locale, setup }) => {
   const t = getMessages(locale).summaryEngine;
   const st = setup.status;
-  if (!st) return null;
-  const err = setup.error ?? (st.state === "failed" ? st.error : null);
+  const err = setup.error ?? (st?.state === "failed" ? st.error : null);
   if (err) {
     return (
       <Banner
@@ -381,6 +383,7 @@ export const OllamaSetupProgress: React.FC<{
       />
     );
   }
+  if (!st) return null;
   if (st.state === "downloading") {
     const pct = st.total_bytes ? Math.floor((st.downloaded_bytes / st.total_bytes) * 100) : 0;
     return (

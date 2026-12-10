@@ -2,7 +2,8 @@
 //! without a Tauri runtime; each `#[tauri::command]` is a thin wrapper.
 //!
 //! Lock discipline (deadlock + crash isolation):
-//! - order is always `recorder` -> `capture` -> `store`; the `worker` lock is never held
+//! - order is always `recorder` -> `capture` -> `store`; live transcript updates also
+//!   take `recorder` before `live`. The `worker` lock is never held
 //!   together with `recorder`, and the store lock is released before any (potentially slow)
 //!   worker call. The worker lock is taken per request only (never across non-worker work).
 //! - the audio capture thread persists chunks by taking only the `store` lock, so a command
@@ -65,7 +66,7 @@ pub struct AppState {
     pub ollama_setup: Arc<crate::ollama_install::OllamaInstaller>,
     pub(crate) crispasr: CrispAsrEngine,
     /// Fixed app folder: runtimes, temporary files, `storage.json`, default models folder.
-    app_dir: PathBuf,
+    pub(crate) app_dir: PathBuf,
     /// Live capture of the active recording (None when idle or capture disabled).
     pub capture: Mutex<Option<CaptureHandle>>,
     /// Own microphone on the separate `mic` track while recording Zoom audio
@@ -75,6 +76,8 @@ pub struct AppState {
     mic_capture_error: Mutex<Option<String>>,
     /// Sessions with a `transcribe_session` in progress (duplicate-run guard).
     pub(crate) transcribing: Mutex<HashSet<String>>,
+    pub(crate) live: Mutex<crate::live_recording::LiveTranscript>,
+    pub(crate) live_inference: Mutex<()>,
 }
 
 /// Removes the session from the in-progress set when the transcription ends (any path).
@@ -126,7 +129,7 @@ pub struct TranscribeOutcome {
     pub adapter: serde_json::Value,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -217,6 +220,8 @@ impl AppState {
             crispasr,
             app_dir,
             capture: Mutex::new(None),
+            live: Mutex::default(),
+            live_inference: Mutex::default(),
             mic_capture: Mutex::new(None),
             mic_capture_error: Mutex::new(None),
             transcribing: Mutex::new(HashSet::new()),
@@ -434,6 +439,7 @@ impl AppState {
             let _ = c.stop();
         }
         rec.finalize().map_err(err)?;
+        *lock(&self.live) = Default::default();
         if let Some(sid) = sid {
             let store = lock(&self.store);
             store.set_recording_state(&sid, RecordingState::Finalized).map_err(err)?;
@@ -994,7 +1000,7 @@ impl AppState {
 // its body through `blocking`, i.e. on `tauri::async_runtime::spawn_blocking` (Audit B3).
 
 /// Run `f(&AppState)` on the blocking thread pool, never on the UI thread.
-async fn blocking<T, F>(app: AppHandle, f: F) -> Result<T, String>
+pub(crate) async fn blocking<T, F>(app: AppHandle, f: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce(&AppState) -> Result<T, String> + Send + 'static,

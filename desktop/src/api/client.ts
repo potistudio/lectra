@@ -24,6 +24,15 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 }
 
+export const LIVE_ASR_MODEL_ID = "cohere-transcribe-2.0-nano";
+
+export interface LiveTranscriptSnapshot {
+  session_id: string;
+  status: "listening" | "missing_model" | "missing_runtime" | "busy" | "no_capture";
+  segments: { start_ms: number; text: string }[];
+  skipped_audio: boolean;
+}
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
@@ -953,6 +962,16 @@ export const desktopApi = {
     return demoRecordingState;
   },
 
+  async pollLiveTranscript(): Promise<LiveTranscriptSnapshot | null> {
+    if (!isTauriRuntime()) return null;
+    return tauriInvoke("poll_live_transcript");
+  },
+
+  async askLiveRecording(sessionId: string, question: string, locale: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Live recording questions require the desktop app");
+    return tauriInvoke("ask_live_recording", { sessionId, question, locale });
+  },
+
   async getAudioLevels(): Promise<number[]> {
     if (isTauriRuntime()) {
       return tauriInvoke<number[]>("get_audio_level");
@@ -1506,31 +1525,24 @@ export const desktopApi = {
         expectedSha256: expectedSha256 || null,
       })
         .then(() => {
-          const poll = window.setInterval(() => {
-            void desktopApi
-              .listModels()
-              .then((list) => {
-                onProgress(list);
-                const item = list.find((m) => m.model_id === modelId);
-                if (!item || (item.state !== "downloading" && item.state !== "verifying")) {
-                  window.clearInterval(poll);
-                  activeDownloadTimers.delete(modelId);
-                  // A download that fails in the background must be visible, not silent.
-                  if (item?.state === "failed") {
-                    onError(`${modelId}: ${item.error ?? "download failed"}`);
-                  }
-                }
-              })
-              .catch(() => {
-                window.clearInterval(poll);
-                activeDownloadTimers.delete(modelId);
-              });
-          }, 450);
-          activeDownloadTimers.set(modelId, poll);
+          const poll = async () => {
+            try {
+              const list = await desktopApi.listModels();
+              onProgress(list);
+              const item = list.find((m) => m.model_id === modelId);
+              if (!item || (item.state !== "downloading" && item.state !== "verifying")) {
+                if (item?.state === "failed") onError(`${modelId}: ${item.error ?? "download failed"}`);
+                return;
+              }
+            } catch {
+              // The native transfer owns its lifetime. Keep waiting after a failed status read.
+            }
+            window.setTimeout(() => void poll(), 450);
+          };
+          void poll();
         })
         .catch((err) => {
           onError(String(err));
-          void desktopApi.listModels().then(onProgress).catch(() => {});
         });
       return;
     }
@@ -1539,7 +1551,7 @@ export const desktopApi = {
     if (existing) window.clearInterval(existing);
     demoModels = demoModels.map((m) =>
       m.model_id === modelId
-        ? { ...m, state: "downloading", progress: 0.1, downloaded_bytes: Math.round(m.total_bytes * 0.1), error: null }
+        ? { ...m, state: "downloading", selected_quantization: quantization ?? m.selected_quantization, progress: 0.1, downloaded_bytes: Math.round(m.total_bytes * 0.1), error: null }
         : m
     );
     onProgress(demoModels.map((m) => ({ ...m })));
@@ -1574,14 +1586,14 @@ export const desktopApi = {
   },
 
   async cancelModelDownload(modelId: string): Promise<ModelItem[]> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("cancel_model_download", { modelId });
+      return desktopApi.listModels();
+    }
     const existing = activeDownloadTimers.get(modelId);
     if (existing) {
       window.clearInterval(existing);
       activeDownloadTimers.delete(modelId);
-    }
-    if (isTauriRuntime()) {
-      await tauriInvoke("cancel_model_download", { modelId });
-      return desktopApi.listModels();
     }
     demoModels = demoModels.map((m) =>
       m.model_id === modelId ? { ...m, state: "cancelled", progress: 0, downloaded_bytes: 0 } : m

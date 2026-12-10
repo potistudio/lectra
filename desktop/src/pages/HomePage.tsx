@@ -27,6 +27,7 @@ interface HomePageProps {
   waitingForZoom: boolean;
   elapsedMs: number;
   meterLevels: number[];
+  livePanel?: React.ReactNode;
   searchQuery: string;
   searchHits: SearchHit[];
   zoomStatus: ZoomWindowStatus | null;
@@ -51,6 +52,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   waitingForZoom,
   elapsedMs,
   meterLevels,
+  livePanel,
   searchQuery,
   searchHits,
   zoomStatus,
@@ -322,6 +324,8 @@ export const HomePage: React.FC<HomePageProps> = ({
           )}
         </div>
       </section>
+
+      {livePanel}
 
       {/* Quick Search */}
       <section className="card stack-sm">

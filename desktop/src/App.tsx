@@ -14,6 +14,7 @@ import {
   AsrRuntimeStatus,
   AsrRuntimeVariant,
   EMPTY_METER_LEVELS,
+  LIVE_ASR_MODEL_ID,
   EnvironmentPrecheck,
   LocalSettingsState,
   ModelItem,
@@ -27,6 +28,7 @@ import {
 } from "./api/client";
 import { Locale, getMessages } from "./i18n";
 import { BrandMark } from "./components/BrandMark";
+import { LiveTranscriptPanel } from "./components/LiveTranscriptPanel";
 import {
   DismissibleBanner,
   StatusBadge,
@@ -41,6 +43,7 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
 import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { useLiveTranscript } from "./hooks/useLiveTranscript";
 
 type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "settings";
 
@@ -90,12 +93,16 @@ export const App: React.FC = () => {
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
+  const liveActive = recordingState === "recording" || recordingState === "paused";
+  const liveTranscript = useLiveTranscript(liveActive);
   const [zoomReconnectPending, setZoomReconnectPending] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [meterLevels, setMeterLevels] = useState(EMPTY_METER_LEVELS);
   const [seekMs, setSeekMs] = useState(0);
 
   const [models, setModels] = useState<ModelItem[]>([]);
+  const [pendingDownloads, setPendingDownloads] = useState<string[]>([]);
+  const [startingRuntimeInstall, setStartingRuntimeInstall] = useState(false);
   const [precheck, setPrecheck] = useState<EnvironmentPrecheck>({
     platform_label: "Checking...",
     is_macos: false,
@@ -228,6 +235,7 @@ export const App: React.FC = () => {
 
   const handleInstallAsrRuntime = useCallback(
     async (variant?: AsrRuntimeVariant) => {
+      setStartingRuntimeInstall(true);
       setAsrRuntimeActionError(null);
       setRunningRuntimeSelfTest(false);
       stopRuntimePolling();
@@ -237,12 +245,15 @@ export const App: React.FC = () => {
         const active =
           st.state === "downloading" || st.state === "verifying" || st.state === "extracting";
         if (active || (st.state === "installed" && st.self_test === null)) {
+          if (!active) setRunningRuntimeSelfTest(true);
           startRuntimePolling(true);
         } else if (st.state === "installed") {
           void refreshPrecheck();
         }
       } catch (err) {
         setAsrRuntimeActionError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setStartingRuntimeInstall(false);
       }
     },
     [refreshPrecheck, startRuntimePolling, stopRuntimePolling]
@@ -563,11 +574,22 @@ export const App: React.FC = () => {
     sourceUrl?: string,
     expectedSha256?: string
   ) => {
+    if (pendingDownloads.includes(modelId)) return;
+    setPendingDownloads((ids) => [...ids, modelId]);
     setErrorMsg(null);
+    const started = () => setPendingDownloads((ids) => ids.filter((id) => id !== modelId));
     desktopApi.startModelDownload(
       modelId,
-      (updated) => setModels(updated),
-      (msg) => setErrorMsg(msg),
+      (updated) => {
+        const target = updated.find((model) => model.model_id === modelId);
+        if (target) {
+          setModels((current) => current.some((model) => model.model_id === modelId)
+            ? current.map((model) => model.model_id === modelId ? target : model)
+            : [...current, target]);
+        }
+        started();
+      },
+      (msg) => { setErrorMsg(msg); started(); },
       quantization,
       sourceUrl,
       expectedSha256
@@ -577,7 +599,9 @@ export const App: React.FC = () => {
   const handleDownloadPreset = (modelIds: string[], quantizations?: Record<string, string>) => {
     for (const id of modelIds) {
       const target = models.find((m) => m.model_id === id);
-      if (target && target.state !== "installed" && target.state !== "downloading") {
+      const quantization = quantizations?.[id];
+      if (target && target.state !== "downloading" && target.state !== "verifying" &&
+          (target.state !== "installed" || (quantization && quantization !== target.selected_quantization))) {
         handleDownloadModel(id, quantizations?.[id]);
       }
     }
@@ -667,6 +691,8 @@ export const App: React.FC = () => {
 
               <OnboardingPage
                 locale={locale}
+                pendingDownloads={pendingDownloads}
+                startingRuntimeInstall={startingRuntimeInstall}
                 zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
                 theme={theme}
                 precheck={precheck}
@@ -879,6 +905,19 @@ export const App: React.FC = () => {
               waitingForZoom={waitingForZoom}
               elapsedMs={elapsedMs}
               meterLevels={recordingState === "idle" ? EMPTY_METER_LEVELS : meterLevels}
+              livePanel={liveActive && (
+                <LiveTranscriptPanel
+                  key={liveTranscript.snapshot?.session_id ?? "pending"}
+                  locale={locale}
+                  snapshot={liveTranscript.snapshot}
+                  error={liveTranscript.error}
+                  paused={recordingState === "paused"}
+                  model={models.find((model) => model.model_id === LIVE_ASR_MODEL_ID)}
+                  startingDownload={pendingDownloads.includes(LIVE_ASR_MODEL_ID)}
+                  onDownload={() => handleDownloadModel(LIVE_ASR_MODEL_ID)}
+                  onOpenSettings={() => setPage("settings")}
+                />
+              )}
               searchQuery={searchQuery}
               searchHits={searchHits}
               zoomStatus={zoomStatus}

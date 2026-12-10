@@ -1435,6 +1435,38 @@
     text-align: right;
     white-space: nowrap;
   }
+
+  .bundle-downloads,
+  .live-transcript-lines {
+    list-style: none;
+    margin: 0;
+  }
+
+  .live-transcript-line {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+  }
+
+  .live-transcript-line > span:last-child,
+  .live-answer {
+    overflow-wrap: anywhere;
+  }
+
+  .live-answer {
+    white-space: pre-wrap;
+  }
+
+  .live-question-form {
+    display: flex;
+    align-items: stretch;
+    flex-wrap: wrap;
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+  }
+
+  .live-question-form > :first-child {
+    flex: 1 1 auto;
+  }
 }
 
 @media (max-width: 960px) {
