@@ -347,3 +347,103 @@ fn real_cpu_crispasr_transcribes_japanese_lecture() {
     engine.shutdown();
     assert!(lock(&server.process).is_none());
 }
+
+#[cfg(unix)]
+mod orphan_reaping {
+    use super::super::{reap_orphaned_server, write_pid_file};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command};
+    use std::time::{Duration, Instant};
+
+    fn exited_within(child: &mut Child, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    fn fake_server_script(dir: &std::path::Path) -> std::path::PathBuf {
+        let script = dir.join("fake-crispasr");
+        std::fs::write(&script, "while :; do sleep 1; done\n").unwrap();
+        script
+    }
+
+    fn is_running(pid: libc::pid_t) -> bool {
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    #[test]
+    fn stops_recorded_orphan_server_and_removes_pid_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = fake_server_script(dir.path());
+        // The intermediate shell exits, so the fake server is reparented to pid 1 like a server
+        // whose app crashed. `set -m` makes it lead its own process group, as the real one does.
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("set -m; /bin/sh \"$0\" --server </dev/null >/dev/null 2>&1 & echo $!")
+            .arg(&script)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let pid: libc::pid_t = String::from_utf8(output.stdout).unwrap().trim().parse().unwrap();
+        let pid_file = dir.path().join("runtimes").join("crispasr-server.pid");
+        write_pid_file(&pid_file, pid as u32, &script).unwrap();
+        assert!(is_running(pid));
+
+        reap_orphaned_server(&pid_file).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while is_running(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!is_running(pid), "orphan server was not stopped");
+        assert!(!pid_file.exists());
+    }
+
+    #[test]
+    fn leaves_server_owned_by_a_live_app_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = fake_server_script(dir.path());
+        let mut child = Command::new("/bin/sh")
+            .arg(&script)
+            .arg("--server")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid_file = dir.path().join("crispasr-server.pid");
+        write_pid_file(&pid_file, child.id(), &script).unwrap();
+
+        reap_orphaned_server(&pid_file).unwrap();
+
+        assert!(!exited_within(&mut child, Duration::from_millis(300)), "live app's server was killed");
+        assert!(pid_file.exists(), "live app's server record was removed");
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn leaves_unrelated_process_with_reused_pid_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = fake_server_script(dir.path());
+        let mut unrelated = Command::new("/bin/sleep").arg("30").process_group(0).spawn().unwrap();
+        let pid_file = dir.path().join("crispasr-server.pid");
+        write_pid_file(&pid_file, unrelated.id(), &script).unwrap();
+
+        reap_orphaned_server(&pid_file).unwrap();
+
+        assert!(!exited_within(&mut unrelated, Duration::from_millis(300)), "unrelated process was killed");
+        assert!(!pid_file.exists());
+        unrelated.kill().unwrap();
+        unrelated.wait().unwrap();
+    }
+
+    #[test]
+    fn missing_pid_file_is_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        reap_orphaned_server(&dir.path().join("crispasr-server.pid")).unwrap();
+    }
+}

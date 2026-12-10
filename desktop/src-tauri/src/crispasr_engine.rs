@@ -23,6 +23,9 @@ const BACKEND: &str = "cohere_v2";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const LOG_TAIL_BYTES: usize = 4096;
+/// Unix only. Windows ties the server to the app with a kill-on-close job object instead.
+#[cfg(unix)]
+const SERVER_PID_FILE: &str = "crispasr-server.pid";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -160,6 +163,10 @@ fn request_timeout(duration_ms: i64, bytes: u64) -> Duration {
 pub(crate) struct CrispAsrEngine {
     request: Mutex<()>,
     state: Mutex<EngineState>,
+    /// Records the running server so one orphaned by a crash or SIGKILL of the app (which
+    /// skips `shutdown`) is stopped on the next launch.
+    #[cfg(unix)]
+    pid_file: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -169,6 +176,24 @@ struct EngineState {
 }
 
 impl CrispAsrEngine {
+    /// Engine for the app's data directory. On Unix this first stops a server left running by
+    /// a previous app process that died without shutting it down.
+    pub(crate) fn new(data_dir: &Path) -> Self {
+        #[cfg(unix)]
+        {
+            let pid_file = data_dir.join("runtimes").join(SERVER_PID_FILE);
+            if let Err(e) = reap_orphaned_server(&pid_file) {
+                eprintln!("{}", redact_log_message(&e));
+            }
+            Self { pid_file: Some(pid_file), ..Self::default() }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = data_dir;
+            Self::default()
+        }
+    }
+
     pub(crate) fn shutdown(&self) {
         let server = {
             let mut state = lock(&self.state);
@@ -210,6 +235,9 @@ impl CrispAsrEngine {
             if let Some(server) = &state.server {
                 Arc::clone(server)
             } else {
+                #[cfg(unix)]
+                let server = Arc::new(Server::spawn(runtime, model, self.pid_file.as_deref())?);
+                #[cfg(not(unix))]
                 let server = Arc::new(Server::spawn(runtime, model)?);
                 state.server = Some(Arc::clone(&server));
                 server
@@ -238,7 +266,11 @@ struct Server {
 }
 
 impl Server {
-    fn spawn(runtime: &InstalledRuntime, model: &AsrModel) -> Result<Self, String> {
+    fn spawn(
+        runtime: &InstalledRuntime,
+        model: &AsrModel,
+        #[cfg(unix)] pid_file: Option<&Path>,
+    ) -> Result<Self, String> {
         let port = TcpListener::bind(("127.0.0.1", 0))
             .and_then(|listener| listener.local_addr())
             .map_err(|e| format!("cannot allocate a CrispASR loopback port: {e}"))?
@@ -258,6 +290,12 @@ impl Server {
             .stderr(Stdio::piped());
         let mut process = ServerProcess::spawn(&mut command)
             .map_err(|e| format!("cannot start CrispASR: {e}"))?;
+        #[cfg(unix)]
+        if let Some(path) = pid_file {
+            // Dropping `process` on error kills the server, so no unrecorded orphan remains.
+            write_pid_file(path, process.child.id(), &runtime.exe_path)?;
+            process.pid_file = Some(path.to_path_buf());
+        }
         let mut pipe = process.child.stderr.take().expect("stderr was piped");
         let stderr = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&stderr);
@@ -385,6 +423,8 @@ struct ServerProcess {
     drain: Option<JoinHandle<()>>,
     #[cfg(windows)]
     job: Option<std::os::windows::io::OwnedHandle>,
+    #[cfg(unix)]
+    pid_file: Option<PathBuf>,
 }
 
 impl ServerProcess {
@@ -394,6 +434,7 @@ impl ServerProcess {
         Ok(Self {
             child: command.process_group(0).spawn()?,
             drain: None,
+            pid_file: None,
         })
     }
 
@@ -448,6 +489,10 @@ impl Drop for ServerProcess {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        #[cfg(unix)]
+        if let Some(path) = self.pid_file.take() {
+            let _ = fs::remove_file(path);
+        }
         if let Some(drain) = self.drain.take() {
             let _ = drain.join();
         }
@@ -576,6 +621,76 @@ fn split_words(
         return Err("CrispASR returned text without timed words".into());
     }
     Ok(segments)
+}
+
+/// `<pid>\n<exe path>\n`, written atomically.
+#[cfg(unix)]
+fn write_pid_file(path: &Path, pid: u32, exe: &Path) -> Result<(), String> {
+    let fail = |e: io::Error| format!("cannot record the CrispASR server pid in {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(fail)?;
+    }
+    let tmp = path.with_extension("pid.tmp");
+    fs::write(&tmp, format!("{pid}\n{}\n", exe.display())).map_err(fail)?;
+    fs::rename(&tmp, path).map_err(fail)
+}
+
+/// Stops the server recorded in `pid_file` if that pid is still an orphaned CrispASR server,
+/// then removes the file. A server still owned by a live app keeps its record.
+#[cfg(unix)]
+fn reap_orphaned_server(pid_file: &Path) -> Result<(), String> {
+    let text = match fs::read_to_string(pid_file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("cannot read {}: {e}", pid_file.display())),
+    };
+    let mut lines = text.lines();
+    let record = lines
+        .next()
+        .and_then(|l| l.trim().parse::<libc::pid_t>().ok())
+        .filter(|pid| *pid > 1)
+        .zip(lines.next().filter(|exe| !exe.is_empty()));
+    if let Some((pid, exe)) = record {
+        match recorded_server_state(pid, exe)? {
+            RecordedServer::Orphaned => {
+                // The server leads its own process group (`process_group(0)`).
+                unsafe {
+                    libc::kill(-pid, libc::SIGKILL);
+                }
+            }
+            // Keep the record so the server is still reaped if its owning app crashes later.
+            RecordedServer::OwnedByLiveApp => return Ok(()),
+            RecordedServer::Gone => {}
+        }
+    }
+    fs::remove_file(pid_file).map_err(|e| format!("cannot remove {}: {e}", pid_file.display()))
+}
+
+#[cfg(unix)]
+enum RecordedServer {
+    /// The pid is dead or was reused by an unrelated process.
+    Gone,
+    Orphaned,
+    OwnedByLiveApp,
+}
+
+#[cfg(unix)]
+fn recorded_server_state(pid: libc::pid_t, exe: &str) -> Result<RecordedServer, String> {
+    let output = Command::new("/bin/ps")
+        .args(["-ww", "-p", &pid.to_string(), "-o", "ppid=,command="])
+        .output()
+        .map_err(|e| format!("cannot inspect process {pid}: {e}"))?;
+    if !output.status.success() {
+        return Ok(RecordedServer::Gone); // `ps` exits non-zero when no such process exists.
+    }
+    let line = String::from_utf8_lossy(&output.stdout);
+    let (ppid, command) = line.trim_start().split_once(char::is_whitespace).unwrap_or(("", ""));
+    if !(command.contains(exe) && command.contains("--server")) {
+        return Ok(RecordedServer::Gone);
+    }
+    // A server whose app died is reparented to launchd/init (pid 1). Any other parent is a live
+    // app instance sharing this data dir, whose server must not be killed.
+    Ok(if ppid == "1" { RecordedServer::Orphaned } else { RecordedServer::OwnedByLiveApp })
 }
 
 #[cfg(test)]

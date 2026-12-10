@@ -167,13 +167,14 @@ impl AppState {
         if !worker.env.iter().any(|(k, _)| k == "LECTRA_MODELS_DIR") {
             worker.env.push(("LECTRA_MODELS_DIR".into(), models_dir.to_string_lossy().into_owned()));
         }
+        let crispasr = CrispAsrEngine::new(&data_dir);
         Self {
             store: Arc::new(Mutex::new(store)),
             recorder: Mutex::new(recorder),
             worker: Mutex::new(WorkerBridge::new(worker)),
             models: ModelManager::new(models_dir, downloader.clone()),
             asr_runtime: AsrRuntimeManager::new(data_dir, downloader),
-            crispasr: CrispAsrEngine::default(),
+            crispasr,
             capture: Mutex::new(None),
             transcribing: Mutex::new(HashSet::new()),
         }
