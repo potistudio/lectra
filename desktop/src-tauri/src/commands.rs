@@ -652,7 +652,7 @@ impl AppState {
                     .filter(|m| !m.trim().is_empty())
                     .ok_or_else(|| "クラウド API のモデル ID が設定されていません".to_string())?;
                 crate::policy::assert_allowed(policy, crate::policy::PolicyAction::CloudAi).map_err(|_| {
-                    "このセッションはクラウド AI への送信が許可されていません。「ポリシー」タブで許可してから要約してください。".to_string()
+                    "このセッションはクラウド AI への送信が許可されていません。「プライバシー・同期」タブで許可してから要約してください。".to_string()
                 })?;
                 let key = crate::secrets::get_api_key(&provider)?
                     .ok_or_else(|| format!("{provider} の API キーが登録されていません（設定 → 要約）"))?;

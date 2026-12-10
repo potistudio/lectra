@@ -120,8 +120,12 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     { id: "extractive", title: t.extractiveTitle, desc: t.extractiveDesc, icon: <FileText size={15} style={{ color: "var(--text-muted)" }} /> },
   ];
 
+  // A model pulled outside Lectra (e.g. `ollama pull`) is just as usable.
+  const inOllama = (m: ModelItem) =>
+    ollama?.models.some((name) => name === m.model_id || name === `${m.model_id}:latest`) ?? false;
+  const ready = (m: ModelItem) => m.state === "installed" || inOllama(m);
   const modelState = (m: ModelItem) =>
-    m.state === "installed"
+    ready(m)
       ? t.modelReady
       : m.state === "downloading" || m.state === "verifying"
         ? t.modelDownloading.replace("{pct}", String(Math.round(m.progress)))
@@ -139,6 +143,9 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
             onClick={() => choose(o.id)}
             style={{
               textAlign: "left",
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "flex-start",
               padding: 14,
               cursor: "pointer",
               borderColor: engine === o.id ? "var(--accent)" : "var(--border)",
@@ -161,7 +168,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
               {ollama === null
                 ? "…"
                 : ollama.reachable
-                  ? t.ollamaRunning.replace("{url}", ollama.base_url)
+                  ? t.ollamaRunning
                   : t.ollamaNotRunning}
             </span>
             <div className="row">
@@ -191,17 +198,17 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
               >
                 {llmModels.map((m) => (
                   <option key={m.model_id} value={m.model_id}>
-                    {m.display_name} — {m.description}
+                    {m.display_name}
                   </option>
                 ))}
               </select>
             </div>
             {selectedLlm && (
               <div className="row">
-                <span className={`status-pill ${selectedLlm.state === "installed" ? "local" : "warning"}`}>
+                <span className={`status-pill ${ready(selectedLlm) ? "local" : "warning"}`}>
                   {modelState(selectedLlm)}
                 </span>
-                {selectedLlm.state !== "installed" &&
+                {!ready(selectedLlm) &&
                   selectedLlm.state !== "downloading" &&
                   selectedLlm.state !== "verifying" && (
                     <button
@@ -290,9 +297,6 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
             <div className="muted" style={{ marginTop: 4 }}>
               {t.keyNote}
             </div>
-          </div>
-          <div className="callout" role="note">
-            <span className="callout-body">{t.cloudConsent}</span>
           </div>
         </div>
       )}

@@ -484,7 +484,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           {activeBundleAsrModel && activeBundleAsrModel.available_quantizations.length > 1 && (
             <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
               <strong style={{ fontSize: 13 }}>
-                {t.onboarding.asrQuantHeading} · {activeBundleAsrModel.display_name}
+                {activeBundleAsrModel.display_name}
               </strong>
               <QuantizationSelector
                 locale={locale}

@@ -57,7 +57,7 @@ export const QuantizationSelector: React.FC<QuantizationSelectorProps> = ({
   const getPlainLabel = (q: QuantizationOption): string => {
     switch (q.id) {
       case "q8_0":
-        return q.is_default ? t.quantization.labels.q8_0_default : t.quantization.labels.q8_0_high;
+        return t.quantization.labels.q8_0_high;
       case "q6_k":
         return t.quantization.labels.q6_k;
       case "q5_k":
@@ -65,7 +65,7 @@ export const QuantizationSelector: React.FC<QuantizationSelectorProps> = ({
       case "q4_k":
         return t.quantization.labels.q4_k;
       case "q4_K_M":
-        return t.quantization.labels.q4_K_M_default;
+        return t.quantization.labels.q4_K_M;
       case "default":
         return t.quantization.labels.default;
       default:
