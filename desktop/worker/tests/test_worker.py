@@ -219,18 +219,25 @@ def test_library_prints_never_corrupt_ipc_stdout(models_dir: Path, tmp_path: Pat
 def test_summary_records_the_model_that_actually_ran(models_dir: Path) -> None:
     session_id = str(uuid4())
     revision = _revision(session_id)
+    base = {"session_id": session_id, "revision": revision}
     responses = run_stdio(
         [
-            {"id": "s", "method": "summarize", "params": {"session_id": session_id, "revision": revision, "model_id": "qwen2.5:7b-instruct-q4"}},
-            {"id": "s0", "method": "summarize", "params": {"session_id": session_id, "revision": revision}},
+            {"id": "s0", "method": "summarize", "params": base},
+            # Nothing listens on port 9 on loopback: the LLM failure must surface, not be replaced.
+            {"id": "o", "method": "summarize", "params": {**base, "provider": "ollama", "model_id": "qwen3.5:9b", "ollama_url": "http://127.0.0.1:9"}},
+            {"id": "x", "method": "summarize", "params": {**base, "provider": "ollama", "model_id": "m", "ollama_url": "http://example.com"}},
+            {"id": "c", "method": "summarize", "params": {**base, "provider": "openai", "model_id": "m", "api_key": "sk-secret-value"}},
+            {"id": "u", "method": "summarize", "params": {**base, "provider": "evilcorp"}},
         ],
         models_dir,
     )
     by_id = {r["id"]: r for r in responses}
-    s = by_id["s"]
-    assert s["ok"], s
-    assert "qwen" not in s["result"]["model_id"]
-    assert s["result"]["provider"] == "local-extractive"
-    assert s["meta"]["adapter"]["requested_model"] == "qwen2.5:7b-instruct-q4"
-    assert s["meta"]["adapter"]["fallback"] is True
-    assert by_id["s0"]["meta"]["adapter"]["fallback"] is False
+    s0 = by_id["s0"]
+    assert s0["ok"], s0
+    assert s0["result"]["provider"] == "local-extractive"
+    assert s0["meta"]["adapter"]["fallback"] is False
+    assert by_id["o"]["error"]["code"] == "LLM_UNAVAILABLE"
+    assert by_id["x"]["error"]["code"] == "LLM_UNAVAILABLE"
+    assert by_id["c"]["error"]["code"] == "POLICY_DENIED"
+    assert "sk-secret-value" not in json.dumps(by_id["c"])
+    assert by_id["u"]["error"]["code"] == "INVALID_PARAMS"

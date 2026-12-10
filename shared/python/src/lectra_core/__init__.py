@@ -11,6 +11,13 @@ from .ai_adapters import (
     chunk_segments_for_summary,
     validate_citations,
 )
+from .llm_providers import (
+    CLOUD_PROVIDERS,
+    CloudLLMAdapter,
+    LLMProviderError,
+    OllamaLLMAdapter,
+    resolve_citations,
+)
 from .exporter import BUILTIN_PRESETS, ExportOptions, ExportResult, render_export
 from .policy import (
     PolicyAction,
@@ -98,4 +105,9 @@ __all__ = [
     "LocalHashEmbeddingAdapter",
     "chunk_segments_for_summary",
     "validate_citations",
+    "CLOUD_PROVIDERS",
+    "CloudLLMAdapter",
+    "LLMProviderError",
+    "OllamaLLMAdapter",
+    "resolve_citations",
 ]

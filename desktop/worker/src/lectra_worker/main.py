@@ -7,8 +7,11 @@ IPC isolation: when run as a process, the original stdout file descriptor is res
 JSON-lines protocol and fd 1 / ``sys.stdout`` are redirected to stderr, so stray ``print()``
 calls or native-library output can never corrupt a response line.
 
-Summaries record the provider and model that actually ran. The response's ``meta.adapter``
-records the requested model and identifies any use of the extractive summarizer as a fallback.
+Summaries record the provider and model that actually ran. ``summarize`` params choose the
+summarizer: ``provider`` = ``local-extractive`` (default) | ``ollama`` (``model_id``, loopback
+``ollama_url``) | ``openai`` / ``anthropic`` / ``gemini`` / ``openrouter`` (``model_id``,
+``api_key``; refused unless ``policy.cloud_ai_allowed``). An LLM failure is reported as
+``LLM_UNAVAILABLE``; the worker never silently substitutes another summarizer.
 
 Protocol (one JSON object per line):
     request : {"id": "...", "method": "health|summarize|embed", "params": {...}}
@@ -26,9 +29,14 @@ from typing import Any
 from uuid import UUID
 
 from lectra_core import (
+    CLOUD_PROVIDERS,
+    CloudLLMAdapter,
+    LLMAdapter,
+    LLMProviderError,
     LocalExtractiveLLMAdapter,
     LocalHashEmbeddingAdapter,
     PolicyAction,
+    OllamaLLMAdapter,
     PolicyViolationError,
     SessionPolicy,
     SummaryRequest,
@@ -36,6 +44,7 @@ from lectra_core import (
     assert_policy_allowed,
     validate_citations,
 )
+from lectra_core.llm_providers import DEFAULT_OLLAMA_URL
 
 PROTOCOL_VERSION = "jsonl-v1"
 WORKER_VERSION = "0.3.0"
@@ -116,38 +125,47 @@ class LocalInferenceWorker:
             "worker_version": WORKER_VERSION,
         }
 
+    def _summary_adapter(self, params: dict[str, Any]) -> LLMAdapter:
+        provider = params.get("provider") or LocalExtractiveLLMAdapter.provider_name
+        model_id = str(params.get("model_id") or "")
+        if provider in ("local", LocalExtractiveLLMAdapter.provider_name):
+            return self.llm
+        if provider == "ollama":
+            return OllamaLLMAdapter(model_id, base_url=str(params.get("ollama_url") or DEFAULT_OLLAMA_URL))
+        if provider in CLOUD_PROVIDERS:
+            # Checked before the key is even used: no cloud call without session permission.
+            assert_policy_allowed(self._policy(params), PolicyAction.CLOUD_AI)
+            return CloudLLMAdapter(provider, model_id, str(params.get("api_key") or ""))
+        raise RequestError("INVALID_PARAMS", f"unknown summary provider: {provider}")
+
     def _summarize(self, params: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         self._guard_cloud(params)
         revision = TranscriptRevision.model_validate(params["revision"])
-        requested_model = params.get("model_id")
-        requested_provider = params.get("provider")
-        # Only the local extractive summarizer is bundled; record it as such (M9). A requested
-        # LLM (e.g. an Ollama tag) is reported in meta, never written as the summary's model.
-        actual_provider = self.llm.provider_name
-        actual_model = getattr(self.llm, "model_id", None) or actual_provider
+        try:
+            adapter = self._summary_adapter(params)
+        except LLMProviderError as exc:
+            raise RequestError("LLM_UNAVAILABLE", str(exc)) from None
         sum_req = SummaryRequest(
             session_id=UUID(params["session_id"]),
             revision=revision,
             template_id=params.get("template_id", "lecture_summary"),
-            provider=actual_provider,
-            model_id=actual_model,
-            is_cloud_provider=bool(params.get("is_cloud_provider", False)),
+            provider=adapter.provider_name,
+            model_id=getattr(adapter, "model_id", None) or adapter.provider_name,
+            is_cloud_provider=adapter.is_cloud or bool(params.get("is_cloud_provider", False)),
             policy=self._policy(params),
         )
-        summary = self.llm.summarize(sum_req)
+        try:
+            summary = adapter.summarize(sum_req)
+        except LLMProviderError as exc:
+            raise RequestError("LLM_UNAVAILABLE", str(exc)) from None
         # Defense in depth: every citation must map to a real segment of the input revision.
         validate_citations(revision, summary.citations)
-        fallback = bool(requested_model and requested_model != actual_model) or bool(
-            requested_provider and requested_provider not in ("local", actual_provider)
-        )
         meta = {
             "adapter": {
-                "requested_provider": requested_provider,
-                "requested_model": requested_model,
-                "provider": actual_provider,
-                "model_id": actual_model,
-                "fallback": fallback,
-                "reason": "only the local extractive summarizer is available in this worker" if fallback else None,
+                "provider": summary.provider,
+                "model_id": summary.model_id,
+                "is_cloud": adapter.is_cloud,
+                "fallback": False,
             }
         }
         return summary.model_dump(mode="json"), meta
