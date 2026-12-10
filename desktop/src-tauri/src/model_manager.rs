@@ -986,9 +986,27 @@ pub fn free_disk_bytes(path: &Path) -> Option<u64> {
     Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub fn free_disk_bytes(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        probe = probe.parent()?.to_path_buf();
+    }
+    let wide: Vec<u16> = probe.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut free_to_caller: u64 = 0;
+    // SAFETY: `wide` is NUL-terminated; unused out-parameters may be null.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_to_caller, std::ptr::null_mut(), std::ptr::null_mut()) };
+    if ok == 0 {
+        return None;
+    }
+    Some(free_to_caller)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn free_disk_bytes(_path: &Path) -> Option<u64> {
-    None // Windows: reported as "unknown" by the precheck until a native probe is added.
+    None
 }
 
 pub fn dir_writable(dir: &Path) -> Result<(), String> {

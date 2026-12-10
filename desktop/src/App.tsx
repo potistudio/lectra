@@ -98,6 +98,7 @@ export const App: React.FC = () => {
   const [models, setModels] = useState<ModelItem[]>([]);
   const [precheck, setPrecheck] = useState<EnvironmentPrecheck>({
     platform_label: "Checking...",
+    is_macos: false,
     recommended_tier_hint: "",
     models_dir: "",
     disk_free_gb: 0,
@@ -962,6 +963,7 @@ export const App: React.FC = () => {
           {page === "settings" && (
             <SettingsPage
               locale={locale}
+              showMacPermissions={precheck.is_macos}
               settings={settings}
               models={models}
               selfTestByModel={selfTestByModel}

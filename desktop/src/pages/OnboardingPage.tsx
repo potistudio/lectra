@@ -257,6 +257,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           </div>
 
           <div className="grid-2">
+            {/* macOS-only: microphone dialog + audio capture / screen recording panes */}
+            {precheck.is_macos && (
+            <>
             {/* Microphone Permission + Direct Request Button */}
             <div className="card stack" style={{ background: "var(--bg-app)", padding: 14, gap: 10 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
@@ -327,6 +330,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 </button>
               </div>
             </div>
+            </>
+            )}
 
             {/* Storage */}
             <div className="card" style={{ background: "var(--bg-app)", padding: 14 }}>

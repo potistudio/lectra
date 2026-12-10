@@ -15,6 +15,8 @@ import { Locale, getMessages } from "../i18n";
 type SettingsTab = "general" | "models" | "integrations" | "storage";
 
 interface SettingsPageProps {
+  /** Show the macOS privacy panes (microphone dialog, audio capture, screen recording). */
+  showMacPermissions: boolean;
   locale: Locale;
   settings: LocalSettingsState;
   models: ModelItem[];
@@ -49,6 +51,7 @@ interface SettingsPageProps {
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   locale,
+  showMacPermissions,
   settings,
   models,
   selfTestByModel,
@@ -195,6 +198,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </section>
 
+          {showMacPermissions && (
           <section className="card stack">
             <h2 className="card-title">{isJa ? "macOS 権限設定" : "macOS Permissions"}</h2>
             <div className="row">
@@ -216,6 +220,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </button>
             </div>
           </section>
+          )}
         </div>
       )}
 

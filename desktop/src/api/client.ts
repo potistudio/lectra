@@ -276,6 +276,8 @@ export interface ModelItem {
 
 export interface EnvironmentPrecheck {
   platform_label: string;
+  /** macOS-only permission panes (mic dialog, audio capture, screen recording) apply. */
+  is_macos: boolean;
   recommended_tier_hint: string;
   models_dir: string;
   disk_free_gb: number;
@@ -1242,6 +1244,7 @@ export const desktopApi = {
       }>("get_environment_precheck");
       return {
         platform_label: `${res.os}${res.os_version ? ` ${res.os_version}` : ""} (${res.arch})`,
+        is_macos: res.os === "macos",
         recommended_tier_hint: "Apple Silicon 16GB+ / Windows GPU VRAM 8-12GB+ 推奨",
         models_dir: res.models_dir,
         disk_free_gb: res.free_disk_bytes ? res.free_disk_bytes / 1_000_000_000 : 0,
@@ -1256,6 +1259,7 @@ export const desktopApi = {
     }
     return {
       platform_label: "Browser Preview Mode",
+      is_macos: true,
       recommended_tier_hint: "デスクトップアプリ (.app) で実機チェックが実行されます",
       models_dir: "(browser demo)",
       disk_free_gb: 64.5,
