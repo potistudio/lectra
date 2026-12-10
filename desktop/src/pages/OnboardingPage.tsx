@@ -713,8 +713,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           <Button
             type="button"
             styleType="filled"
-            size="small"
-            rightIcon={<SymIcon name="arrow-right" size="xs" />}
+            size="medium"
+            rightIcon={<SymIcon name="arrow-right" size="sm" />}
             onClick={() => setStep((s) => Math.min(5, s + 1) as Step)}
           >
             {isJa ? "次へ" : "Next"}
@@ -723,8 +723,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           <Button
             type="button"
             styleType="filled"
-            size="small"
-            leftIcon={<SymIcon name="check-circle" size="xs" />}
+            size="medium"
+            leftIcon={<SymIcon name="check-circle" size="sm" />}
             onClick={onComplete}
           >
             {isJa ? "完了" : "Done"}

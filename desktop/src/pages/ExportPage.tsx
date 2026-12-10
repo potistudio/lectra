@@ -19,6 +19,8 @@ interface ExportPageProps {
   revision: TranscriptRevision | null;
   summaries: Summary[];
   detailLoading: boolean;
+  backLabel?: string;
+  onBack?: () => void;
   onSelectSession: (sessionId: string) => void;
   onNotice: (msg: string) => void;
   onError: (msg: string) => void;
@@ -47,6 +49,8 @@ export const ExportPage: React.FC<ExportPageProps> = ({
   revision,
   summaries,
   detailLoading,
+  backLabel,
+  onBack,
   onSelectSession,
   onNotice,
   onError,
@@ -125,7 +129,20 @@ export const ExportPage: React.FC<ExportPageProps> = ({
   };
 
   return (
-    <div className="grid-split">
+    <div className="stack">
+      {onBack && (
+        <div className="row">
+          <Button
+            styleType="ghost"
+            size="small"
+            leftIcon={<SymIcon name="arrow-left" size="xs" />}
+            onClick={onBack}
+          >
+            {backLabel ?? t.export.backToLibrary}
+          </Button>
+        </div>
+      )}
+      <div className="grid-split">
       <div className="stack">
         <section className="card stack">
           <div className="card-header card-header-tight">
@@ -219,8 +236,8 @@ export const ExportPage: React.FC<ExportPageProps> = ({
           <div className="row">
             <Button
               styleType="outlined"
-              size="small"
-              leftIcon={<SymIcon name={copied ? "check" : "copy"} size="xs" />}
+              size="medium"
+              leftIcon={<SymIcon name={copied ? "check" : "copy"} size="sm" />}
               onClick={() => void handleCopy()}
               disabled={!preview || detailLoading}
             >
@@ -228,8 +245,8 @@ export const ExportPage: React.FC<ExportPageProps> = ({
             </Button>
             <Button
               styleType="filled"
-              size="small"
-              leftIcon={<SymIcon name="download" size="xs" />}
+              size="medium"
+              leftIcon={<SymIcon name="download" size="sm" />}
               onClick={() => void handleDownload()}
               disabled={!preview || detailLoading || previewLoading}
             >
@@ -255,6 +272,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
             : preview?.content ?? "セッションを選択してください。"}
         </div>
       </section>
+      </div>
     </div>
   );
 };

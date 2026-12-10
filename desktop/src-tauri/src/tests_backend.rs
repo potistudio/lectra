@@ -821,13 +821,14 @@ fn real_python_worker_schema_compatibility() {
         })
         .collect();
     let rev = simulated_asr_revision(&sid, &chunks);
-    let summary = w.summarize(&rev, "lecture_summary", &SessionPolicy::default(), &SummaryTarget::extractive()).unwrap();
+    let summary = w.summarize(&rev, "lecture_summary", None, &SessionPolicy::default(), &SummaryTarget::extractive()).unwrap();
     assert_eq!(summary.revision_id, rev.revision_id);
     assert!(!summary.citations.is_empty());
     assert!(matches!(
         w.summarize(
             &rev,
             "lecture_summary",
+            None,
             &SessionPolicy::default(),
             &SummaryTarget { provider: "openai".into(), model_id: Some("m".into()), ollama_url: None, api_key: Some("k".into()) },
         ),
@@ -898,7 +899,10 @@ fn live_capture_persists_chunks_on_pause_and_stop_and_plays_back() {
     state.resume_recording().unwrap();
     state.push_capture_samples(&second(16_000), 16_000, 1).unwrap();
     assert!(state.audio_level().history.iter().all(|l| (0.0..=1.0).contains(l)));
-    assert_eq!(state.stop_recording().unwrap(), RecordingState::Idle);
+    assert!(!state.stop_recording_for("previous-zoom-session").unwrap());
+    assert_eq!(state.recording_state(), RecordingState::Recording);
+    assert!(state.stop_recording_for(&s.session_id).unwrap());
+    assert_eq!(state.recording_state(), RecordingState::Idle);
 
     let store = lock_store(&state);
     let session = store.get_session(&s.session_id).unwrap();
@@ -915,7 +919,7 @@ fn live_capture_persists_chunks_on_pause_and_stop_and_plays_back() {
     let pcm = parse_pcm_wav(&audio.bytes).unwrap();
     assert_eq!((pcm.sample_rate, pcm.channels), (16_000, 1));
     assert!((audio.duration_ms.unwrap() - 36_000).abs() <= 10);
-    assert_eq!(state.audio_level().history, [0.0; 8], "no capture after stop");
+    assert!(state.audio_level().history.iter().all(|&level| level == 0.0), "no capture after stop");
 }
 
 #[test]

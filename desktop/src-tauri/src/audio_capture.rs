@@ -29,11 +29,11 @@ use std::time::{Duration, Instant};
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 pub const CHUNK_MS: i64 = 30_000;
-pub const LEVEL_HISTORY: usize = 8;
+pub const LEVEL_HISTORY: usize = 128;
 const CHUNK_SAMPLES: usize = (TARGET_SAMPLE_RATE as i64 * CHUNK_MS / 1000) as usize;
 const CHANNEL_CAPACITY: usize = 512;
-/// Window used for one RMS level reading (~50 ms at 16 kHz).
-const LEVEL_WINDOW: usize = 800;
+/// Window used for one RMS level reading (10 ms at 16 kHz).
+const LEVEL_WINDOW: usize = (TARGET_SAMPLE_RATE / 100) as usize;
 
 /// One finished 16 kHz mono PCM16 WAV chunk, positioned on the recorded timeline.
 #[derive(Debug, Clone)]
@@ -68,16 +68,29 @@ pub struct CaptureStats {
     pub last_error: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AudioLevelReport {
     /// Most recent level, 0.0..=1.0 (dB-scaled RMS, -60 dBFS → 0.0, 0 dBFS → 1.0).
     pub level: f32,
     /// Last `LEVEL_HISTORY` levels, oldest first.
-    pub history: [f32; LEVEL_HISTORY],
+    pub history: Vec<f32>,
     pub capturing: bool,
     pub paused: bool,
     pub device_name: Option<String>,
     pub error: Option<String>,
+}
+
+impl Default for AudioLevelReport {
+    fn default() -> Self {
+        Self {
+            level: 0.0,
+            history: vec![0.0; LEVEL_HISTORY],
+            capturing: false,
+            paused: false,
+            device_name: None,
+            error: None,
+        }
+    }
 }
 
 enum Msg {
@@ -482,7 +495,7 @@ impl CaptureHandle {
         let history = self.shared.levels.lock().map(|l| *l).unwrap_or([0.0; LEVEL_HISTORY]);
         AudioLevelReport {
             level: history[LEVEL_HISTORY - 1],
-            history,
+            history: history.to_vec(),
             capturing: !self.stopped,
             paused: self.is_paused(),
             device_name: self.device_name.clone(),
@@ -842,13 +855,16 @@ mod tests {
         let mut cap = CaptureHandle::start(CaptureSource::Synthetic, sink).unwrap();
         cap.push_samples(&vec![0.0; 16_000], 16_000, 1).unwrap();
         cap.pause().unwrap();
-        assert_eq!(cap.level().level, 0.0);
+        assert!(cap.level().history.iter().all(|&level| level == 0.0));
         cap.resume().unwrap();
         cap.push_samples(&tone(16_000, 1, 500, 0.5), 16_000, 1).unwrap();
         // pipeline is asynchronous: a pause round-trip guarantees the samples were processed
         cap.pause().unwrap();
         let lvl = cap.level();
-        assert!(lvl.history.iter().any(|l| *l > 0.5), "{:?}", lvl.history);
+        assert_eq!(lvl.history.len(), 128);
+        assert!(lvl.history[..78].iter().all(|&level| level == 0.0));
+        assert!(lvl.history[78..127].iter().all(|&level| level > 0.5));
+        assert_eq!(lvl.level, 0.0); // Pausing appends a zero reading.
         assert!(lvl.paused);
         cap.stop().unwrap();
         assert_eq!(chunks.lock().unwrap().len(), 2);

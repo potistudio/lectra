@@ -1,34 +1,95 @@
 import React, { useMemo } from "react";
 import { Badge, Banner, Button, IconButton, Select } from "@serendie/ui";
-import { SerendieSymbol } from "@serendie/symbols";
+import {
+  Activity, ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronUp,
+  CircleAlert, CircleCheck, CirclePlay, CircleX, Clock, Cloud, Copy, Cpu,
+  Download, ExternalLink, FileText, FileUp, Filter, Folder, Globe,
+  HardDrive, House, Info, Key, Lock, MessageCircle, Mic, Moon, Music, Pause, Pencil,
+  Play, Plus, Radio, RefreshCw, Search, Send, Server, Settings, Shield, ShieldCheck,
+  SlidersHorizontal, Square, Star, Sun, Terminal, Trash2, TriangleAlert, Video,
+  Volume2, X, ZoomIn, ZoomOut,
+} from "lucide-react";
 
-export type SymbolName = React.ComponentProps<typeof SerendieSymbol>["name"];
+const icons = {
+  activity: Activity,
+  "alert-circle": CircleAlert,
+  "alert-triangle": TriangleAlert,
+  "arrow-left": ArrowLeft,
+  "arrow-right": ArrowRight,
+  "book-open": BookOpen,
+  "chat-circle": MessageCircle,
+  check: Check,
+  "check-circle": CircleCheck,
+  "check-shield": ShieldCheck,
+  "chevron-down": ChevronDown,
+  "chevron-up": ChevronUp,
+  clock: Clock,
+  close: X,
+  "close-circle": CircleX,
+  cloud: Cloud,
+  copy: Copy,
+  cpu: Cpu,
+  download: Download,
+  edit: Pencil,
+  "external-link": ExternalLink,
+  "file-text": FileText,
+  "file-upload": FileUp,
+  filter: Filter,
+  folder: Folder,
+  gear: Settings,
+  globe: Globe,
+  "hard-drive": HardDrive,
+  home: House,
+  information: Info,
+  key: Key,
+  lock: Lock,
+  "magnifying-glass": Search,
+  mic: Mic,
+  moon: Moon,
+  music: Music,
+  pause: Pause,
+  play: Play,
+  "play-circle": CirclePlay,
+  plus: Plus,
+  radio: Radio,
+  refresh: RefreshCw,
+  send: Send,
+  server: Server,
+  shield: Shield,
+  "slider-horizontal": SlidersHorizontal,
+  star: Star,
+  stop: Square,
+  sun: Sun,
+  terminal: Terminal,
+  trash: Trash2,
+  video: Video,
+  "volume-high": Volume2,
+  "zoom-in": ZoomIn,
+  "zoom-out": ZoomOut,
+};
+
+export type SymbolName = keyof typeof icons;
 
 export type IconSize = "xs" | "sm" | "md" | "lg";
 
 interface SymIconProps {
   name: SymbolName;
   size?: IconSize;
-  variant?: "outlined" | "filled";
   className?: string;
 }
 
 /**
  * Serendie Symbols wrapper whose dimensions come strictly from design-token CSS classes.
  */
-export const SymIcon: React.FC<SymIconProps> = ({
-  name,
-  size = "sm",
-  variant = "outlined",
-  className,
-}) => (
-  <SerendieSymbol
-    name={name}
-    variant={variant}
-    className={`sd-icon sd-icon-${size}${className ? ` ${className}` : ""}`}
-    aria-hidden="true"
-  />
-);
+export const SymIcon: React.FC<SymIconProps> = ({ name, size = "sm", className }) => {
+  const Icon = icons[name];
+  return (
+    <Icon
+      className={`sd-icon sd-icon-${size}${className ? ` ${className}` : ""}`}
+      aria-hidden="true"
+    />
+  );
+};
 
 export interface SelectOption {
   label: string;
@@ -152,6 +213,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
   const extraClass = [
     "sd-status-badge",
     tone === "primary" ? "sd-badge-theme-primary" : "",
+    tone === "neutral" || tone === "notice" ? `sd-badge-${tone}` : "",
     tabular ? "tabular-nums" : "",
     className ?? "",
   ]

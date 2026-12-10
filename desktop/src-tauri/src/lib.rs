@@ -2,6 +2,7 @@ pub mod asr_runtime;
 mod crispasr_engine;
 pub mod audio_capture;
 pub mod audio_import;
+pub mod auto_process;
 pub mod commands;
 pub mod exporter;
 pub mod local_summary;
@@ -23,6 +24,8 @@ pub mod zoom_window;
 
 #[cfg(test)]
 mod tests_asr_runtime;
+#[cfg(test)]
+mod tests_auto_process;
 #[cfg(test)]
 mod tests_backend;
 #[cfg(test)]

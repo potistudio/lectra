@@ -338,7 +338,7 @@ pub struct AppSettings {
     pub zoom_auto_fill_title: bool,
     /// Start recording automatically when a Zoom meeting is detected (off by default).
     pub zoom_auto_start: bool,
-    /// Retention period in days chosen by the user (SPEC-01 §11). Stored only; not yet enforced.
+    /// Retention period in days (0 = unlimited, SPEC-01 §11). Stored only; not yet enforced.
     pub retention_days: i64,
 }
 

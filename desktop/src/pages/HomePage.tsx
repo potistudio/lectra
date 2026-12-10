@@ -7,7 +7,7 @@ import {
   SessionMetadata,
   formatMsShort,
 } from "@lectra/schema";
-import { Badge, Button, TextField } from "@serendie/ui";
+import { Button, TextField } from "@serendie/ui";
 import { RecordingAudioSource, ZoomWindowStatus, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import {
@@ -16,6 +16,7 @@ import {
   StatusBadge,
   SymIcon,
 } from "../components/SerendieControls";
+import { LiveWaveform } from "../components/LiveWaveform";
 
 interface HomePageProps {
   locale: Locale;
@@ -23,6 +24,7 @@ interface HomePageProps {
   sessions: SessionMetadata[];
   jobs: Job[];
   recordingState: RecordingState;
+  waitingForZoom: boolean;
   elapsedMs: number;
   meterLevels: number[];
   searchQuery: string;
@@ -46,6 +48,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   sessions,
   jobs,
   recordingState,
+  waitingForZoom,
   elapsedMs,
   meterLevels,
   searchQuery,
@@ -158,8 +161,8 @@ export const HomePage: React.FC<HomePageProps> = ({
             </Button>
             <Button
               styleType="filled"
-              size="small"
-              leftIcon={<SymIcon name="mic" size="xs" />}
+              size="medium"
+              leftIcon={<SymIcon name="mic" size="sm" />}
               onClick={() =>
                 onStartRecording(
                   zoomStatus.suggested_title ?? title,
@@ -208,12 +211,12 @@ export const HomePage: React.FC<HomePageProps> = ({
               tone={isRecording ? "negative" : isPaused ? "notice" : "neutral"}
               pulse={isRecording}
             >
-              {isRecording ? t.status.recording : isPaused ? t.status.paused : t.status.idle}
+              {waitingForZoom ? t.zoomAuto.reconnecting : isRecording ? t.status.recording : isPaused ? t.status.paused : t.status.idle}
             </StatusBadge>
           </div>
         </div>
 
-        <div className="grid-2 row-end">
+        <div className={isActive ? "recorder-active-grid" : "recorder-idle-grid"}>
           <div className="stack-sm">
             <TextField
               fullWidth
@@ -223,9 +226,8 @@ export const HomePage: React.FC<HomePageProps> = ({
               placeholder={t.home.sessionPlaceholder}
               aria-label={t.home.sessionPlaceholder}
             />
-            <div className="row">
+            <div className="grid-2">
               <SerendieSelect
-                className="sd-select-md"
                 items={courseOptions}
                 value={courseId}
                 disabled={isActive}
@@ -233,7 +235,6 @@ export const HomePage: React.FC<HomePageProps> = ({
                 ariaLabel="Course"
               />
               <SerendieSelect
-                className="sd-select-md"
                 items={sourceOptions}
                 value={audioSource}
                 disabled={isActive}
@@ -244,13 +245,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                 ariaLabel={t.home.audioSource}
               />
             </div>
-            <div className="row">
+            <div className="row recorder-actions">
               {!isActive ? (
                 <>
                   <Button
                     styleType="filled"
-                    size="small"
-                    leftIcon={<SymIcon name="mic" size="xs" />}
+                    size="medium"
+                    leftIcon={<SymIcon name="mic" size="sm" />}
                     onClick={() => onStartRecording(title, courseId || null, audioSource)}
                   >
                     {t.home.startRec}
@@ -258,15 +259,15 @@ export const HomePage: React.FC<HomePageProps> = ({
                   {isTauriRuntime() ? (
                     <Button
                       styleType="outlined"
-                      size="small"
-                      leftIcon={<SymIcon name="file-upload" size="xs" />}
+                      size="medium"
+                      leftIcon={<SymIcon name="file-upload" size="sm" />}
                       onClick={() => onImportNativeFile(courseId || null)}
                     >
                       {t.home.importFile}
                     </Button>
                   ) : (
-                    <label className="sd-file-label">
-                      <SymIcon name="file-upload" size="xs" />
+                    <label className="sd-file-label sd-file-label-md">
+                      <SymIcon name="file-upload" size="sm" />
                       <span>{t.home.importFile}</span>
                       <input
                         type="file"
@@ -282,49 +283,43 @@ export const HomePage: React.FC<HomePageProps> = ({
                   {isRecording ? (
                     <Button
                       styleType="outlined"
-                      size="small"
-                      leftIcon={<SymIcon name="pause" size="xs" />}
+                      size="medium"
+                      leftIcon={<SymIcon name="pause" size="sm" />}
                       onClick={onPauseRecording}
                     >
                       {t.home.pauseRec}
                     </Button>
-                  ) : (
+                  ) : !waitingForZoom && (
                     <Button
                       styleType="filled"
-                      size="small"
-                      leftIcon={<SymIcon name="play" size="xs" />}
+                      size="medium"
+                      leftIcon={<SymIcon name="play" size="sm" />}
                       onClick={onResumeRecording}
                     >
                       {t.home.resumeRec}
                     </Button>
                   )}
                   <DangerButton
-                    size="small"
-                    leftIcon={<SymIcon name="stop" size="xs" />}
+                    size="medium"
+                    leftIcon={<SymIcon name="stop" size="sm" />}
                     onClick={onStopRecording}
                   >
-                    {t.home.stopRec}
+                    {waitingForZoom ? t.home.saveNow : t.home.stopRec}
                   </DangerButton>
                 </>
               )}
             </div>
           </div>
 
-          <div className="recorder-meter-box">
-            <div className="stack-xs">
-              <div className="muted">{isJa ? "録音時間" : "Elapsed"}</div>
-              <div className="metric-display mono tabular-nums">{formatMsShort(elapsedMs)}</div>
+          {isActive && (
+            <div className="recorder-meter-box panel-transition">
+              <div className="stack-xs recorder-elapsed-col">
+                <div className="muted">{isJa ? "録音時間" : "Elapsed"}</div>
+                <div className="metric-display mono tabular-nums">{formatMsShort(elapsedMs)}</div>
+              </div>
+              <LiveWaveform levels={meterLevels} active={isRecording} paused={isPaused} />
             </div>
-            <div className="meter-bars" aria-hidden="true">
-              {meterLevels.map((lvl, idx) => (
-                <span
-                  key={idx}
-                  className={`meter-bar ${isRecording ? "active" : ""}`}
-                  style={{ height: `${Math.max(15, Math.round(Math.min(1, lvl) * 100))}%` }}
-                />
-              ))}
-            </div>
-          </div>
+          )}
         </div>
       </section>
 
@@ -372,9 +367,9 @@ export const HomePage: React.FC<HomePageProps> = ({
               {t.home.recentSessions}
             </h2>
             {sessions.length > 0 && (
-              <Badge size="small" styleColor="gray-subtle" className="tabular-nums">
+              <StatusBadge size="small" tabular>
                 {sessions.length}
-              </Badge>
+              </StatusBadge>
             )}
           </div>
           {sessions.length === 0 ? (
