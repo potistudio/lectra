@@ -602,8 +602,16 @@ impl AppState {
             // Next to a Zoom track, the microphone track is the user's own voice (SPEC-01 §4).
             let has_zoom_track = chunks.iter().any(|c| c.track_id == ZOOM_TRACK_ID);
             for (index, chunk) in chunks.iter().enumerate() {
-                let audio = asr_audio_input(chunk, &session_dir, &data_dir.join("tmp"))?;
-                let mut segs = self.crispasr.transcribe(&runtime, &model, language, audio, chunk.start_ms)?;
+                let transcribe = || {
+                    let audio = asr_audio_input(chunk, &session_dir, &data_dir.join("tmp"))?;
+                    self.crispasr.transcribe(&runtime, &model, language, audio, chunk.start_ms)
+                };
+                // A failed request stops the server, so one retry runs on a fresh server and a
+                // transient hiccup does not discard every chunk transcribed so far.
+                let mut segs = transcribe().or_else(|first| {
+                    eprintln!("{}", crate::policy::redact_log_message(&format!("CrispASR chunk {index} failed, retrying: {first}")));
+                    transcribe()
+                })?;
                 if has_zoom_track && chunk.track_id == MIC_TRACK_ID {
                     for seg in &mut segs {
                         seg.speaker_kind = "self".into();

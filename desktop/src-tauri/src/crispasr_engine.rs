@@ -21,7 +21,9 @@ use uuid::Uuid;
 
 const BACKEND: &str = "cohere_v2";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// Loopback connects normally take under a millisecond, but on a busy Windows host a dropped
+/// SYN is retransmitted only after 1-3 s; 2 s turned such a hiccup into a failed job.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const LOG_TAIL_BYTES: usize = 4096;
 /// Unix only. Windows ties the server to the app with a kill-on-close job object instead.
 #[cfg(unix)]
