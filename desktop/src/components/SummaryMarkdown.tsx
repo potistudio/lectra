@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useMemo } from "react";
+import { Citation, formatMsShort } from "@lectra/schema";
 
 function normalizeHeading(text: string): string {
   return text.normalize("NFKC").replace(/:\s*$/, "").trim().toLowerCase();
@@ -35,9 +36,64 @@ export function stripLeadingDuplicateHeading(
   return lines.slice(nextIdx).join("\n");
 }
 
-function renderInline(text: string): React.ReactNode[] {
+const TIME = String.raw`\d{1,2}:\d{2}(?::\d{2})?`;
+/** `[05:13]`, `[05:13, 12:34]`, `(05:13)`, `（05:13）`, `【05:13】`. */
+const TIME_GROUP = String.raw`[\[(（【]\s*${TIME}(?:\s*[,、，]\s*${TIME})*\s*[\])）】]`;
+const LEADING_TIME_GROUP = new RegExp(String.raw`^(${TIME_GROUP})\s*(.+)$`);
+const INLINE_PATTERN = new RegExp(
+  "(\\s*`\\[seg:[^\\]`]+\\]`|\\s*" +
+    TIME_GROUP +
+    "|\\*\\*[^*]+\\*\\*|`[^`]+`|\\*[^*]+\\*)",
+  "g"
+);
+
+/** "05:13" / "1:02:03" → milliseconds. */
+export function parseTimestamp(text: string): number | null {
+  const parts = text.trim().split(":").map((p) => Number(p));
+  if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  return parts.reduce((acc, n) => acc * 60 + n, 0) * 1000;
+}
+
+/** Time references inside a bracket group, in order. */
+export function extractTimestamps(group: string): number[] {
+  return (group.match(new RegExp(TIME, "g")) ?? [])
+    .map(parseTimestamp)
+    .filter((ms): ms is number => ms !== null);
+}
+
+/** Old summaries started bullets with the time (`- [05:13] text`): show it at the end instead. */
+export function moveLeadingTimeToEnd(text: string): string {
+  const m = text.match(LEADING_TIME_GROUP);
+  return m ? `${m[2]} ${m[1]}` : text;
+}
+
+interface InlineContext {
+  onSeek?: (ms: number) => void;
+  segmentTimes: Map<string, number>;
+  seekLabel: string;
+}
+
+function TimeChip({ ms, ctx }: { ms: number; ctx: InlineContext }) {
+  const label = formatMsShort(ms);
+  if (!ctx.onSeek) {
+    return <span className="ts-chip ts-chip-inline ts-chip-static mono tabular-nums">{label}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className="ts-chip ts-chip-inline mono tabular-nums"
+      onClick={() => ctx.onSeek?.(ms)}
+      title={`${ctx.seekLabel} ${label}`}
+      aria-label={`${ctx.seekLabel} ${label}`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function renderInlineWith(text: string, ctx: InlineContext): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+  const pattern = new RegExp(INLINE_PATTERN.source, "g");
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -46,8 +102,23 @@ function renderInline(text: string): React.ReactNode[] {
     if (match.index > lastIndex) {
       nodes.push(text.slice(lastIndex, match.index));
     }
-    const token = match[0];
-    if (token.startsWith("**") && token.endsWith("**")) {
+    const token = match[0].trim();
+    if (token.startsWith("`[seg:")) {
+      // Legacy raw segment ids: show the cited time instead (or nothing if unknown).
+      const ms = ctx.segmentTimes.get(token.slice(6, -2));
+      if (ms !== undefined) {
+        nodes.push(<span key={key++} className="ts-chip-group"><TimeChip ms={ms} ctx={ctx} /></span>);
+      }
+    } else if (/^[\[(（【]/.test(token)) {
+      const times = extractTimestamps(token);
+      nodes.push(
+        <span key={key++} className="ts-chip-group">
+          {times.map((ms, i) => (
+            <TimeChip key={i} ms={ms} ctx={ctx} />
+          ))}
+        </span>
+      );
+    } else if (token.startsWith("**") && token.endsWith("**")) {
       nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     } else if (token.startsWith("`") && token.endsWith("`")) {
       nodes.push(
@@ -71,13 +142,27 @@ interface SummaryMarkdownProps {
   markdown: string;
   headerTitle: string;
   templateId: string;
+  /** Time references become small chips; clicking one seeks there. */
+  onSeek?: (ms: number) => void;
+  /** Resolves legacy `[seg:<id>]` references to their time. */
+  citations?: Citation[];
+  seekLabel?: string;
 }
 
 export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = ({
   markdown,
   headerTitle,
   templateId,
+  onSeek,
+  citations,
+  seekLabel = "",
 }) => {
+  const segmentTimes = useMemo(
+    () => new Map((citations ?? []).map((c) => [c.segment_id, c.start_ms])),
+    [citations]
+  );
+  const ctx: InlineContext = { onSeek, segmentTimes, seekLabel };
+  const renderInline = (text: string) => renderInlineWith(text, ctx);
   const displayMarkdown = stripLeadingDuplicateHeading(markdown, headerTitle, templateId);
   const lines = displayMarkdown.split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
@@ -121,7 +206,11 @@ export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = ({
     if (/^[-*•・]\s+/.test(trimmed)) {
       const items: React.ReactNode[] = [];
       while (i < lines.length && /^[-*•・]\s+/.test(lines[i].trim())) {
-        items.push(<li key={items.length}>{renderInline(lines[i].trim().replace(/^[-*•・]\s+/, ""))}</li>);
+        items.push(
+          <li key={items.length}>
+            {renderInline(moveLeadingTimeToEnd(lines[i].trim().replace(/^[-*•・]\s+/, "")))}
+          </li>
+        );
         i++;
       }
       blocks.push(

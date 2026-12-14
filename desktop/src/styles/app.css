@@ -1818,6 +1818,57 @@
     margin-top: var(--border-widths-sd-system-dimension-border-thick);
   }
 
+  /* Time references inside summary prose: quiet, trailing seek chips. */
+  .ts-chip-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sd-system-dimension-spacing-three-extra-small);
+    margin-left: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    vertical-align: baseline;
+  }
+
+  .ts-chip-inline {
+    padding: 0 var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    border-width: var(--border-widths-sd-system-dimension-border-medium);
+    border-color: var(--colors-sd-system-color-component-outline-bright);
+    background-color: transparent;
+    color: var(--colors-sd-system-color-component-on-surface-variant);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-three-extra-small);
+    font-weight: var(--font-weights-sd-reference-typography-font-weight-regular);
+    line-height: var(--line-heights-sd-reference-typography-line-height-relaxed);
+  }
+
+  .ts-chip-inline:hover {
+    color: var(--colors-sd-system-color-impression-primary);
+  }
+
+  .ts-chip-static {
+    cursor: default;
+  }
+
+  .summary-evidence-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    align-self: flex-start;
+    padding: var(--spacing-sd-system-dimension-spacing-three-extra-small) var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    border: none;
+    border-radius: var(--radii-sd-system-dimension-radius-small);
+    background: transparent;
+    color: var(--colors-sd-system-color-component-on-surface-variant);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-two-extra-small);
+    cursor: pointer;
+  }
+
+  .summary-evidence-toggle:hover {
+    color: var(--colors-sd-system-color-impression-primary);
+    background-color: var(--lectra-selection);
+  }
+
+  .summary-evidence-row {
+    flex-wrap: wrap;
+  }
+
   .transcript-row-body {
     min-width: 0;
     display: flex;

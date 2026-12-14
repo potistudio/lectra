@@ -244,6 +244,8 @@ const dict = {
       noSummaryTitle: "まだ要約がありません",
       noSummaryDesc: "テンプレートを選んで「要約を生成」を押してください。",
       citationsLabel: "根拠",
+      evidenceToggle: "根拠の発言 {count} 件",
+      playFrom: "この時刻から再生",
       customPromptLabel: "カスタム指示",
       customPromptPlaceholder: "例：試験に出そうなポイントと定義を箇条書きでまとめてください",
       summaryTemplates: {
@@ -742,6 +744,8 @@ const dict = {
       noSummaryTitle: "No summaries yet",
       noSummaryDesc: "Pick a template and click \"Generate Summary\".",
       citationsLabel: "Sources",
+      evidenceToggle: "{count} supporting utterances",
+      playFrom: "Play from",
       customPromptLabel: "Custom prompt",
       customPromptPlaceholder: "e.g. Summarize key exam concepts and definitions as bullet points",
       summaryTemplates: {

@@ -114,6 +114,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   const [templateId, setTemplateId] = useState("講義要約");
   const [customPrompt, setCustomPrompt] = useState("");
   const [pendingSummaryDelete, setPendingSummaryDelete] = useState<Summary | null>(null);
+  const [expandedEvidence, setExpandedEvidence] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
   const [transcriptQuery, setTranscriptQuery] = useState("");
@@ -1016,24 +1017,49 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                     markdown={sum.markdown}
                     headerTitle={headerLabel}
                     templateId={sum.template_id}
+                    citations={sum.citations}
+                    seekLabel={t.detail.playFrom}
+                    onSeek={(ms) => {
+                      setTab("transcript");
+                      seekTo(ms);
+                    }}
                   />
                   {sum.citations.length > 0 && (
-                    <div className="row">
-                      <span className="muted">{t.detail.citationsLabel}:</span>
-                      {sum.citations.map((c) => (
-                        <button
-                          key={c.segment_id}
-                          type="button"
-                          className="ts-chip mono tabular-nums"
-                          onClick={() => {
-                            setTab("transcript");
-                            seekTo(c.start_ms);
-                          }}
-                        >
-                          <SymIcon name="play" size="xs" />
-                          {formatMsShort(c.start_ms)}
-                        </button>
-                      ))}
+                    <div className="stack-xs">
+                      <button
+                        type="button"
+                        className="summary-evidence-toggle"
+                        aria-expanded={expandedEvidence === sum.summary_id}
+                        onClick={() =>
+                          setExpandedEvidence((id) => (id === sum.summary_id ? null : sum.summary_id))
+                        }
+                      >
+                        <SymIcon
+                          name={expandedEvidence === sum.summary_id ? "chevron-up" : "chevron-down"}
+                          size="xs"
+                        />
+                        <span className="tabular-nums">
+                          {t.detail.evidenceToggle.replace("{count}", String(sum.citations.length))}
+                        </span>
+                      </button>
+                      {expandedEvidence === sum.summary_id && (
+                        <div className="row summary-evidence-row panel-transition">
+                          {sum.citations.map((c) => (
+                            <button
+                              key={c.segment_id}
+                              type="button"
+                              className="ts-chip ts-chip-compact mono tabular-nums"
+                              onClick={() => {
+                                setTab("transcript");
+                                seekTo(c.start_ms);
+                              }}
+                            >
+                              <SymIcon name="play" size="xs" />
+                              {formatMsShort(c.start_ms)}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </article>
