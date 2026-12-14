@@ -195,6 +195,7 @@ pub fn run() {
             commands::transcribe_session,
             commands::list_summaries,
             commands::create_local_summary,
+            commands::delete_summary,
             commands::get_ollama_status,
             commands::get_ollama_setup_status,
             commands::start_ollama_setup,

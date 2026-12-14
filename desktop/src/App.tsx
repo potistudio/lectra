@@ -1196,6 +1196,16 @@ export const App: React.FC = () => {
                   showError(err);
                 }
               }}
+              onDeleteSummary={async (summaryId) => {
+                if (!selectedSession) return;
+                try {
+                  await desktopApi.deleteSummary(selectedSession.session_id, summaryId);
+                  await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
+                  showToast(t.detail.summaryDeleted);
+                } catch (err) {
+                  showError(err);
+                }
+              }}
               onGenerateSummary={async (templateId, customPrompt) => {
                 if (!selectedSession) return;
                 setGeneratingSummary(true);

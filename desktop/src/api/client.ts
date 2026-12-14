@@ -1253,6 +1253,15 @@ export const desktopApi = {
     return [...(demoSummaries[sessionId] ?? [])];
   },
 
+  /** Delete a derived summary. Transcripts and audio are never affected. */
+  async deleteSummary(sessionId: string, summaryId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke<void>("delete_summary", { sessionId, summaryId });
+      return;
+    }
+    demoSummaries[sessionId] = (demoSummaries[sessionId] ?? []).filter((s) => s.summary_id !== summaryId);
+  },
+
   async generateLocalSummary(
     sessionId: string,
     templateId: string,

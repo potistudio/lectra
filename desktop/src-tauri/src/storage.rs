@@ -918,6 +918,24 @@ impl LocalStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(StorageError::from)
     }
 
+    /// Delete one summary (derived data). Transcript revisions and audio are never touched
+    /// (Verbatim First): only the `summaries` row and its JSON copy are removed.
+    pub fn delete_summary(&self, session_id: &str, summary_id: &str) -> StorageResult<()> {
+        let removed = self.conn.execute(
+            "DELETE FROM summaries WHERE summary_id = ?1 AND session_id = ?2",
+            params![summary_id, session_id],
+        )?;
+        if removed == 0 {
+            return Err(StorageError::NotFound(format!("summary {}", summary_id)));
+        }
+        let path = self.session_dir(session_id).join("summaries").join(format!("{}.json", summary_id));
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Fulltext search combining FTS5 trigram and short-query LIKE fallback (Japanese 1-2 char terms).
     pub fn search_fulltext(&self, query: &str, limit: usize) -> StorageResult<Vec<SearchHit>> {
         let trimmed = query.trim();

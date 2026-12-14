@@ -1356,6 +1356,12 @@ pub async fn list_summaries(app: AppHandle, session_id: String) -> Result<Vec<Su
     blocking(app, move |s| lock(&s.store).list_summaries(&session_id).map_err(err)).await
 }
 
+/// Delete a summary (derived data only; transcripts and audio stay untouched).
+#[tauri::command]
+pub async fn delete_summary(app: AppHandle, session_id: String, summary_id: String) -> Result<(), String> {
+    blocking(app, move |s| lock(&s.store).delete_summary(&session_id, &summary_id).map_err(err)).await
+}
+
 #[tauri::command]
 pub async fn create_local_summary(
     app: AppHandle,

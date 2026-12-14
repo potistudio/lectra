@@ -169,6 +169,19 @@ fn offline_90_minute_chunked_session_lifecycle() {
     }
     assert_eq!(lock_store(&state).list_summaries(&sid).unwrap().len(), 1);
 
+    // Summaries are derived data: deleting one leaves the verbatim revision intact.
+    {
+        let store = lock_store(&state);
+        let extra = state_summary_copy(&summary.summary);
+        store.save_summary(&extra).unwrap();
+        assert!(store.delete_summary("other-session", &extra.summary_id).is_err());
+        store.delete_summary(&sid, &extra.summary_id).unwrap();
+        assert!(store.delete_summary(&sid, &extra.summary_id).is_err());
+        assert!(!store.session_dir(&sid).join("summaries").join(format!("{}.json", extra.summary_id)).exists());
+        assert_eq!(store.list_summaries(&sid).unwrap().len(), 1);
+        assert_eq!(store.get_transcript_revision(&revision.revision_id).unwrap().segments.len(), revision.segments.len());
+    }
+
     // Search (trigram + short-term fallback) with time positions.
     {
         let store = lock_store(&state);
@@ -1110,4 +1123,8 @@ fn worker_timeout_kills_the_whole_process_group() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(gone, "grandchild {} survived the worker timeout", pid);
+}
+
+fn state_summary_copy(s: &crate::models::Summary) -> crate::models::Summary {
+    crate::models::Summary { summary_id: uuid::Uuid::new_v4().to_string(), ..s.clone() }
 }

@@ -17,6 +17,7 @@ import type { SessionAudio } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { HighlightText } from "../components/HighlightText";
 import {
+  ConfirmDialog,
   EmptyState,
   SerendieSelect,
   StatusBadge,
@@ -62,6 +63,7 @@ interface SessionDetailPageProps {
   onSaveDerivedEdit: (parentRevId: string, segmentId: string, text: string) => void;
   onRestoreRevision: (revisionId: string) => void;
   onGenerateSummary: (templateId: string, customPrompt?: string) => void;
+  onDeleteSummary: (summaryId: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -96,6 +98,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   onSaveDerivedEdit,
   onRestoreRevision,
   onGenerateSummary,
+  onDeleteSummary,
   onNotify,
 }) => {
   const t = getMessages(locale);
@@ -110,6 +113,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   const [draftText, setDraftText] = useState("");
   const [templateId, setTemplateId] = useState("講義要約");
   const [customPrompt, setCustomPrompt] = useState("");
+  const [pendingSummaryDelete, setPendingSummaryDelete] = useState<Summary | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
   const [transcriptQuery, setTranscriptQuery] = useState("");
@@ -996,6 +1000,16 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                         title={t.detail.copySummary}
                         aria-label={t.detail.copySummary}
                       />
+                      <IconButton
+                        shape="rectangle"
+                        styleType="ghost"
+                        size="small"
+                        className="sd-icon-btn-compact"
+                        icon={<SymIcon name="trash" size="xs" />}
+                        onClick={() => setPendingSummaryDelete(sum)}
+                        title={t.detail.deleteSummary}
+                        aria-label={t.detail.deleteSummary}
+                      />
                     </div>
                   </div>
                   <SummaryMarkdown
@@ -1028,6 +1042,26 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           )}
         </section>
       )}
+
+      <ConfirmDialog
+        isOpen={pendingSummaryDelete !== null}
+        title={t.detail.deleteSummaryTitle}
+        description={
+          pendingSummaryDelete
+            ? t.detail.deleteSummaryConfirm.replace(
+                "{title}",
+                resolveTemplateLabel(pendingSummaryDelete.template_id)
+              )
+            : ""
+        }
+        confirmLabel={t.detail.deleteSummaryAction}
+        cancelLabel={t.detail.cancel}
+        danger
+        onConfirm={() => {
+          if (pendingSummaryDelete) onDeleteSummary(pendingSummaryDelete.summary_id);
+        }}
+        onClose={() => setPendingSummaryDelete(null)}
+      />
     </div>
   );
 };
