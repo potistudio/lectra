@@ -1271,7 +1271,6 @@ export const App: React.FC = () => {
             <ChatPage
               locale={locale}
               courses={courses}
-              sessions={sessions}
               onOpenSession={handleOpenSession}
             />
           )}

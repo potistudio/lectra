@@ -97,6 +97,25 @@ export async function onChatProgress(
   );
 }
 
+export interface ChatCitation {
+  session_id: string;
+  title: string;
+  segment_id: string | null;
+  start_ms: number;
+}
+
+export interface ChatAnswer {
+  answer: string;
+  citations: ChatCitation[];
+  provider: string;
+  model_id: string | null;
+  /** No LLM answered: `answer` lists the relevant passages verbatim. */
+  fallback: boolean;
+  /** `no_passages` | `cloud_not_allowed` | engine error text. */
+  fallback_reason: string | null;
+  withheld_sessions: number;
+}
+
 export const EXPORT_PRESETS: ExportPreset[] = [
   {
     id: "notebooklm",
@@ -1363,6 +1382,46 @@ export const desktopApi = {
       }
     }
     return hits;
+  },
+
+  /**
+   * Ask a question about the recorded lectures (RAG). The question is split into search terms,
+   * relevant utterances are collected and answered by the configured LLM (local Ollama, or the
+   * cloud API only for sessions that allow it). Without an LLM the passages are returned as an
+   * explicit fallback.
+   */
+  async askLectures(
+    requestId: string,
+    question: string,
+    courseId: string | null,
+    provider: "local" | "cloud"
+  ): Promise<ChatAnswer> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<ChatAnswer>("ask_lectures", { requestId, question, courseId, provider });
+    }
+    // Browser demo: no LLM. Search each content term and show the passages honestly.
+    const terms = (question.toLowerCase().match(/[\u4e00-\u9fff々〆]{2,}|[\u30a0-\u30ffー]{2,}|[a-z0-9]{2,}/g) ?? []);
+    const seen = new Set<string>();
+    const hits: SearchHit[] = [];
+    for (const term of terms) {
+      for (const hit of await desktopApi.searchFulltext(term)) {
+        const session = demoSessions.find((s) => s.session_id === hit.session_id);
+        if (courseId && session?.course_id !== courseId) continue;
+        if (seen.has(hit.segment_id)) continue;
+        seen.add(hit.segment_id);
+        hits.push(hit);
+      }
+    }
+    const top = hits.slice(0, 6);
+    return {
+      answer: top.map((h) => `- **${h.title}**: ${h.excerpt}`).join("\n"),
+      citations: top.map((h) => ({ session_id: h.session_id, title: h.title, segment_id: h.segment_id, start_ms: h.start_ms })),
+      provider: "local-search",
+      model_id: null,
+      fallback: true,
+      fallback_reason: top.length ? "browser demo" : "no_passages",
+      withheld_sessions: 0,
+    };
   },
 
   async listJobs(): Promise<Job[]> {

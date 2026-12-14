@@ -732,39 +732,51 @@ impl AppState {
     fn summary_target(&self, settings: &AppSettings, policy: &SessionPolicy) -> Result<SummaryTarget, String> {
         match settings.summary_engine.as_str() {
             "cloud" => {
-                let provider = settings
-                    .cloud_provider
-                    .clone()
-                    .ok_or_else(|| "クラウド API のプロバイダが設定されていません".to_string())?;
-                let model = settings
-                    .cloud_model_id
-                    .clone()
-                    .filter(|m| !m.trim().is_empty())
-                    .ok_or_else(|| "クラウド API のモデル ID が設定されていません".to_string())?;
+                if settings.cloud_provider.is_none() {
+                    return Err("クラウド API のプロバイダが設定されていません".to_string());
+                }
                 crate::policy::assert_allowed(policy, crate::policy::PolicyAction::CloudAi).map_err(|_| {
                     "このセッションはクラウド AI への送信が許可されていません。設定でローカル要約エンジンを選択してください。".to_string()
                 })?;
-                let key = crate::secrets::get_api_key(&provider)?
-                    .ok_or_else(|| format!("{provider} の API キーが登録されていません（設定 → 要約）"))?;
-                Ok(SummaryTarget { provider, model_id: Some(model), ollama_url: None, api_key: Some(key) })
+                self.cloud_target(settings)
             }
-            "ollama" => {
-                let tag = self
-                    .models
-                    .list()
-                    .into_iter()
-                    .find(|m| m.model_id == settings.llm_model_id)
-                    .and_then(|m| m.ollama_tag)
-                    .unwrap_or_else(|| settings.llm_model_id.clone());
-                Ok(SummaryTarget {
-                    provider: "ollama".into(),
-                    model_id: Some(tag),
-                    ollama_url: Some(self.models.ollama_base_url()),
-                    api_key: None,
-                })
-            }
+            "ollama" => Ok(self.ollama_target(settings)),
             _ => Ok(SummaryTarget::extractive()),
         }
+    }
+
+    /// The configured local Ollama model (loopback only).
+    pub(crate) fn ollama_target(&self, settings: &AppSettings) -> SummaryTarget {
+        let tag = self
+            .models
+            .list()
+            .into_iter()
+            .find(|m| m.model_id == settings.llm_model_id)
+            .and_then(|m| m.ollama_tag)
+            .unwrap_or_else(|| settings.llm_model_id.clone());
+        SummaryTarget {
+            provider: "ollama".into(),
+            model_id: Some(tag),
+            ollama_url: Some(self.models.ollama_base_url()),
+            api_key: None,
+        }
+    }
+
+    /// The configured cloud API. Callers MUST check the session policy first (Default Deny):
+    /// this reads the API key.
+    pub(crate) fn cloud_target(&self, settings: &AppSettings) -> Result<SummaryTarget, String> {
+        let provider = settings
+            .cloud_provider
+            .clone()
+            .ok_or_else(|| "クラウド API のプロバイダが設定されていません".to_string())?;
+        let model = settings
+            .cloud_model_id
+            .clone()
+            .filter(|m| !m.trim().is_empty())
+            .ok_or_else(|| "クラウド API のモデル ID が設定されていません".to_string())?;
+        let key = crate::secrets::get_api_key(&provider)?
+            .ok_or_else(|| format!("{provider} の API キーが登録されていません（設定 → 要約）"))?;
+        Ok(SummaryTarget { provider, model_id: Some(model), ollama_url: None, api_key: Some(key) })
     }
 
     /// Summarize the current revision with the engine chosen in settings. When the LLM (Ollama /

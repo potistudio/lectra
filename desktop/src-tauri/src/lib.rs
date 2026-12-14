@@ -3,6 +3,7 @@ mod crispasr_engine;
 pub mod audio_capture;
 pub mod audio_import;
 pub mod auto_process;
+pub mod chat;
 pub mod commands;
 pub mod exporter;
 pub mod local_summary;
@@ -205,6 +206,7 @@ pub fn run() {
             commands::set_cloud_api_key,
             commands::delete_cloud_api_key,
             commands::search_fulltext,
+            chat::ask_lectures,
             commands::list_jobs,
             commands::enqueue_local_job,
             commands::preview_export,

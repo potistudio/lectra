@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Course, SearchHit, SessionMetadata, formatMsShort } from "@lectra/schema";
+import { Course, formatMsShort } from "@lectra/schema";
 import { Banner, Button, Divider, TextField } from "@serendie/ui";
-import { desktopApi } from "../api/client";
+import { ChatCitation, GenerationProgress, desktopApi, onChatProgress } from "../api/client";
+import { GenerationProgressCard } from "../components/GenerationProgressCard";
 import { Locale, getMessages } from "../i18n";
 import { SerendieSelect, SymIcon } from "../components/SerendieControls";
 import { SummaryMarkdown } from "../components/SummaryMarkdown";
@@ -10,21 +11,21 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  citations?: SearchHit[];
-  policyNote?: string;
+  citations?: ChatCitation[];
+  /** Shown above the answer (fallback / policy explanation). */
+  note?: { type: "warning" | "information"; text: string };
+  modelLabel?: string;
 }
 
 interface ChatPageProps {
   locale: Locale;
   courses: Course[];
-  sessions: SessionMetadata[];
   onOpenSession: (sessionId: string, seekMs?: number) => void;
 }
 
 export const ChatPage: React.FC<ChatPageProps> = ({
   locale,
   courses,
-  sessions,
   onOpenSession,
 }) => {
   const t = getMessages(locale);
@@ -33,11 +34,28 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [progress, setProgress] = useState<GenerationProgress | null>(null);
+  const pendingRequest = useRef<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length]);
+  }, [messages.length, sending]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void onChatProgress((requestId, data) => {
+      if (pendingRequest.current === requestId) setProgress(data);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   const courseOptions = useMemo(
     () => [
@@ -64,38 +82,57 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: "user", content: q };
     setMessages((prev) => [...prev, userMsg]);
 
+    const requestId = crypto.randomUUID();
+    pendingRequest.current = requestId;
+    setProgress(null);
     try {
-      const scopedSessionIds = new Set(
-        sessions
-          .filter((s) => courseFilter === "all" || s.course_id === courseFilter)
-          .map((s) => s.session_id)
+      const out = await desktopApi.askLectures(
+        requestId,
+        q,
+        courseFilter === "all" ? null : courseFilter,
+        provider
       );
-
-      const rawHits = await desktopApi.searchFulltext(q);
-      const hits = rawHits.filter((h) => scopedSessionIds.has(h.session_id));
-
-      const cloudDenied =
-        provider === "cloud" &&
-        !sessions.some((s) => scopedSessionIds.has(s.session_id) && s.policy.cloud_ai_allowed);
-
-      const answerContent =
-        hits.length > 0
-          ? `${t.chat.hitsHeader.replace("{count}", String(hits.length))}\n\n` +
-            hits
-              .slice(0, 4)
-              .map((h) => `- **${h.title}** \`${formatMsShort(h.start_ms)}\`: ${h.excerpt}`)
-              .join("\n")
-          : t.chat.noMatch;
-
+      let note: ChatMessage["note"];
+      let content = out.answer;
+      if (out.fallback) {
+        if (out.fallback_reason === "no_passages") {
+          content = t.chat.noMatch;
+        } else if (out.fallback_reason === "cloud_not_allowed") {
+          note = { type: "warning", text: t.chat.cloudBlocked };
+          content = t.chat.cloudNothingSent;
+        } else {
+          note = {
+            type: "warning",
+            text: t.chat.fallbackNote.replace("{reason}", out.fallback_reason ?? ""),
+          };
+        }
+      } else if (out.withheld_sessions > 0) {
+        note = {
+          type: "information",
+          text: t.chat.withheldNote.replace("{count}", String(out.withheld_sessions)),
+        };
+      }
       const assistantMsg: ChatMessage = {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: answerContent,
-        citations: hits.slice(0, 4),
-        policyNote: cloudDenied ? t.chat.cloudBlocked : undefined,
+        content,
+        citations: out.citations,
+        note,
+        modelLabel: out.fallback ? t.chat.searchOnlyLabel : [out.provider, out.model_id].filter(Boolean).join(" · "),
       };
       setMessages((prev) => [...prev, assistantMsg]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content: "",
+          note: { type: "warning", text: t.chat.failed.replace("{reason}", String(err)) },
+        },
+      ]);
     } finally {
+      pendingRequest.current = null;
       setSending(false);
     }
   };
@@ -177,26 +214,21 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                   {m.role === "assistant" && (
                     <SymIcon name="sparkles" size="xs" className="sd-icon-primary" />
                   )}
-                  <span>{m.role === "user" ? (locale === "ja" ? "あなた" : "You") : "Lectra RAG"}</span>
+                  <span>{m.role === "user" ? t.chat.you : "Lectra RAG"}</span>
+                  {m.modelLabel && <span className="muted mono">{m.modelLabel}</span>}
                 </div>
-                {m.policyNote && (
-                  <Banner
-                    type="warning"
-                    title={locale === "ja" ? "ポリシー制限" : "Policy Restricted"}
-                    description={m.policyNote}
-                  />
-                )}
+                {m.note && <Banner type={m.note.type} title={t.chat.noteTitle} description={m.note.text} />}
                 {m.role === "assistant" ? (
-                  <SummaryMarkdown markdown={m.content} headerTitle="" templateId="" />
+                  m.content && <SummaryMarkdown markdown={m.content} headerTitle="" templateId="" />
                 ) : (
                   <div className="chat-body">{m.content}</div>
                 )}
                 {m.citations && m.citations.length > 0 && (
                   <div className="row">
                     <span className="muted">{t.chat.citationsLabel}:</span>
-                    {m.citations.map((c) => (
+                    {m.citations.map((c, i) => (
                       <button
-                        key={c.segment_id}
+                        key={`${c.session_id}-${c.segment_id ?? i}`}
                         type="button"
                         className="ts-chip ts-chip-compact mono tabular-nums"
                         onClick={() => onOpenSession(c.session_id, c.start_ms)}
@@ -209,6 +241,15 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                 )}
               </div>
             ))
+          )}
+          {sending && (
+            <div className="chat-bubble chat-bubble-assistant stack-xs">
+              <div className="row section-label">
+                <SymIcon name="sparkles" size="xs" className="sd-icon-primary" />
+                <span>Lectra RAG</span>
+              </div>
+              <GenerationProgressCard locale={locale} progress={progress} />
+            </div>
           )}
           <div ref={scrollEndRef} />
         </div>
