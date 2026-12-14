@@ -10,15 +10,12 @@ const ZOOM_STEPS = [1, 4, 16, 64] as const;
 /**
  * Decode compressed audio (MP3/M4A/FLAC/etc.) into dense real amplitude peaks up to 32768 points.
  */
-export async function decodeWaveformPeaks(dataUrl: string): Promise<number[]> {
-  const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
+export async function decodeWaveformPeaks(src: string): Promise<number[]> {
+  const response = await fetch(src);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const buffer = await response.arrayBuffer();
   const decoder = new OfflineAudioContext(1, 1, 16_000);
-  const audio = await decoder.decodeAudioData(bytes.buffer);
+  const audio = await decoder.decodeAudioData(buffer);
   const count = Math.min(MAX_WAVEFORM_PEAKS, Math.max(1, audio.length));
   const peaks = new Array<number>(count).fill(0);
   for (let channel = 0; channel < audio.numberOfChannels; channel++) {

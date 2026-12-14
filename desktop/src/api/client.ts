@@ -401,7 +401,8 @@ export interface TranscribeResult {
 export const EMPTY_METER_LEVELS = Array<number>(128).fill(0);
 
 export interface SessionAudio {
-  dataUrl: string;
+  /** Streamed playback URL (`lectra-audio` URI scheme, byte ranges). */
+  src: string;
   waveformPeaks: number[] | null;
 }
 
@@ -1150,19 +1151,24 @@ export const desktopApi = {
     return session;
   },
 
+  /**
+   * Prepare (assemble once, cached on disk) the session's playback audio and return a streamed
+   * URL. The bytes are never sent through IPC, so a 90-minute lecture opens instantly.
+   */
   async readSessionAudio(sessionId: string): Promise<SessionAudio | null> {
     if (!isTauriRuntime()) return null;
     const audio = await tauriInvoke<{
       mime_type: string;
-      base64: string;
+      bytes: number;
+      version: string;
       waveform_peaks: number[] | null;
-    }>("read_session_audio", { sessionId });
-    return audio.base64
-      ? {
-          dataUrl: `data:${audio.mime_type};base64,${audio.base64}`,
-          waveformPeaks: audio.waveform_peaks,
-        }
-      : null;
+    }>("prepare_session_audio", { sessionId });
+    if (!audio.bytes) return null;
+    const { convertFileSrc } = await import("@tauri-apps/api/core");
+    return {
+      src: `${convertFileSrc(sessionId, "lectra-audio")}?v=${encodeURIComponent(audio.version)}`,
+      waveformPeaks: audio.waveform_peaks,
+    };
   },
 
   async transcribeSession(sessionId: string, modelId?: string): Promise<TranscribeResult> {

@@ -89,6 +89,7 @@ export const App: React.FC = () => {
   const [revisions, setRevisions] = useState<TranscriptRevision[]>([]);
   const [summaries, setSummaries] = useState<Summary[]>([]);
   const [sessionAudio, setSessionAudio] = useState<SessionAudio | null>(null);
+  const [audioLoading, setAudioLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [generatingSummary, setGeneratingSummary] = useState(false);
@@ -139,6 +140,7 @@ export const App: React.FC = () => {
   const contentScrollRef = useRef<HTMLElement | null>(null);
   const selectedSessionIdRef = useRef<string | null>(null);
   const sessionAudioId = useRef<string | null>(null);
+  const audioReqId = useRef(0);
   const runtimePollTimer = useRef<number | null>(null);
   const autoSelectedOnboardingProfile = useRef(false);
   const t = getMessages(locale);
@@ -424,7 +426,9 @@ export const App: React.FC = () => {
         setRevisions([]);
         setSummaries([]);
         sessionAudioId.current = null;
+        audioReqId.current++;
         setSessionAudio(null);
+        setAudioLoading(false);
         setDetailLoading(false);
         return;
       }
@@ -435,20 +439,29 @@ export const App: React.FC = () => {
         sessionAudioId.current = null;
         setSessionAudio(null);
       }
-      const needAudio = sessionAudioId.current !== sessionId;
+      // Audio is prepared independently: the transcript and summaries never wait for it.
+      if (sessionAudioId.current !== sessionId) {
+        sessionAudioId.current = sessionId;
+        const audioReq = ++audioReqId.current;
+        setAudioLoading(true);
+        void desktopApi
+          .readSessionAudio(sessionId)
+          .catch(() => null)
+          .then((audio) => {
+            if (audioReqId.current !== audioReq) return;
+            if (!audio) sessionAudioId.current = null;
+            setSessionAudio(audio);
+            setAudioLoading(false);
+          });
+      }
       try {
-        const [revs, sums, audio] = await Promise.all([
+        const [revs, sums] = await Promise.all([
           desktopApi.getRevisions(sessionId),
           desktopApi.listSummaries(sessionId),
-          needAudio ? desktopApi.readSessionAudio(sessionId).catch(() => null) : Promise.resolve(undefined),
         ]);
         if (detailReqId.current !== reqId) return;
         setRevisions(revs);
         setSummaries(sums);
-        if (audio !== undefined) {
-          sessionAudioId.current = audio ? sessionId : null;
-          setSessionAudio(audio);
-        }
       } catch (err) {
         if (detailReqId.current === reqId) showError(err);
       } finally {
@@ -1121,6 +1134,7 @@ export const App: React.FC = () => {
               revisions={revisions}
               summaries={summaries}
               sessionAudio={sessionAudio}
+              audioLoading={audioLoading}
               loading={detailLoading}
               transcribing={transcribing}
               generatingSummary={generatingSummary}

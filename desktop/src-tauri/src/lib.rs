@@ -154,6 +154,14 @@ pub fn run() {
                 .spawn(move || zoom_auto::run_loop(handle))?;
             Ok(())
         })
+        .register_asynchronous_uri_scheme_protocol("lectra-audio", |ctx, request, responder| {
+            let handle = ctx.app_handle().clone();
+            // File IO off the WebView thread; ranges are capped so each response stays small.
+            tauri::async_runtime::spawn_blocking(move || {
+                let state = handle.state::<AppState>();
+                responder.respond(commands::serve_playback(&state, &request));
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             commands::list_sessions,
             commands::list_courses,
@@ -170,6 +178,7 @@ pub fn run() {
             live_recording::ask_live_recording,
             commands::read_session_audio_wav,
             commands::read_session_audio,
+            commands::prepare_session_audio,
             commands::pick_audio_file,
             commands::pick_folder,
             commands::get_storage_locations,

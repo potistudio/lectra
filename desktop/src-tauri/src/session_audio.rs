@@ -9,7 +9,10 @@
 
 use crate::audio_capture::{encode_wav_pcm16, parse_pcm_wav};
 use crate::models::AudioChunk;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use thiserror::Error;
@@ -245,6 +248,165 @@ pub(crate) fn convert_with_afconvert(src: &Path, tmp_dir: &Path) -> Option<Vec<u
     bytes.filter(|b| parse_pcm_wav(b).is_some() && (b.len() as u64) <= MAX_PLAYBACK_BYTES)
 }
 
+/// Playable audio on disk, served to the WebView by the `lectra-audio` URI scheme (byte ranges)
+/// instead of being base64-encoded through IPC. Long lectures (90 min ≈ 170 MB of PCM) used to
+/// block the session screen for many seconds; the file is now assembled once, cached, and
+/// streamed on demand.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PreparedAudio {
+    #[serde(skip)]
+    pub path: PathBuf,
+    pub mime_type: String,
+    pub bytes: u64,
+    pub duration_ms: Option<i64>,
+    pub converted: bool,
+    /// Cache key of the chunk set: changes whenever the stored audio changes.
+    pub version: String,
+    pub waveform_peaks: Option<Vec<f32>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CacheMeta {
+    file: String,
+    mime_type: String,
+    bytes: u64,
+    duration_ms: Option<i64>,
+    converted: bool,
+    waveform_peaks: Option<Vec<f32>>,
+}
+
+/// Stable fingerprint of the stored chunks (ids, hashes, sizes, timeline).
+pub fn chunks_fingerprint(chunks: &[AudioChunk]) -> String {
+    let mut ordered: Vec<&AudioChunk> = chunks.iter().collect();
+    ordered.sort_by(|a, b| (a.start_ms, a.end_ms, &a.chunk_id).cmp(&(b.start_ms, b.end_ms, &b.chunk_id)));
+    let mut h = Sha256::new();
+    for c in ordered {
+        h.update(format!(
+            "{}|{}|{}|{}|{}|{}|{}\n",
+            c.chunk_id, c.track_id, c.start_ms, c.end_ms, c.bytes, c.sha256, c.relative_path
+        ));
+    }
+    h.finalize().iter().take(12).map(|b| format!("{:02x}", b)).collect()
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+/// Return the cached playback file for `chunks`, assembling it on the first request.
+/// `cache_dir` is the per-session cache folder (derived data; safe to delete at any time).
+/// The original chunks are only read, never modified.
+pub fn prepare_playback(
+    chunks: &[AudioChunk],
+    session_dir: &Path,
+    cache_dir: &Path,
+    tmp_dir: &Path,
+) -> Result<PreparedAudio, SessionAudioError> {
+    if chunks.is_empty() {
+        return Err(SessionAudioError::NoAudio);
+    }
+    let version = chunks_fingerprint(chunks);
+    let meta_path = cache_dir.join(format!("{version}.json"));
+    if let Some(hit) = fs::read(&meta_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<CacheMeta>(&b).ok())
+    {
+        let path = if hit.file.is_empty() {
+            // Served straight from the original (compressed import): no copy was made.
+            chunk_file(session_dir, &chunks[0])?
+        } else {
+            cache_dir.join(&hit.file)
+        };
+        if fs::metadata(&path).map(|m| m.len() == hit.bytes).unwrap_or(false) {
+            return Ok(PreparedAudio {
+                path,
+                mime_type: hit.mime_type,
+                bytes: hit.bytes,
+                duration_ms: hit.duration_ms,
+                converted: hit.converted,
+                version,
+                waveform_peaks: hit.waveform_peaks,
+            });
+        }
+    }
+
+    let audio = assemble(chunks, session_dir, tmp_dir)?;
+    let peaks = audio.waveform_peaks();
+    let is_original_import = !audio.converted && chunks.len() == 1 && parse_pcm_wav(&audio.bytes).is_none();
+    // Fresh cache: older versions of this session's playback file are no longer valid.
+    if cache_dir.is_dir() {
+        for entry in fs::read_dir(cache_dir)?.flatten() {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    fs::create_dir_all(cache_dir)?;
+    let (path, file) = if is_original_import {
+        (chunk_file(session_dir, &chunks[0])?, String::new())
+    } else {
+        let name = format!("{version}.wav");
+        let path = cache_dir.join(&name);
+        write_atomic(&path, &audio.bytes)?;
+        (path, name)
+    };
+    let meta = CacheMeta {
+        file,
+        mime_type: audio.mime_type.clone(),
+        bytes: audio.bytes.len() as u64,
+        duration_ms: audio.duration_ms,
+        converted: audio.converted,
+        waveform_peaks: peaks.clone(),
+    };
+    write_atomic(&meta_path, &serde_json::to_vec(&meta).map_err(|e| SessionAudioError::Unsupported(e.to_string()))?)?;
+    Ok(PreparedAudio {
+        path,
+        mime_type: audio.mime_type,
+        bytes: audio.bytes.len() as u64,
+        duration_ms: audio.duration_ms,
+        converted: audio.converted,
+        version,
+        waveform_peaks: peaks,
+    })
+}
+
+/// Largest body returned for one open-ended range request (the media element asks again).
+pub const MAX_RANGE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Parse a single `Range: bytes=a-b` header against a file of `len` bytes. Returns the
+/// inclusive byte range to send, `None` for an unsatisfiable range.
+pub fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = header.trim().strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (a, b) = first.split_once('-')?;
+    if len == 0 {
+        return None;
+    }
+    let (start, end) = if a.is_empty() {
+        let suffix: u64 = b.parse().ok()?;
+        (len.saturating_sub(suffix.max(1)), len - 1)
+    } else {
+        let start: u64 = a.parse().ok()?;
+        let end = if b.is_empty() { len - 1 } else { b.parse::<u64>().ok()?.min(len - 1) };
+        (start, end)
+    };
+    if start > end || start >= len {
+        return None;
+    }
+    Some((start, end.min(start + MAX_RANGE_BYTES - 1)))
+}
+
+/// Read `[start, end]` (inclusive) of a file.
+pub fn read_range(path: &Path, start: u64, end: u64) -> std::io::Result<Vec<u8>> {
+    let mut f = fs::File::open(path)?;
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = Vec::with_capacity((end - start + 1) as usize);
+    f.take(end - start + 1).read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,5 +482,65 @@ mod tests {
         let p = parse_pcm_wav(&out.bytes).unwrap();
         let s: Vec<i16> = p.data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
         assert_eq!((s[0], s[7_999], s[8_000], s[15_999]), (1500, 1500, 1000, 1000));
+    }
+
+    #[test]
+    fn playback_is_cached_on_disk_and_reassembled_when_chunks_change() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("audio/mic")).unwrap();
+        let a = encode_wav_pcm16(&vec![1000i16; 16_000], 16_000, 1);
+        fs::write(dir.path().join("audio/mic/a.wav"), &a).unwrap();
+        let cache = dir.path().join("cache");
+        let chunks = vec![chunk(0, 1_000, "audio/mic/a.wav", a.len() as i64)];
+        let first = prepare_playback(&chunks, dir.path(), &cache, &dir.path().join("tmp")).unwrap();
+        assert!(first.path.starts_with(&cache));
+        assert_eq!(fs::metadata(&first.path).unwrap().len(), first.bytes);
+        assert!(first.waveform_peaks.is_some());
+        // Second call is a cache hit (same version, same file) even if the source is gone.
+        fs::remove_file(dir.path().join("audio/mic/a.wav")).unwrap();
+        let again = prepare_playback(&chunks, dir.path(), &cache, &dir.path().join("tmp")).unwrap();
+        assert_eq!(again, first);
+        // New chunk set → new version, old cache files removed.
+        fs::write(dir.path().join("audio/mic/a.wav"), &a).unwrap();
+        let mut more = chunks.clone();
+        more.push(chunk(2_000, 3_000, "audio/mic/a.wav", a.len() as i64));
+        let next = prepare_playback(&more, dir.path(), &cache, &dir.path().join("tmp")).unwrap();
+        assert_ne!(next.version, first.version);
+        assert!(!first.path.exists());
+        assert_eq!(next.duration_ms, Some(3_000));
+    }
+
+    #[test]
+    fn compressed_import_is_served_from_the_original_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("audio/import")).unwrap();
+        fs::write(dir.path().join("audio/import/a.mp3"), b"ID3-not-really-mp3").unwrap();
+        let mut c = chunk(0, 60_000, "audio/import/a.mp3", 18);
+        c.mime_type = "audio/mpeg".into();
+        let cache = dir.path().join("cache");
+        let out = prepare_playback(&[c.clone()], dir.path(), &cache, &dir.path().join("tmp"));
+        // On macOS afconvert fails on garbage too, so both OSes serve the original.
+        let out = out.unwrap();
+        assert_eq!(out.path, dir.path().join("audio/import/a.mp3"));
+        assert_eq!(out.mime_type, "audio/mpeg");
+        assert!(out.waveform_peaks.is_none());
+        let hit = prepare_playback(&[c], dir.path(), &cache, &dir.path().join("tmp")).unwrap();
+        assert_eq!(hit.path, out.path);
+    }
+
+    #[test]
+    fn range_header_parsing() {
+        assert_eq!(parse_range("bytes=0-", 10), Some((0, 9)));
+        assert_eq!(parse_range("bytes=2-4", 10), Some((2, 4)));
+        assert_eq!(parse_range("bytes=-3", 10), Some((7, 9)));
+        assert_eq!(parse_range("bytes=5-100", 10), Some((5, 9)));
+        assert_eq!(parse_range("bytes=10-", 10), None);
+        assert_eq!(parse_range("items=0-1", 10), None);
+        let big = MAX_RANGE_BYTES * 3;
+        assert_eq!(parse_range("bytes=0-", big), Some((0, MAX_RANGE_BYTES - 1)));
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f");
+        fs::write(&p, b"0123456789").unwrap();
+        assert_eq!(read_range(&p, 2, 4).unwrap(), b"234");
     }
 }

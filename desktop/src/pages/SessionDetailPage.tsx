@@ -49,6 +49,8 @@ interface SessionDetailPageProps {
   summaries: Summary[];
   sessionAudio: SessionAudio | null;
   loading: boolean;
+  /** Audio is still being prepared (transcript and summaries are already shown). */
+  audioLoading: boolean;
   transcribing: boolean;
   generatingSummary: boolean;
   initialSeekMs?: number;
@@ -82,6 +84,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   summaries,
   sessionAudio,
   loading,
+  audioLoading,
   transcribing,
   generatingSummary,
   initialSeekMs = 0,
@@ -117,7 +120,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     peaks: number[] | null;
   } | null>(null);
 
-  const audioDataUrl = sessionAudio?.dataUrl;
+  const audioDataUrl = sessionAudio?.src;
   const decodeResult = decodedWaveform?.audio === sessionAudio ? decodedWaveform : null;
   const waveformPeaks = sessionAudio?.waveformPeaks ?? decodeResult?.peaks;
 
@@ -163,7 +166,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     setDecodedWaveform(null);
     if (!sessionAudio || sessionAudio.waveformPeaks !== null) return;
     let cancelled = false;
-    void decodeWaveformPeaks(sessionAudio.dataUrl).then(
+    void decodeWaveformPeaks(sessionAudio.src).then(
       (peaks) => {
         if (!cancelled) setDecodedWaveform({ audio: sessionAudio, peaks });
       },
@@ -559,7 +562,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             {formatMsShort(positionMs)} / {formatMsShort(totalMs)}
           </span>
 
-          {loading && !audioDataUrl ? (
+          {(loading || audioLoading) && !audioDataUrl ? (
             <div className="shimmer-box shimmer-waveform" aria-hidden="true" />
           ) : (
             <PlaybackWaveform
@@ -588,7 +591,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             {formatPlaybackRate(playbackRate)}
           </button>
         </div>
-        {!loading && !audioDataUrl && (
+        {!loading && !audioLoading && !audioDataUrl && (
           <div className="muted sticky-player-note">{t.detail.noAudio}</div>
         )}
         {decodeResult?.peaks === null && (

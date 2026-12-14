@@ -42,7 +42,7 @@ use crate::worker_bridge::{SummaryTarget, WorkerBridge, WorkerConfig, WorkerHeal
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -78,6 +78,9 @@ pub struct AppState {
     pub(crate) transcribing: Mutex<HashSet<String>>,
     pub(crate) live: Mutex<crate::live_recording::LiveTranscript>,
     pub(crate) live_inference: Mutex<()>,
+    /// Playback files the `lectra-audio` URI scheme may serve, by session id. Only files
+    /// prepared through `prepare_session_audio` are reachable from the WebView.
+    pub(crate) playback: Mutex<HashMap<String, session_audio::PreparedAudio>>,
 }
 
 /// Removes the session from the in-progress set when the transcription ends (any path).
@@ -226,6 +229,7 @@ impl AppState {
             mic_capture: Mutex::new(None),
             mic_capture_error: Mutex::new(None),
             transcribing: Mutex::new(HashSet::new()),
+            playback: Mutex::new(HashMap::new()),
         }
     }
 
@@ -552,13 +556,46 @@ impl AppState {
         session_audio::assemble(&chunks, &session_dir, &tmp_dir).map_err(err)
     }
 
+    /// Assemble (once, cached on disk) the playable audio of a session and register it for the
+    /// `lectra-audio` URI scheme. Returns metadata + waveform peaks only; the audio bytes are
+    /// streamed by range requests, so long lectures no longer travel through IPC as base64.
+    pub fn prepare_session_audio(&self, session_id: &str) -> Result<session_audio::PreparedAudio, String> {
+        let (chunks, session_dir, tmp_dir) = {
+            let store = lock(&self.store);
+            store.get_session(session_id).map_err(err)?;
+            (
+                store.list_audio_chunks(session_id).map_err(err)?,
+                store.session_dir(session_id),
+                store.data_dir().join("tmp"),
+            )
+        };
+        let prepared =
+            session_audio::prepare_playback(&chunks, &session_dir, &self.playback_cache_dir(session_id), &tmp_dir)
+                .map_err(err)?;
+        lock(&self.playback).insert(session_id.to_string(), prepared.clone());
+        Ok(prepared)
+    }
+
+    pub(crate) fn playback_cache_dir(&self, session_id: &str) -> PathBuf {
+        self.app_dir.join("cache").join("playback").join(session_id)
+    }
+
+    /// The prepared playback file for the URI scheme (None = not prepared / unknown session).
+    pub(crate) fn playback_file(&self, session_id: &str) -> Option<(PathBuf, String)> {
+        lock(&self.playback).get(session_id).map(|p| (p.path.clone(), p.mime_type.clone()))
+    }
+
     pub fn delete_session(&self, session_id: &str, mode: DeleteMode) -> Result<DeletionReport, String> {
         let rec = lock(&self.recorder);
         if rec.active_session_id() == Some(session_id) {
             return Err("stop the recording before deleting this session".into());
         }
         let store = lock(&self.store);
-        store.delete_session(session_id, mode).map_err(err)
+        let report = store.delete_session(session_id, mode).map_err(err)?;
+        // The playback cache is derived data: drop it with the session.
+        lock(&self.playback).remove(session_id);
+        let _ = std::fs::remove_dir_all(self.playback_cache_dir(session_id));
+        Ok(report)
     }
 
     // ------------------------------------------------------------------ transcripts
@@ -1188,6 +1225,75 @@ pub async fn read_session_audio(app: AppHandle, session_id: String) -> Result<Se
         })
     })
     .await
+}
+
+#[tauri::command]
+pub async fn prepare_session_audio(app: AppHandle, session_id: String) -> Result<session_audio::PreparedAudio, String> {
+    blocking(app, move |s| s.prepare_session_audio(&session_id)).await
+}
+
+/// `lectra-audio://localhost/<session_id>` (Windows: `http://lectra-audio.localhost/<id>`):
+/// serves the playback file prepared by `prepare_session_audio`, honouring `Range` so the
+/// media element can seek in a long lecture without loading it whole.
+pub fn serve_playback(state: &AppState, request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let respond = |status: StatusCode| Response::builder().status(status).header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*").body(Vec::new()).unwrap_or_default();
+    let raw = request.uri().path().trim_start_matches('/');
+    let session_id = percent_decode(raw);
+    let Some((path, mime)) = state.playback_file(&session_id) else {
+        return respond(StatusCode::NOT_FOUND);
+    };
+    let Ok(len) = std::fs::metadata(&path).map(|m| m.len()) else {
+        return respond(StatusCode::NOT_FOUND);
+    };
+    let builder = Response::builder()
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::CACHE_CONTROL, "no-store");
+    let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
+    let result = match range {
+        Some(r) => match session_audio::parse_range(r, len) {
+            Some((start, end)) => session_audio::read_range(&path, start, end).map(|body| {
+                builder
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
+                    .header(header::CONTENT_LENGTH, body.len())
+                    .body(body)
+            }),
+            None => {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                    .body(Vec::new())
+                    .unwrap_or_default()
+            }
+        },
+        None => std::fs::read(&path).map(|body| builder.status(StatusCode::OK).header(header::CONTENT_LENGTH, body.len()).body(body)),
+    };
+    match result {
+        Ok(Ok(resp)) => resp,
+        _ => respond(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = |b: u8| (b as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[tauri::command]

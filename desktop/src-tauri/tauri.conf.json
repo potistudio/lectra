@@ -20,7 +20,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob: data:; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob: data: lectra-audio: http://lectra-audio.localhost; connect-src 'self' ipc: http://ipc.localhost lectra-audio: http://lectra-audio.localhost"
     }
   },
   "bundle": {
