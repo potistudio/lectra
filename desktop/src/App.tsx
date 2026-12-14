@@ -7,8 +7,9 @@ import {
   SessionMetadata,
   Summary,
   TranscriptRevision,
+  formatMsShort,
 } from "@lectra/schema";
-import { Button, SerendieProvider } from "@serendie/ui";
+import { Button, SerendieProvider, Toast, toaster } from "@serendie/ui";
 import {
   AsrRuntimeDetection,
   AsrRuntimeStatus,
@@ -28,8 +29,10 @@ import {
 } from "./api/client";
 import { Locale, getMessages } from "./i18n";
 import { BrandMark } from "./components/BrandMark";
+import { CommandPalette } from "./components/CommandPalette";
 import { LiveTranscriptPanel } from "./components/LiveTranscriptPanel";
 import {
+  DangerButton,
   DismissibleBanner,
   StatusBadge,
   SymIcon,
@@ -130,6 +133,7 @@ export const App: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const detailReqId = useRef(0);
   const contentScrollRef = useRef<HTMLElement | null>(null);
@@ -148,6 +152,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     selectedSessionIdRef.current = selectedSessionId;
   }, [selectedSessionId]);
+
+  const showToast = useCallback((title: string, type: "success" | "error" | "info" = "success") => {
+    toaster.create({
+      type,
+      title,
+      duration: type === "error" ? 4500 : 2800,
+    });
+  }, []);
 
   const showError = useCallback((err: unknown) => {
     setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -633,6 +645,47 @@ export const App: React.FC = () => {
     }
   };
 
+  // Global Ctrl+K / Cmd+K shortcut for quick search & navigation palette
+  useEffect(() => {
+    if (!settings.onboardingCompleted || reopenedOnboarding) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [settings.onboardingCompleted, reopenedOnboarding]);
+
+  const handlePauseRecording = useCallback(async () => {
+    try {
+      setRecordingState(await desktopApi.pauseRecording());
+    } catch (err) {
+      showError(err);
+    }
+  }, [showError]);
+
+  const handleResumeRecording = useCallback(async () => {
+    try {
+      setRecordingState(await desktopApi.resumeRecording());
+    } catch (err) {
+      showError(err);
+    }
+  }, [showError]);
+
+  const handleStopRecording = useCallback(async () => {
+    try {
+      await desktopApi.stopRecording(elapsedMs);
+      setZoomReconnectPending(false);
+      setElapsedMs(0);
+      await refreshCore();
+      showToast(t.home.recordingSaved, "success");
+    } catch (err) {
+      showError(err);
+    }
+  }, [elapsedMs, refreshCore, showError, showToast, t.home.recordingSaved]);
+
   // 1. Minimal boot splash
   if (!settingsReady) {
     return (
@@ -653,10 +706,7 @@ export const App: React.FC = () => {
       <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
         <div className="onboarding-shell">
           <header className="onboarding-header">
-            <div className="brand">
-              <BrandMark size="sm" />
-              <div className="brand-title">Lectra</div>
-            </div>
+            <div className="topbar-title">{t.onboarding.title}</div>
             <div className="row">
               <Button
                 styleType="outlined"
@@ -792,13 +842,6 @@ export const App: React.FC = () => {
     <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
       <div className="app-shell">
         <aside className="sidebar" aria-label="Primary navigation">
-          <div className="brand">
-            <BrandMark size="sm" />
-            <div className="brand-text">
-              <div className="brand-title">Lectra</div>
-            </div>
-          </div>
-
           <nav className="nav-list">
             {navItems.map((item) => {
               const active =
@@ -842,6 +885,16 @@ export const App: React.FC = () => {
               )}
             </div>
             <div className="topbar-actions">
+              <button
+                type="button"
+                className="topbar-search-trigger"
+                onClick={() => setPaletteOpen(true)}
+                aria-label={t.palette.title}
+              >
+                <SymIcon name="magnifying-glass" size="xs" className="sd-icon-muted" />
+                <span>{t.palette.trigger}</span>
+                <kbd className="kbd-key">{precheck.is_macos ? "⌘K" : "Ctrl+K"}</kbd>
+              </button>
               <Button
                 styleType="outlined"
                 size="small"
@@ -862,6 +915,63 @@ export const App: React.FC = () => {
               </Button>
             </div>
           </header>
+
+          {recordingState !== "idle" && page !== "home" && (
+            <div className="mini-recorder-bar" role="region" aria-label={t.home.recorderTitle}>
+              <div className="row-md">
+                <StatusBadge
+                  tone={recordingState === "recording" ? "negative" : "notice"}
+                  size="small"
+                  pulse={recordingState === "recording"}
+                >
+                  {waitingForZoom
+                    ? t.zoomAuto.reconnecting
+                    : recordingState === "recording"
+                      ? t.status.recording
+                      : t.status.paused}
+                </StatusBadge>
+                <span className="mini-recorder-time mono tabular-nums">
+                  {formatMsShort(elapsedMs)}
+                </span>
+                {selectedSession && (
+                  <span className="muted mini-recorder-title">{selectedSession.title}</span>
+                )}
+              </div>
+              <div className="row">
+                {recordingState === "recording" ? (
+                  <Button
+                    styleType="outlined"
+                    size="small"
+                    leftIcon={<SymIcon name="pause" size="xs" />}
+                    onClick={() => void handlePauseRecording()}
+                  >
+                    {t.home.pauseRec}
+                  </Button>
+                ) : (
+                  !waitingForZoom && (
+                    <Button
+                      styleType="filled"
+                      size="small"
+                      leftIcon={<SymIcon name="play" size="xs" />}
+                      onClick={() => void handleResumeRecording()}
+                    >
+                      {t.home.resumeRec}
+                    </Button>
+                  )
+                )}
+                <DangerButton
+                  size="small"
+                  leftIcon={<SymIcon name="stop" size="xs" />}
+                  onClick={() => void handleStopRecording()}
+                >
+                  {waitingForZoom ? t.home.saveNow : t.home.stopRec}
+                </DangerButton>
+                <Button styleType="ghost" size="small" onClick={() => setPage("home")}>
+                  {t.nav.home}
+                </Button>
+              </div>
+            </div>
+          )}
 
           <main ref={contentScrollRef} className="content-scroll">
             <div className="content-inner">
@@ -936,31 +1046,9 @@ export const App: React.FC = () => {
                   showError(err);
                 }
               }}
-              onPauseRecording={async () => {
-                try {
-                  setRecordingState(await desktopApi.pauseRecording());
-                } catch (err) {
-                  showError(err);
-                }
-              }}
-              onResumeRecording={async () => {
-                try {
-                  setRecordingState(await desktopApi.resumeRecording());
-                } catch (err) {
-                  showError(err);
-                }
-              }}
-              onStopRecording={async () => {
-                try {
-                  await desktopApi.stopRecording(elapsedMs);
-                  setZoomReconnectPending(false);
-                  setElapsedMs(0);
-                  await refreshCore();
-                  setNoticeMsg(t.home.recordingSaved);
-                } catch (err) {
-                  showError(err);
-                }
-              }}
+              onPauseRecording={() => void handlePauseRecording()}
+              onResumeRecording={() => void handleResumeRecording()}
+              onStopRecording={() => void handleStopRecording()}
               onImportNativeFile={async (courseId) => {
                 setErrorMsg(null);
                 try {
@@ -968,9 +1056,11 @@ export const App: React.FC = () => {
                   if (!imported) return;
                   await refreshCore();
                   if (imported.warnings.length > 0) {
-                    setNoticeMsg(`取り込みました（注意：${imported.warnings.join(" / ")}）`);
+                    setNoticeMsg(
+                      t.home.importedWarn.replace("{warnings}", imported.warnings.join(" / "))
+                    );
                   } else {
-                    setNoticeMsg(`「${imported.session.title}」を取り込みました。`);
+                    showToast(t.home.importedTitle.replace("{title}", imported.session.title));
                   }
                   handleOpenSession(imported.session.session_id);
                 } catch (err) {
@@ -998,7 +1088,7 @@ export const App: React.FC = () => {
                 try {
                   await desktopApi.createCourse(name, code);
                   await refreshCore();
-                  setNoticeMsg(`科目「${name}」を作成しました。`);
+                  showToast(t.home.courseCreated.replace("{name}", name));
                 } catch (err) {
                   showError(err);
                 }
@@ -1007,11 +1097,13 @@ export const App: React.FC = () => {
                 try {
                   const report = await desktopApi.deleteSession(id, mode);
                   await refreshCore();
-                  setNoticeMsg(
-                    report.residual_copies.length > 0
-                      ? `${report.notice}（同期先に残存: ${report.residual_copies.join(", ")}）`
-                      : report.notice
-                  );
+                  if (report.residual_copies.length > 0) {
+                    setNoticeMsg(
+                      `${report.notice}（同期先に残存: ${report.residual_copies.join(", ")}）`
+                    );
+                  } else {
+                    showToast(report.notice);
+                  }
                 } catch (err) {
                   showError(err);
                 }
@@ -1066,6 +1158,7 @@ export const App: React.FC = () => {
                   await desktopApi.saveDerivedEdit(selectedSession.session_id, parentRevId, segId, text);
                   await refreshCore();
                   await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
+                  showToast(t.detail.revisionSaved);
                 } catch (err) {
                   showError(err);
                 }
@@ -1076,6 +1169,7 @@ export const App: React.FC = () => {
                   await desktopApi.restoreRevision(selectedSession.session_id, revId);
                   await refreshCore();
                   await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
+                  showToast(t.detail.revisionRestored);
                 } catch (err) {
                   showError(err);
                 }
@@ -1114,7 +1208,7 @@ export const App: React.FC = () => {
               backLabel={exportReturnPage === "detail" ? t.export.backToSession : t.export.backToLibrary}
               onBack={() => setPage(exportReturnPage)}
               onSelectSession={(id) => setSelectedSessionId(id)}
-              onNotice={setNoticeMsg}
+              onNotice={(msg) => showToast(msg)}
               onError={setErrorMsg}
             />
           )}
@@ -1186,6 +1280,18 @@ export const App: React.FC = () => {
           </main>
         </div>
       </div>
+
+      <CommandPalette
+        isOpen={paletteOpen}
+        locale={locale}
+        sessions={sessions}
+        courses={courses}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={(nextPage) => setPage(nextPage)}
+        onOpenSession={handleOpenSession}
+      />
+
+      <Toast toaster={toaster} />
     </SerendieProvider>
   );
 };

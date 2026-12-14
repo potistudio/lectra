@@ -1,21 +1,23 @@
 import React, { useMemo } from "react";
-import { Badge, Banner, Button, IconButton, Select } from "@serendie/ui";
+import { Badge, Banner, Button, IconButton, ModalDialog, Select } from "@serendie/ui";
 import {
-  Activity, ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronUp,
-  CircleAlert, CircleCheck, CirclePlay, CircleX, Clock, Cloud, Copy, Cpu,
-  Download, ExternalLink, FileText, FileUp, Filter, Folder, Globe,
-  HardDrive, House, Info, Key, Lock, MessageCircle, Mic, Moon, Music, Pause, Pencil,
-  Play, Plus, Radio, RefreshCw, Search, Send, Server, Settings, Shield, ShieldCheck,
-  SlidersHorizontal, Square, Star, Sun, Terminal, Trash2, TriangleAlert, Video,
-  Volume2, X, ZoomIn, ZoomOut,
+  Activity, AlignLeft, ArrowLeft, ArrowRight, ArrowUpDown, BookOpen, Check, ChevronDown,
+  ChevronUp, CircleAlert, CircleCheck, CirclePlay, CircleX, Clock, Cloud, Copy, Cpu,
+  Download, ExternalLink, FileText, FileUp, Filter, Folder, FolderPlus, Globe,
+  HardDrive, House, Info, Key, List, Lock, MessageCircle, Mic, Moon, Music, Pause, Pencil,
+  Play, Plus, Radio, RefreshCw, RotateCcw, RotateCw, Search, Send, Server, Settings, Shield,
+  ShieldCheck, SlidersHorizontal, Sparkles, Square, Star, Sun, Terminal, Trash2,
+  TriangleAlert, Video, Volume2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 
 const icons = {
   activity: Activity,
   "alert-circle": CircleAlert,
   "alert-triangle": TriangleAlert,
+  "align-left": AlignLeft,
   "arrow-left": ArrowLeft,
   "arrow-right": ArrowRight,
+  "arrow-up-down": ArrowUpDown,
   "book-open": BookOpen,
   "chat-circle": MessageCircle,
   check: Check,
@@ -36,12 +38,14 @@ const icons = {
   "file-upload": FileUp,
   filter: Filter,
   folder: Folder,
+  "folder-plus": FolderPlus,
   gear: Settings,
   globe: Globe,
   "hard-drive": HardDrive,
   home: House,
   information: Info,
   key: Key,
+  list: List,
   lock: Lock,
   "magnifying-glass": Search,
   mic: Mic,
@@ -53,10 +57,13 @@ const icons = {
   plus: Plus,
   radio: Radio,
   refresh: RefreshCw,
+  "rotate-ccw": RotateCcw,
+  "rotate-cw": RotateCw,
   send: Send,
   server: Server,
   shield: Shield,
   "slider-horizontal": SlidersHorizontal,
+  sparkles: Sparkles,
   star: Star,
   stop: Square,
   sun: Sun,
@@ -285,4 +292,74 @@ export const DangerButton: React.FC<DangerButtonProps> = ({ className, ...props 
     className={`sd-btn-danger${className ? ` ${className}` : ""}`}
     {...props}
   />
+);
+
+interface ConfirmDialogProps {
+  isOpen: boolean;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  danger?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}
+
+/**
+ * Confirmation modal built on @serendie/ui ModalDialog (replaces native window.confirm).
+ */
+export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
+  isOpen,
+  title,
+  description,
+  confirmLabel,
+  cancelLabel,
+  danger = false,
+  onConfirm,
+  onClose,
+}) => (
+  <ModalDialog
+    isOpen={isOpen}
+    title={title}
+    submitButtonLabel={confirmLabel}
+    cancelButtonLabel={cancelLabel}
+    submitButtonProps={danger ? { className: "sd-btn-danger" } : undefined}
+    onButtonClick={() => {
+      onConfirm();
+      onClose();
+    }}
+    onOpenChange={(details) => {
+      if (!details.open) onClose();
+    }}
+  >
+    <p className="text-body">{description}</p>
+  </ModalDialog>
+);
+
+interface EmptyStateProps {
+  icon?: SymbolName;
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+}
+
+/**
+ * Unified empty state block with icon, guidance copy, and optional action.
+ */
+export const EmptyState: React.FC<EmptyStateProps> = ({
+  icon,
+  title,
+  description,
+  action,
+}) => (
+  <div className="empty-state-box">
+    {icon && (
+      <div className="empty-state-icon" aria-hidden="true">
+        <SymIcon name={icon} size="md" className="sd-icon-muted" />
+      </div>
+    )}
+    <div className="section-label">{title}</div>
+    {description && <div className="muted empty-state-desc">{description}</div>}
+    {action && <div className="empty-state-action">{action}</div>}
+  </div>
 );
