@@ -1,6 +1,32 @@
 @layer reset, base, tokens, recipes, utilities;
 @import "@serendie/ui/styles.css";
 
+@font-face {
+  font-family: "M PLUS 3";
+  src: url("/fonts/m-plus-3.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --global-font-body: "M PLUS 3", var(--font-fallback);
+  --lectra-canvas: var(--colors-sd-system-color-component-surface-container-dim);
+  --lectra-panel: var(--colors-sd-system-color-component-surface);
+  --lectra-sidebar: var(--colors-sd-system-color-component-surface-container);
+  --lectra-selection: var(--colors-sd-system-color-impression-primary-container);
+  --lectra-on-selection: var(--colors-sd-system-color-impression-on-primary-container);
+}
+
+:root[data-panda-theme="konjo-dark"] {
+  color-scheme: dark;
+  --lectra-canvas: var(--colors-sd-system-color-component-surface);
+  --lectra-panel: var(--colors-sd-system-color-component-surface-container-bright);
+  --lectra-sidebar: var(--lectra-panel);
+  --lectra-selection: color-mix(in srgb, var(--colors-sd-system-color-impression-primary) 16%, var(--lectra-panel));
+  --lectra-on-selection: var(--colors-sd-system-color-component-on-surface);
+}
+
 /* Lectra design exception: use Squircle geometry instead of circles / rounded pills. */
 @layer tokens {
   :root,
@@ -15,8 +41,9 @@
   --lectra-topbar-height: var(--spacing-sd-system-dimension-spacing-four-extra-large);
   --lectra-content-max-width: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 14);
   --lectra-onboarding-max-width: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 11.5);
-  --lectra-meter-height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
-  --lectra-waveform-height: var(--spacing-sd-system-dimension-spacing-four-extra-large);
+  --lectra-meter-height: var(--spacing-sd-system-dimension-spacing-three-extra-large);
+  --lectra-waveform-height: var(--spacing-sd-system-dimension-spacing-three-extra-large);
+  --lectra-waveform-overview-height: var(--spacing-sd-system-dimension-spacing-large);
   --lectra-preview-max-height: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 6.5);
   --lectra-chat-min-height: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 7);
   --lectra-chat-scroll-height: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 5.25);
@@ -25,6 +52,10 @@
   --lectra-select-lg: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 3.5);
   --lectra-number-input-width: calc(var(--spacing-sd-system-dimension-spacing-four-extra-large) * 2.25);
   --lectra-segment-ts-col: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 1.05);
+  --lectra-motion-fast: 140ms;
+  --lectra-motion-normal: 220ms;
+  --lectra-motion-slow: 300ms;
+  --lectra-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
@@ -40,9 +71,9 @@
     height: 100%;
     margin: var(--spacing-sd-system-dimension-spacing-none);
     padding: var(--spacing-sd-system-dimension-spacing-none);
-    background-color: var(--colors-sd-system-color-component-surface-container-dim);
+    background-color: var(--lectra-canvas);
     color: var(--colors-sd-system-color-component-on-surface);
-    font-family: var(--fonts-sd-reference-typography-font-family-primary), var(--font-fallback);
+    font-family: var(--global-font-body);
     font-size: var(--font-sizes-sd-reference-typography-scale-expanded-small);
     line-height: var(--line-heights-sd-reference-typography-line-height-normal);
   }
@@ -50,21 +81,64 @@
 
 @layer utilities {
   /* Tabular numerals override Serendie's global `palt` so aligned figures never jitter. */
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
-    font-feature-settings: "tnum" 1;
-  }
-
+  .tabular-nums,
   .mono {
-    font-family: var(--fonts-sd-reference-typography-font-family-monospace), var(--font-mono-fallback);
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum" 1;
   }
 
-  /* Icon sizing bound strictly to Serendie spacing tokens */
+  .mono:not(.tabular-nums) {
+    font-family: var(--fonts-sd-reference-typography-font-family-monospace), var(--font-mono-fallback);
+  }
+
+  /* Icon sizing & alignment bound strictly to Serendie spacing tokens */
   .sd-icon {
-    display: inline-block;
+    display: block;
     flex-shrink: 0;
+    vertical-align: middle;
+  }
+
+  button .sd-icon,
+  [role="button"] .sd-icon,
+  .sd-status-badge .sd-icon,
+  .card-title .sd-icon,
+  .nav-item .sd-icon,
+  .ts-chip .sd-icon,
+  .sd-file-label .sd-icon {
+    display: block;
+    flex-shrink: 0;
+    align-self: center;
+  }
+
+  /* Intentional app-wide motion primitives */
+  @keyframes lectra-page-enter {
+    from {
+      opacity: 0;
+      transform: translateY(var(--spacing-sd-system-dimension-spacing-two-extra-small));
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes lectra-panel-enter {
+    from {
+      opacity: 0;
+      transform: translateY(var(--spacing-sd-system-dimension-spacing-three-extra-small));
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .page-transition {
+    animation: lectra-page-enter var(--lectra-motion-normal) var(--lectra-ease-out) both;
+  }
+
+  .panel-transition {
+    animation: lectra-panel-enter var(--lectra-motion-fast) var(--lectra-ease-out) both;
   }
 
   .sd-icon-xs {
@@ -202,8 +276,18 @@
   }
 
   .sd-badge-theme-primary {
-    background-color: var(--colors-sd-system-color-impression-primary-container);
-    color: var(--colors-sd-system-color-impression-on-primary-container);
+    background-color: var(--lectra-selection);
+    color: var(--lectra-on-selection);
+  }
+
+  [data-panda-theme="konjo-dark"] .sd-badge-neutral {
+    background-color: var(--colors-sd-system-color-component-surface-container);
+    color: var(--colors-sd-system-color-component-on-surface);
+  }
+
+  [data-panda-theme="konjo-dark"] .sd-badge-notice {
+    background-color: var(--colors-sd-system-color-impression-notice-container-variant);
+    color: var(--colors-sd-system-color-impression-on-notice-container-variant);
   }
 
   .sd-btn-danger {
@@ -218,6 +302,7 @@
   .sd-banner-wrap {
     position: relative;
     width: 100%;
+    animation: lectra-panel-enter var(--lectra-motion-normal) var(--lectra-ease-out) both;
   }
 
   .sd-banner-fill {
@@ -252,8 +337,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
-    padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-small);
+    gap: var(--spacing-sd-system-dimension-spacing-extra-small);
+    padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-medium);
     height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
     border-radius: var(--radii-sd-system-dimension-radius-medium);
     corner-shape: squircle;
@@ -263,11 +348,23 @@
     font-size: var(--font-sizes-sd-reference-typography-scale-expanded-two-extra-small);
     font-weight: var(--font-weights-sd-reference-typography-font-weight-bold);
     cursor: pointer;
-    transition: background-color 120ms ease;
+    transition: background-color var(--lectra-motion-fast) var(--lectra-ease-out),
+      border-color var(--lectra-motion-fast) var(--lectra-ease-out),
+      transform var(--lectra-motion-fast) var(--lectra-ease-out);
+  }
+
+  .sd-file-label-md {
+    height: var(--spacing-sd-system-dimension-spacing-three-extra-large);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-extra-small);
+    padding: var(--spacing-sd-system-dimension-spacing-extra-small) var(--spacing-sd-system-dimension-spacing-medium);
   }
 
   .sd-file-label:hover {
     background-color: var(--colors-sd-system-color-interaction-hovered-variant);
+  }
+
+  .sd-file-label:active {
+    transform: scale(0.985);
   }
 
   .sd-sr-input {
@@ -280,11 +377,11 @@
     grid-template-columns: var(--lectra-sidebar-width) minmax(0, 1fr);
     height: 100%;
     overflow: hidden;
-    background-color: var(--colors-sd-system-color-component-surface-container-dim);
+    background-color: var(--lectra-canvas);
   }
 
   .sidebar {
-    background-color: var(--colors-sd-system-color-component-surface-container);
+    background-color: var(--lectra-sidebar);
     border-right: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
     display: flex;
     flex-direction: column;
@@ -348,7 +445,13 @@
     text-align: left;
     font-size: var(--font-sizes-sd-reference-typography-scale-expanded-small);
     font-weight: var(--font-weights-sd-reference-typography-font-weight-regular);
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: background-color var(--lectra-motion-fast) var(--lectra-ease-out),
+      color var(--lectra-motion-fast) var(--lectra-ease-out),
+      transform var(--lectra-motion-fast) var(--lectra-ease-out);
+  }
+
+  .nav-item:active {
+    transform: scale(0.985);
   }
 
   .nav-item:hover {
@@ -362,8 +465,8 @@
   }
 
   .nav-item.active {
-    background-color: var(--colors-sd-system-color-impression-primary-container);
-    color: var(--colors-sd-system-color-impression-primary);
+    background-color: var(--lectra-selection);
+    color: var(--lectra-on-selection);
     font-weight: var(--font-weights-sd-reference-typography-font-weight-bold);
   }
 
@@ -414,7 +517,7 @@
   .topbar {
     height: var(--lectra-topbar-height);
     border-bottom: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    background-color: var(--colors-sd-system-color-component-surface);
+    background-color: var(--lectra-panel);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -454,7 +557,7 @@
 
   /* Surfaces & Cards */
   .card {
-    background-color: var(--colors-sd-system-color-component-surface);
+    background-color: var(--lectra-panel);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
     border-radius: var(--radii-sd-system-dimension-radius-extra-large);
     padding: var(--spacing-sd-system-dimension-spacing-large);
@@ -476,13 +579,20 @@
     cursor: pointer;
     text-align: left;
     width: 100%;
-    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+    transition: border-color var(--lectra-motion-fast) var(--lectra-ease-out),
+      background-color var(--lectra-motion-fast) var(--lectra-ease-out),
+      box-shadow var(--lectra-motion-fast) var(--lectra-ease-out),
+      transform var(--lectra-motion-fast) var(--lectra-ease-out);
   }
 
   .card-interactive:hover {
     border-color: var(--colors-sd-system-color-impression-primary);
     background-color: var(--colors-sd-system-color-component-surface);
     box-shadow: var(--shadows-sd-system-elevation-shadow-level1);
+  }
+
+  .card-interactive:active {
+    transform: scale(0.992);
   }
 
   .card-interactive:focus-visible {
@@ -492,12 +602,12 @@
 
   .card-interactive.selected {
     border-color: var(--colors-sd-system-color-impression-primary);
-    background-color: var(--colors-sd-system-color-impression-primary-container);
-    color: var(--colors-sd-system-color-impression-on-primary-container);
+    background-color: var(--lectra-selection);
+    color: var(--lectra-on-selection);
   }
 
   .card-accent {
-    background-color: var(--colors-sd-system-color-component-surface);
+    background-color: var(--lectra-panel);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
     border-left: var(--border-widths-sd-system-dimension-border-extra-thick) solid var(--colors-sd-system-color-impression-primary);
     color: var(--colors-sd-system-color-component-on-surface);
@@ -656,20 +766,47 @@
     word-break: break-all;
   }
 
-  /* Recorder hero card & audio meter */
+  /* Recorder hero card & live waveform */
   .recorder-card {
     border-color: var(--colors-sd-system-color-component-outline);
-    background-color: var(--colors-sd-system-color-component-surface);
+    background-color: var(--lectra-panel);
+    transition: border-color var(--lectra-motion-normal) var(--lectra-ease-out);
   }
 
   .recorder-card.is-recording {
     border-color: var(--colors-sd-system-color-impression-negative);
   }
 
+  .recorder-idle-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-sd-system-dimension-spacing-medium);
+  }
+
+  .recorder-active-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: var(--spacing-sd-system-dimension-spacing-medium);
+    align-items: stretch;
+  }
+
+  .recorder-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-sd-system-dimension-spacing-medium);
+  }
+
+  .recorder-actions > :only-child {
+    grid-column: 1 / -1;
+  }
+
+  .recorder-actions .sd-file-label {
+    justify-content: center;
+  }
+
   .recorder-meter-box {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--spacing-sd-system-dimension-spacing-medium);
     background-color: var(--colors-sd-system-color-component-surface-container);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
@@ -677,44 +814,194 @@
     padding: var(--spacing-sd-system-dimension-spacing-medium) var(--spacing-sd-system-dimension-spacing-large);
   }
 
-  .meter-bars {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+  .recorder-elapsed-col {
+    flex-shrink: 0;
+  }
+
+  .live-waveform-canvas-wrap {
+    flex: 1;
+    min-width: 0;
     height: var(--lectra-meter-height);
-  }
-
-  .meter-bar {
-    width: var(--spacing-sd-system-dimension-spacing-two-extra-small);
-    border-radius: var(--radii-sd-system-dimension-radius-extra-small);
-    background-color: var(--colors-sd-system-color-impression-primary);
-    transition: height 150ms ease;
-  }
-
-  .meter-bar.active {
-    background-color: var(--colors-sd-system-color-impression-negative);
-  }
-
-  /* Waveform & Transcript */
-  .waveform {
     display: flex;
     align-items: center;
-    gap: var(--border-widths-sd-system-dimension-border-thick);
+  }
+
+  .live-waveform-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* Library & Session consistent field/button grids */
+  .library-filter-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--lectra-select-md) var(--lectra-select-sm);
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+    align-items: center;
+  }
+
+  .library-course-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--lectra-number-input-width) auto;
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+    align-items: center;
+  }
+
+  .rename-inline-form {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .session-header-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* Sticky compact playback bar & canvas waveform */
+  .sticky-player-card {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    padding: var(--spacing-sd-system-dimension-spacing-small) var(--spacing-sd-system-dimension-spacing-medium);
+    box-shadow: var(--shadows-sd-system-elevation-shadow-level2);
+  }
+
+  .sticky-player-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+  }
+
+  .sticky-player-time {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-extra-small);
+  }
+
+  .sticky-player-note {
+    margin-top: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+  }
+
+  .waveform-shell {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+  }
+
+  .waveform-main-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-extra-small);
+    min-width: 0;
+  }
+
+  .waveform-track {
+    position: relative;
+    flex: 1;
+    min-width: 0;
     height: var(--lectra-waveform-height);
-    padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-none);
+    border-radius: var(--radii-sd-system-dimension-radius-small);
+    background-color: var(--colors-sd-system-color-component-surface-container);
     cursor: pointer;
-    flex: 1;
+    touch-action: none;
+    user-select: none;
+    overflow: hidden;
+    transition: background-color var(--lectra-motion-fast) var(--lectra-ease-out);
   }
 
-  .waveform-bar {
-    flex: 1;
+  .waveform-track:hover {
+    background-color: var(--colors-sd-system-color-component-surface-container-dim);
+  }
+
+  .waveform-track.is-dragging {
+    cursor: grabbing;
+  }
+
+  .waveform-track[aria-disabled="true"] {
+    cursor: default;
+  }
+
+  .waveform-track:focus-visible {
+    outline: var(--border-widths-sd-system-dimension-border-thick) solid var(--colors-sd-system-color-impression-primary);
+    outline-offset: var(--border-widths-sd-system-dimension-border-thick);
+  }
+
+  .waveform-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .waveform-hover-tip {
+    position: absolute;
+    top: var(--spacing-sd-system-dimension-spacing-three-extra-small);
+    transform: translateX(-50%);
+    padding: 0 var(--spacing-sd-system-dimension-spacing-two-extra-small);
     border-radius: var(--radii-sd-system-dimension-radius-extra-small);
-    background-color: var(--colors-sd-system-color-component-outline);
-    transition: background-color 100ms ease;
+    background-color: var(--lectra-panel);
+    border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
+    color: var(--colors-sd-system-color-component-on-surface);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-three-extra-small);
+    line-height: var(--line-heights-sd-reference-typography-line-height-tight);
+    pointer-events: none;
+    white-space: nowrap;
   }
 
-  .waveform-bar.played {
-    background-color: var(--colors-sd-system-color-impression-primary);
+  .waveform-zoom-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-three-extra-small);
+    flex-shrink: 0;
+  }
+
+  .waveform-zoom-pill {
+    border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
+    background-color: var(--colors-sd-system-color-component-surface-container);
+    color: var(--colors-sd-system-color-component-on-surface);
+    border-radius: var(--radii-sd-system-dimension-radius-small);
+    padding: var(--spacing-sd-system-dimension-spacing-three-extra-small) var(--spacing-sd-system-dimension-spacing-extra-small);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-three-extra-small);
+    font-weight: var(--font-weights-sd-reference-typography-font-weight-bold);
+    cursor: pointer;
+    transition: border-color var(--lectra-motion-fast) var(--lectra-ease-out),
+      background-color var(--lectra-motion-fast) var(--lectra-ease-out);
+  }
+
+  .waveform-zoom-pill:hover {
+    border-color: var(--colors-sd-system-color-impression-primary);
+    background-color: var(--lectra-selection);
+    color: var(--lectra-on-selection);
+  }
+
+  .waveform-overview-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-extra-small);
+  }
+
+  .waveform-window-range {
+    flex-shrink: 0;
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-three-extra-small);
+  }
+
+  .waveform-overview-track {
+    flex: 1;
+    min-width: 0;
+    height: var(--lectra-waveform-overview-height);
+    border-radius: var(--radii-sd-system-dimension-radius-extra-small);
+    background-color: var(--colors-sd-system-color-component-surface-container);
+    cursor: pointer;
+    overflow: hidden;
+  }
+
+  .summary-controls-grid {
+    display: grid;
+    grid-template-columns: minmax(0, var(--lectra-select-md)) auto;
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+    align-items: center;
+    justify-content: start;
   }
 
   .segment-row {
@@ -732,7 +1019,7 @@
   }
 
   .segment-row.highlighted {
-    background-color: var(--colors-sd-system-color-impression-primary-container);
+    background-color: var(--lectra-selection);
     border-color: var(--colors-sd-system-color-impression-primary);
   }
 
@@ -768,7 +1055,7 @@
 
   .ts-chip:hover {
     border-color: var(--colors-sd-system-color-impression-primary);
-    background-color: var(--colors-sd-system-color-impression-primary-container);
+    background-color: var(--lectra-selection);
   }
 
   .code-preview {
@@ -791,6 +1078,65 @@
     font-family: inherit;
     font-size: var(--font-sizes-sd-reference-typography-scale-expanded-small);
     line-height: var(--line-heights-sd-reference-typography-line-height-relaxed);
+  }
+
+  .summary-markdown {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sd-system-dimension-spacing-extra-small);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-small);
+    line-height: var(--line-heights-sd-reference-typography-line-height-relaxed);
+    color: var(--colors-sd-system-color-component-on-surface);
+  }
+
+  .summary-md-h2 {
+    margin: var(--spacing-sd-system-dimension-spacing-extra-small) 0 0;
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-medium);
+    font-weight: var(--font-weights-sd-reference-typography-font-weight-bold);
+    color: var(--colors-sd-system-color-component-on-surface);
+  }
+
+  .summary-md-h3 {
+    margin: var(--spacing-sd-system-dimension-spacing-two-extra-small) 0 0;
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-small);
+    font-weight: var(--font-weights-sd-reference-typography-font-weight-bold);
+    color: var(--colors-sd-system-color-component-on-surface);
+  }
+
+  .summary-md-p {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+
+  .summary-md-list {
+    margin: 0;
+    padding-left: var(--spacing-sd-system-dimension-spacing-large);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sd-system-dimension-spacing-three-extra-small);
+  }
+
+  .summary-md-quote {
+    margin: 0;
+    padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-small);
+    border-left: var(--border-widths-sd-system-dimension-border-thick) solid var(--colors-sd-system-color-impression-primary);
+    background-color: var(--colors-sd-system-color-component-surface);
+    border-radius: var(--radii-sd-system-dimension-radius-small);
+    color: var(--colors-sd-system-color-component-on-surface-variant);
+  }
+
+  .summary-md-hr {
+    border: none;
+    border-top: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
+    margin: var(--spacing-sd-system-dimension-spacing-extra-small) 0;
+  }
+
+  .summary-inline-code {
+    padding: 0 var(--spacing-sd-system-dimension-spacing-three-extra-small);
+    border-radius: var(--radii-sd-system-dimension-radius-extra-small);
+    background-color: var(--colors-sd-system-color-component-surface);
+    border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-two-extra-small);
   }
 
   /* Switch list row */
@@ -844,9 +1190,9 @@
   .chat-bubble-user {
     align-self: flex-end;
     max-width: 76%;
-    background-color: var(--colors-sd-system-color-impression-primary-container);
+    background-color: var(--lectra-selection);
     border-color: var(--colors-sd-system-color-impression-primary);
-    color: var(--colors-sd-system-color-impression-on-primary-container);
+    color: var(--lectra-on-selection);
   }
 
   .chat-bubble-assistant {
@@ -863,7 +1209,7 @@
     height: 100%;
     display: grid;
     place-items: center;
-    background-color: var(--colors-sd-system-color-component-surface-container-dim);
+    background-color: var(--lectra-canvas);
   }
 
   .boot-splash-inner {
@@ -877,14 +1223,14 @@
     min-height: 100%;
     display: flex;
     flex-direction: column;
-    background-color: var(--colors-sd-system-color-component-surface-container-dim);
+    background-color: var(--lectra-canvas);
   }
 
   .onboarding-header {
     height: var(--lectra-topbar-height);
     padding: var(--spacing-sd-system-dimension-spacing-none) var(--spacing-sd-system-dimension-spacing-extra-large);
     border-bottom: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    background-color: var(--colors-sd-system-color-component-surface);
+    background-color: var(--lectra-panel);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1004,7 +1350,7 @@
 
   .variant-option.selected {
     border-color: var(--colors-sd-system-color-impression-primary);
-    background-color: var(--colors-sd-system-color-impression-primary-container);
+    background-color: var(--lectra-selection);
   }
 
   /* Quantization Table */
@@ -1053,7 +1399,7 @@
   }
 
   .quant-table tbody tr.quant-row.selected {
-    background-color: var(--colors-sd-system-color-impression-primary-container);
+    background-color: var(--lectra-selection);
   }
 
   .quant-radio-label {
@@ -1089,6 +1435,38 @@
     text-align: right;
     white-space: nowrap;
   }
+
+  .bundle-downloads,
+  .live-transcript-lines {
+    list-style: none;
+    margin: 0;
+  }
+
+  .live-transcript-line {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+  }
+
+  .live-transcript-line > span:last-child,
+  .live-answer {
+    overflow-wrap: anywhere;
+  }
+
+  .live-answer {
+    white-space: pre-wrap;
+  }
+
+  .live-question-form {
+    display: flex;
+    align-items: stretch;
+    flex-wrap: wrap;
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+  }
+
+  .live-question-form > :first-child {
+    flex: 1 1 auto;
+  }
 }
 
 @media (max-width: 960px) {
@@ -1105,7 +1483,28 @@
   .grid-split,
   .grid-2,
   .grid-3,
-  .runtime-meta-grid {
+  .runtime-meta-grid,
+  .recorder-active-grid,
+  .recorder-actions,
+  .library-filter-grid,
+  .library-course-grid,
+  .summary-controls-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-transition,
+  .panel-transition,
+  .sd-banner-wrap,
+  .pulse-dot {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

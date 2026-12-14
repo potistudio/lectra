@@ -53,10 +53,11 @@ lectra/                      pnpm workspace（shared/schema, desktop, server/web
 
 ## UI / デザインシステム（Serendie Design System）
 
-`desktop/` および `server/web/` の UI を追加・変更する際は、**Serendie Design System**（`@serendie/ui`, `@serendie/design-token`, `@serendie/symbols`）を使用する。
+`desktop/` および `server/web/` の UI を追加・変更する際は、**Serendie Design System**（`@serendie/ui`, `@serendie/design-token`）を使用する。
 
 - **テーマ固定**: ルートは `<SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>` を使用し、`index.html` の `data-panda-theme="tsutsuji"` を維持する。
-- **コンポーネント優先**: ボタン・入力・セレクト・タブ・スイッチ・ステップ・ラジオ・バッジ・バナー・プログレス等は `@serendie/ui` のコンポーネントを使用する（`desktop/` では [SerendieControls.tsx](./desktop/src/components/SerendieControls.tsx) の共通ラッパーを活用）。アイコンは `@serendie/symbols`（`SerendieSymbol` / `SymIcon`）を使う。
+- **コンポーネント優先**: ボタン・入力・セレクト・タブ・スイッチ・ステップ・ラジオ・バッジ・バナー・プログレス等は `@serendie/ui` のコンポーネントを使用する（`desktop/` では [SerendieControls.tsx](./desktop/src/components/SerendieControls.tsx) の共通ラッパーを活用）。
+- **フォントとアイコン**: `desktop/` の UI フォントは同梱の M PLUS 3、アイコンは Lucide（`SymIcon`）を使う。`server/web/` のアイコンは `@serendie/symbols` を使う。
 - **Props 事前確認**: `@serendie/ui` コンポーネントを使う前は必ず Serendie MCP の `get-component-detail`（または型定義）で独自 Prop 名を確認する（例: `Button` は `variant` ではなく `styleType`、`Badge` は `styleColor`、`Select` は `value: string[]` / `onValueChange`、`Switch` は `onCheckedChange`）。
 - **CSS レイヤーとトークン厳守**:
   - `app.css` 先頭の `@layer reset, base, tokens, recipes, utilities;` と `@import "@serendie/ui/styles.css";` の順序を変えない（Reset CSS は同梱済みのため自前リセットを追加しない）。
@@ -96,4 +97,4 @@ cd shared/python && uv sync --extra dev && uv run pytest    # lectra-core テス
 - 原本（元音声・未編集 ASR リビジョン）を上書き・削除するコードパス
 - ユーザー許可なしの外部ネットワーク送信、黙ったクラウドフォールバック
 - 秘密情報（.env, トークン）や録音・モデルファイルのコミット（`.gitignore` 参照）
-- UI での hex / px 直書き、`@serendie/ui` / `@serendie/symbols` を無視した素のコントロールや別アイコンライブラリ（`lucide-react` 等）の新規追加、Squircle 以外の正円（`50%`）・ピル型（`9999px`）や `corner-shape: round` の新規追加
+- UI での hex / px 直書き、`@serendie/ui` を無視した素のコントロール、各 UI の指定外のアイコンライブラリ、Squircle 以外の正円（`50%`）・ピル型（`9999px`）や `corner-shape: round` の新規追加

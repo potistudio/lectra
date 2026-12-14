@@ -1,30 +1,34 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Course,
   Job,
   RecordingState,
   SearchHit,
   SessionMetadata,
-  SessionPolicy,
   Summary,
   TranscriptRevision,
 } from "@lectra/schema";
-import { Badge, Button, SerendieProvider } from "@serendie/ui";
+import { Button, SerendieProvider } from "@serendie/ui";
 import {
   AsrRuntimeDetection,
   AsrRuntimeStatus,
   AsrRuntimeVariant,
+  EMPTY_METER_LEVELS,
+  LIVE_ASR_MODEL_ID,
   EnvironmentPrecheck,
   LocalSettingsState,
   ModelItem,
   PermissionActionResult,
   SelfTestResult,
+  SessionAudio,
   ZoomWindowStatus,
   desktopApi,
+  onSessionProcessingUpdated,
   onZoomAutoRecord,
 } from "./api/client";
 import { Locale, getMessages } from "./i18n";
 import { BrandMark } from "./components/BrandMark";
+import { LiveTranscriptPanel } from "./components/LiveTranscriptPanel";
 import {
   DismissibleBanner,
   StatusBadge,
@@ -39,6 +43,7 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
 import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { useLiveTranscript } from "./hooks/useLiveTranscript";
 
 type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "settings";
 
@@ -80,17 +85,24 @@ export const App: React.FC = () => {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [revisions, setRevisions] = useState<TranscriptRevision[]>([]);
   const [summaries, setSummaries] = useState<Summary[]>([]);
-  const [audioDataUrl, setAudioDataUrl] = useState<string | null>(null);
+  const [sessionAudio, setSessionAudio] = useState<SessionAudio | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [generatingSummary, setGeneratingSummary] = useState(false);
+  const [exportReturnPage, setExportReturnPage] = useState<"library" | "detail">("library");
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
+  const liveActive = recordingState === "recording" || recordingState === "paused";
+  const liveTranscript = useLiveTranscript(liveActive);
+  const [zoomReconnectPending, setZoomReconnectPending] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [meterLevels, setMeterLevels] = useState<number[]>([0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08]);
+  const [meterLevels, setMeterLevels] = useState(EMPTY_METER_LEVELS);
   const [seekMs, setSeekMs] = useState(0);
 
   const [models, setModels] = useState<ModelItem[]>([]);
+  const [pendingDownloads, setPendingDownloads] = useState<string[]>([]);
+  const [startingRuntimeInstall, setStartingRuntimeInstall] = useState(false);
   const [precheck, setPrecheck] = useState<EnvironmentPrecheck>({
     platform_label: "Checking...",
     is_macos: false,
@@ -120,9 +132,22 @@ export const App: React.FC = () => {
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
 
   const detailReqId = useRef(0);
+  const contentScrollRef = useRef<HTMLElement | null>(null);
+  const selectedSessionIdRef = useRef<string | null>(null);
+  const sessionAudioId = useRef<string | null>(null);
   const runtimePollTimer = useRef<number | null>(null);
   const autoSelectedOnboardingProfile = useRef(false);
   const t = getMessages(locale);
+  const waitingForZoom = zoomReconnectPending && settings.zoomAutoStart && recordingState === "paused";
+  const showingSession = page === "detail" || page === "export";
+
+  useLayoutEffect(() => {
+    if (contentScrollRef.current) contentScrollRef.current.scrollTop = 0;
+  }, [page]);
+
+  useEffect(() => {
+    selectedSessionIdRef.current = selectedSessionId;
+  }, [selectedSessionId]);
 
   const showError = useCallback((err: unknown) => {
     setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -210,6 +235,7 @@ export const App: React.FC = () => {
 
   const handleInstallAsrRuntime = useCallback(
     async (variant?: AsrRuntimeVariant) => {
+      setStartingRuntimeInstall(true);
       setAsrRuntimeActionError(null);
       setRunningRuntimeSelfTest(false);
       stopRuntimePolling();
@@ -219,12 +245,15 @@ export const App: React.FC = () => {
         const active =
           st.state === "downloading" || st.state === "verifying" || st.state === "extracting";
         if (active || (st.state === "installed" && st.self_test === null)) {
+          if (!active) setRunningRuntimeSelfTest(true);
           startRuntimePolling(true);
         } else if (st.state === "installed") {
           void refreshPrecheck();
         }
       } catch (err) {
         setAsrRuntimeActionError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setStartingRuntimeInstall(false);
       }
     },
     [refreshPrecheck, startRuntimePolling, stopRuntimePolling]
@@ -301,16 +330,21 @@ export const App: React.FC = () => {
     let disposed = false;
     void onZoomAutoRecord((e) => {
       const msgs = getMessages(locale).zoomAuto;
+      setZoomReconnectPending(e.kind === "waiting_for_reconnect");
       if (e.kind === "error") {
         setErrorMsg(msgs.error.replace("{message}", e.message ?? ""));
       } else if (e.kind === "started") {
         setElapsedMs(0);
         if (e.session_id) setSelectedSessionId(e.session_id);
         setNoticeMsg(msgs.started.replace("{title}", e.message ?? ""));
+      } else if (e.kind === "waiting_for_reconnect") {
+        setNoticeMsg(null);
       } else {
+        if (e.kind === "stopped") setElapsedMs(0);
         setNoticeMsg(msgs[e.kind]);
       }
       void refreshCore();
+      void refreshZoom();
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
@@ -319,7 +353,7 @@ export const App: React.FC = () => {
       disposed = true;
       unlisten?.();
     };
-  }, [locale, refreshCore]);
+  }, [locale, refreshCore, refreshZoom]);
 
   // Load persisted settings before rendering main UI
   useEffect(() => {
@@ -371,29 +405,38 @@ export const App: React.FC = () => {
   }, [settings.onboardingCompleted, page, recordingState, refreshZoom]);
 
   const loadSessionDetail = useCallback(
-    async (sessionId: string | null) => {
+    async (sessionId: string | null, opts?: { preservePlayback?: boolean }) => {
+      const preservePlayback = Boolean(opts?.preservePlayback);
       const reqId = ++detailReqId.current;
       if (!sessionId) {
         setRevisions([]);
         setSummaries([]);
-        setAudioDataUrl(null);
+        sessionAudioId.current = null;
+        setSessionAudio(null);
         setDetailLoading(false);
         return;
       }
-      setDetailLoading(true);
-      setRevisions([]);
-      setSummaries([]);
-      setAudioDataUrl(null);
+      if (!preservePlayback) {
+        setDetailLoading(true);
+        setRevisions([]);
+        setSummaries([]);
+        sessionAudioId.current = null;
+        setSessionAudio(null);
+      }
+      const needAudio = sessionAudioId.current !== sessionId;
       try {
-        const [revs, sums, wavUrl] = await Promise.all([
+        const [revs, sums, audio] = await Promise.all([
           desktopApi.getRevisions(sessionId),
           desktopApi.listSummaries(sessionId),
-          desktopApi.readSessionAudioDataUrl(sessionId).catch(() => null),
+          needAudio ? desktopApi.readSessionAudio(sessionId).catch(() => null) : Promise.resolve(undefined),
         ]);
         if (detailReqId.current !== reqId) return;
         setRevisions(revs);
         setSummaries(sums);
-        setAudioDataUrl(wavUrl);
+        if (audio !== undefined) {
+          sessionAudioId.current = audio ? sessionId : null;
+          setSessionAudio(audio);
+        }
       } catch (err) {
         if (detailReqId.current === reqId) showError(err);
       } finally {
@@ -403,18 +446,59 @@ export const App: React.FC = () => {
     [showError]
   );
 
+  // Subscribe to backend session/job processing updates and refresh active session without interrupting playback.
   useEffect(() => {
-    void loadSessionDetail(selectedSessionId);
-  }, [selectedSessionId, loadSessionDetail]);
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void onSessionProcessingUpdated((sessionId) => {
+      void refreshCore();
+      if (showingSession && selectedSessionIdRef.current === sessionId) {
+        void loadSessionDetail(sessionId, { preservePlayback: true });
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [loadSessionDetail, refreshCore, showingSession]);
+
+  useEffect(() => {
+    if (showingSession) void loadSessionDetail(selectedSessionId);
+  }, [selectedSessionId, loadSessionDetail, showingSession]);
 
   useEffect(() => {
     if (recordingState !== "recording") return;
     const timer = window.setInterval(() => {
       setElapsedMs((ms) => ms + 250);
-      void desktopApi.getAudioLevels().then(setMeterLevels);
     }, 250);
     return () => window.clearInterval(timer);
   }, [recordingState]);
+
+  useEffect(() => {
+    if (page !== "home" || recordingState !== "recording") return;
+    let cancelled = false;
+    let timer: number;
+    const poll = async () => {
+      const startedAt = performance.now();
+      try {
+        const levels = await desktopApi.getAudioLevels();
+        if (cancelled) return;
+        setMeterLevels(levels);
+        const waitMs = Math.max(0, 33 - (performance.now() - startedAt));
+        timer = window.setTimeout(poll, waitMs);
+      } catch (err) {
+        if (!cancelled) showError(err);
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [page, recordingState, showError]);
 
   const persistSettings = async (patch: Partial<LocalSettingsState>) => {
     const next = { ...settings, ...patch };
@@ -466,17 +550,46 @@ export const App: React.FC = () => {
     setPage("detail");
   };
 
+  const handleOpenExport = (sessionId: string, returnTo: "library" | "detail") => {
+    setSelectedSessionId(sessionId);
+    setExportReturnPage(returnTo);
+    setPage("export");
+  };
+
+  const handleRenameSession = async (sessionId: string, title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    setErrorMsg(null);
+    try {
+      const updated = await desktopApi.renameSession(sessionId, trimmed);
+      setSessions((prev) => prev.map((s) => (s.session_id === sessionId ? updated : s)));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
   const handleDownloadModel = (
     modelId: string,
     quantization?: string,
     sourceUrl?: string,
     expectedSha256?: string
   ) => {
+    if (pendingDownloads.includes(modelId)) return;
+    setPendingDownloads((ids) => [...ids, modelId]);
     setErrorMsg(null);
+    const started = () => setPendingDownloads((ids) => ids.filter((id) => id !== modelId));
     desktopApi.startModelDownload(
       modelId,
-      (updated) => setModels(updated),
-      (msg) => setErrorMsg(msg),
+      (updated) => {
+        const target = updated.find((model) => model.model_id === modelId);
+        if (target) {
+          setModels((current) => current.some((model) => model.model_id === modelId)
+            ? current.map((model) => model.model_id === modelId ? target : model)
+            : [...current, target]);
+        }
+        started();
+      },
+      (msg) => { setErrorMsg(msg); started(); },
       quantization,
       sourceUrl,
       expectedSha256
@@ -486,7 +599,9 @@ export const App: React.FC = () => {
   const handleDownloadPreset = (modelIds: string[], quantizations?: Record<string, string>) => {
     for (const id of modelIds) {
       const target = models.find((m) => m.model_id === id);
-      if (target && target.state !== "installed" && target.state !== "downloading") {
+      const quantization = quantizations?.[id];
+      if (target && target.state !== "downloading" && target.state !== "verifying" &&
+          (target.state !== "installed" || (quantization && quantization !== target.selected_quantization))) {
         handleDownloadModel(id, quantizations?.[id]);
       }
     }
@@ -576,6 +691,8 @@ export const App: React.FC = () => {
 
               <OnboardingPage
                 locale={locale}
+                pendingDownloads={pendingDownloads}
+                startingRuntimeInstall={startingRuntimeInstall}
                 zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
                 theme={theme}
                 precheck={precheck}
@@ -654,8 +771,6 @@ export const App: React.FC = () => {
   const navItems: { id: PageId; label: string; icon: SymbolName; badge?: number }[] = [
     { id: "home", label: t.nav.home, icon: "home" },
     { id: "library", label: t.nav.library, icon: "book-open", badge: sessions.length },
-    { id: "detail", label: t.nav.detail, icon: "music" },
-    { id: "export", label: t.nav.export, icon: "download" },
     { id: "chat", label: t.nav.chat, icon: "chat-circle" },
     {
       id: "jobs",
@@ -665,6 +780,13 @@ export const App: React.FC = () => {
     },
     { id: "settings", label: t.nav.settings, icon: "gear" },
   ];
+
+  const topbarLabel =
+    page === "detail"
+      ? t.nav.detail
+      : page === "export"
+        ? t.nav.export
+        : navItems.find((n) => n.id === page)?.label;
 
   return (
     <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
@@ -679,7 +801,9 @@ export const App: React.FC = () => {
 
           <nav className="nav-list">
             {navItems.map((item) => {
-              const active = page === item.id;
+              const active =
+                page === item.id ||
+                (item.id === "library" && (page === "detail" || page === "export"));
               return (
                 <button
                   key={item.id}
@@ -688,16 +812,12 @@ export const App: React.FC = () => {
                   onClick={() => setPage(item.id)}
                   aria-current={active ? "page" : undefined}
                 >
-                  <SymIcon name={item.icon} size="sm" variant={active ? "filled" : "outlined"} />
+                  <SymIcon name={item.icon} size="sm" />
                   <span className="nav-label">{item.label}</span>
                   {item.badge !== undefined && (
-                    <Badge
-                      size="small"
-                      styleColor={active ? "red-subtle" : "gray-subtle"}
-                      className="tabular-nums"
-                    >
+                    <StatusBadge size="small" tone={active ? "primary" : "neutral"} tabular>
                       {item.badge}
-                    </Badge>
+                    </StatusBadge>
                   )}
                 </button>
               );
@@ -714,7 +834,7 @@ export const App: React.FC = () => {
         <div className="main-column">
           <header className="topbar">
             <div className="topbar-title">
-              <span>{navItems.find((n) => n.id === page)?.label}</span>
+              <span>{topbarLabel}</span>
               {recordingState === "recording" && (
                 <StatusBadge tone="negative" size="medium" pulse>
                   {t.status.recording}
@@ -743,7 +863,7 @@ export const App: React.FC = () => {
             </div>
           </header>
 
-          <main className="content-scroll">
+          <main ref={contentScrollRef} className="content-scroll">
             <div className="content-inner">
               {errorMsg && (
                 <DismissibleBanner
@@ -755,7 +875,16 @@ export const App: React.FC = () => {
                 />
               )}
 
-              {noticeMsg && (
+              {waitingForZoom && (
+                <DismissibleBanner
+                  type="information"
+                  title={t.zoomAuto.reconnecting}
+                  description={t.zoomAuto.reconnectingDescription.replace("{seconds}", String(settings.zoomGraceSeconds))}
+                  icon="clock"
+                />
+              )}
+
+              {noticeMsg && !waitingForZoom && (
                 <DismissibleBanner
                   type="information"
                   title={locale === "ja" ? "通知" : "Notice"}
@@ -765,6 +894,7 @@ export const App: React.FC = () => {
                 />
               )}
 
+          <div key={page} className="page-transition">
           {page === "home" && (
             <HomePage
               locale={locale}
@@ -772,8 +902,22 @@ export const App: React.FC = () => {
               sessions={sessions}
               jobs={jobs}
               recordingState={recordingState}
+              waitingForZoom={waitingForZoom}
               elapsedMs={elapsedMs}
-              meterLevels={meterLevels}
+              meterLevels={recordingState === "idle" ? EMPTY_METER_LEVELS : meterLevels}
+              livePanel={liveActive && (
+                <LiveTranscriptPanel
+                  key={liveTranscript.snapshot?.session_id ?? "pending"}
+                  locale={locale}
+                  snapshot={liveTranscript.snapshot}
+                  error={liveTranscript.error}
+                  paused={recordingState === "paused"}
+                  model={models.find((model) => model.model_id === LIVE_ASR_MODEL_ID)}
+                  startingDownload={pendingDownloads.includes(LIVE_ASR_MODEL_ID)}
+                  onDownload={() => handleDownloadModel(LIVE_ASR_MODEL_ID)}
+                  onOpenSettings={() => setPage("settings")}
+                />
+              )}
               searchQuery={searchQuery}
               searchHits={searchHits}
               zoomStatus={zoomStatus}
@@ -785,6 +929,7 @@ export const App: React.FC = () => {
                 try {
                   setElapsedMs(0);
                   const created = await desktopApi.startManualRecording(title, courseId, audioSource);
+                  setMeterLevels(EMPTY_METER_LEVELS);
                   setSelectedSessionId(created.session_id);
                   await refreshCore();
                 } catch (err) {
@@ -808,11 +953,10 @@ export const App: React.FC = () => {
               onStopRecording={async () => {
                 try {
                   await desktopApi.stopRecording(elapsedMs);
+                  setZoomReconnectPending(false);
                   setElapsedMs(0);
-                  setMeterLevels([0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08]);
                   await refreshCore();
-                  await loadSessionDetail(selectedSessionId);
-                  setNoticeMsg("録音を保存しました。");
+                  setNoticeMsg(t.home.recordingSaved);
                 } catch (err) {
                   showError(err);
                 }
@@ -848,6 +992,8 @@ export const App: React.FC = () => {
               courses={courses}
               sessions={sessions}
               onOpenSession={(id) => handleOpenSession(id)}
+              onExportSession={(id) => handleOpenExport(id, "library")}
+              onRenameSession={(id, title) => void handleRenameSession(id, title)}
               onCreateCourse={async (name, code) => {
                 try {
                   await desktopApi.createCourse(name, code);
@@ -879,10 +1025,19 @@ export const App: React.FC = () => {
               session={selectedSession}
               revisions={revisions}
               summaries={summaries}
-              audioDataUrl={audioDataUrl}
+              sessionAudio={sessionAudio}
               loading={detailLoading}
               transcribing={transcribing}
+              generatingSummary={generatingSummary}
               initialSeekMs={seekMs}
+              onBack={() => setPage("library")}
+              onExport={() => {
+                if (selectedSession) handleOpenExport(selectedSession.session_id, "detail");
+              }}
+              onRenameSession={async (title) => {
+                if (!selectedSession) return;
+                await handleRenameSession(selectedSession.session_id, title);
+              }}
               onTranscribe={async () => {
                 if (!selectedSession) return;
                 setTranscribing(true);
@@ -893,7 +1048,7 @@ export const App: React.FC = () => {
                     settings.defaultAsrModel
                   );
                   await refreshCore();
-                  await loadSessionDetail(selectedSession.session_id);
+                  await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
                   if (res.job.status === "succeeded") {
                     setNoticeMsg(res.message);
                   } else {
@@ -910,7 +1065,7 @@ export const App: React.FC = () => {
                 try {
                   await desktopApi.saveDerivedEdit(selectedSession.session_id, parentRevId, segId, text);
                   await refreshCore();
-                  await loadSessionDetail(selectedSession.session_id);
+                  await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
                 } catch (err) {
                   showError(err);
                 }
@@ -920,30 +1075,29 @@ export const App: React.FC = () => {
                 try {
                   await desktopApi.restoreRevision(selectedSession.session_id, revId);
                   await refreshCore();
-                  await loadSessionDetail(selectedSession.session_id);
+                  await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
                 } catch (err) {
                   showError(err);
                 }
               }}
-              onGenerateSummary={async (templateId) => {
+              onGenerateSummary={async (templateId, customPrompt) => {
                 if (!selectedSession) return;
+                setGeneratingSummary(true);
+                setErrorMsg(null);
                 try {
-                  const out = await desktopApi.generateLocalSummary(selectedSession.session_id, templateId);
-                  await loadSessionDetail(selectedSession.session_id);
+                  const out = await desktopApi.generateLocalSummary(
+                    selectedSession.session_id,
+                    templateId,
+                    customPrompt
+                  );
+                  await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
                   if (out.fallbackReason) {
                     setNoticeMsg(t.detail.summaryFallback.replace("{reason}", out.fallbackReason));
                   }
                 } catch (err) {
                   showError(err);
-                }
-              }}
-              onUpdatePolicy={async (policy: SessionPolicy) => {
-                if (!selectedSession) return;
-                try {
-                  await desktopApi.updatePolicy(selectedSession.session_id, policy);
-                  await refreshCore();
-                } catch (err) {
-                  showError(err);
+                } finally {
+                  setGeneratingSummary(false);
                 }
               }}
             />
@@ -957,6 +1111,8 @@ export const App: React.FC = () => {
               revision={activeRevision}
               summaries={summaries}
               detailLoading={detailLoading}
+              backLabel={exportReturnPage === "detail" ? t.export.backToSession : t.export.backToLibrary}
+              onBack={() => setPage(exportReturnPage)}
               onSelectSession={(id) => setSelectedSessionId(id)}
               onNotice={setNoticeMsg}
               onError={setErrorMsg}
@@ -1025,6 +1181,7 @@ export const App: React.FC = () => {
               onOpenOnboarding={() => setReopenedOnboarding(true)}
             />
           )}
+          </div>
             </div>
           </main>
         </div>

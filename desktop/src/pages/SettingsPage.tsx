@@ -84,8 +84,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onOpenOnboarding,
 }) => {
   const [tab, setTab] = useState<SettingsTab>("general");
+  const [customRetentionMode, setCustomRetentionMode] = useState(false);
   const t = getMessages(locale);
   const isJa = locale === "ja";
+
+  const RETENTION_PRESETS = [0, 30, 90, 180, 365] as const;
+  const isPresetRetention = (RETENTION_PRESETS as readonly number[]).includes(settings.retentionDays);
+  const retentionSelectValue =
+    customRetentionMode || !isPresetRetention ? "custom" : String(settings.retentionDays);
+
+  const retentionOptions = useMemo(
+    () => [
+      { value: "0", label: t.settings.retentionUnlimited },
+      { value: "30", label: t.settings.retentionDaysOption.replace("{days}", "30") },
+      { value: "90", label: t.settings.retentionDaysOption.replace("{days}", "90") },
+      { value: "180", label: t.settings.retentionDaysOption.replace("{days}", "180") },
+      { value: "365", label: t.settings.retentionDaysOption.replace("{days}", "365") },
+      { value: "custom", label: t.settings.retentionCustom },
+    ],
+    [t.settings.retentionUnlimited, t.settings.retentionDaysOption, t.settings.retentionCustom]
+  );
 
   const asrModelOptions = useMemo(
     () => [
@@ -128,7 +146,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       {/* Tab 1: General & Recording */}
       {tab === "general" && (
-        <div className="stack">
+        <div key="general" className="stack panel-transition">
           <section className="card stack">
             <h2 className="card-title">
               <SymIcon name="mic" size="sm" className="sd-icon-primary" />
@@ -183,12 +201,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div className="row-between">
               <div className="stack-xs">
                 <label htmlFor="settings-zoom-grace" className="section-label">
-                  {isJa ? "再接続の猶予（秒）" : "Reconnect grace (sec)"}
+                  {t.zoomAuto.graceLabel}
                 </label>
                 <div className="muted">
-                  {isJa
-                    ? "この時間内に会議へ戻れば、同じ録音を続けます。"
-                    : "Rejoining within this time continues the same recording."}
+                  {t.zoomAuto.graceHint}
                 </div>
               </div>
               <div className="sd-field-number">
@@ -197,14 +213,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   fullWidth
                   className="mono tabular-nums"
                   type="number"
-                  min={5}
-                  max={300}
-                  value={settings.zoomGraceSeconds}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      zoomGraceSeconds: Math.max(5, Number(e.target.value) || 30),
-                    })
-                  }
+                  min={0}
+                  max={600}
+                  key={settings.zoomGraceSeconds}
+                  defaultValue={settings.zoomGraceSeconds}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  onBlur={(e) => {
+                    const input = e.currentTarget;
+                    if (input.value === "" || !input.validity.valid) {
+                      input.value = String(settings.zoomGraceSeconds);
+                    } else if (input.valueAsNumber !== settings.zoomGraceSeconds) {
+                      onUpdateSettings({ zoomGraceSeconds: input.valueAsNumber });
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -257,7 +280,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       {/* Tab 2: AI & Models */}
       {tab === "models" && (
-        <div className="stack">
+        <div key="models" className="stack panel-transition">
           <section className="card stack">
             <AsrRuntimePanel
               locale={locale}
@@ -355,7 +378,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       {/* Tab 3: Integrations & Optional Server */}
       {tab === "integrations" && (
-        <div className="grid-2">
+        <div key="integrations" className="grid-2 panel-transition">
           <section className="card stack">
             <h2 className="card-title">
               <SymIcon name="cloud" size="sm" className="sd-icon-primary" />
@@ -387,7 +410,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       {/* Tab 4: Storage & Setup */}
       {tab === "storage" && (
-        <div className="stack">
+        <div key="storage" className="stack panel-transition">
           <StorageLocationsCard locale={locale} />
           <section className="card stack">
             <h2 className="card-title">
@@ -395,24 +418,53 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               {t.settings.privacyTitle}
             </h2>
             <div className="row-between">
-              <label htmlFor="settings-retention-days" className="section-label">
-                {isJa ? "音声の保持期間（日）" : "Audio retention (days)"}
+              <label htmlFor="settings-retention-select" className="section-label">
+                {t.settings.retentionLabel}
               </label>
-              <div className="sd-field-number">
-                <TextField
-                  id="settings-retention-days"
-                  fullWidth
-                  className="mono tabular-nums"
-                  type="number"
-                  min={7}
-                  max={3650}
-                  value={settings.retentionDays}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      retentionDays: Math.max(7, Number(e.target.value) || 365),
-                    })
-                  }
+              <div className="row">
+                <SerendieSelect
+                  id="settings-retention-select"
+                  className="sd-select-sm"
+                  items={retentionOptions}
+                  value={retentionSelectValue}
+                  onChange={(val) => {
+                    if (val === "custom") {
+                      setCustomRetentionMode(true);
+                      return;
+                    }
+                    setCustomRetentionMode(false);
+                    onUpdateSettings({ retentionDays: Number(val) });
+                  }}
+                  ariaLabel={t.settings.retentionLabel}
                 />
+                {retentionSelectValue === "custom" && (
+                  <div className="row">
+                    <div className="sd-field-number">
+                      <TextField
+                        id="settings-retention-days"
+                        fullWidth
+                        className="mono tabular-nums"
+                        type="number"
+                        min={7}
+                        max={3650}
+                        key={settings.retentionDays}
+                        defaultValue={settings.retentionDays || undefined}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") e.currentTarget.blur();
+                        }}
+                        onBlur={(e) => {
+                          const input = e.currentTarget;
+                          if (input.value === "" || !input.validity.valid) {
+                            input.value = settings.retentionDays ? String(settings.retentionDays) : "";
+                          } else if (input.valueAsNumber !== settings.retentionDays) {
+                            onUpdateSettings({ retentionDays: input.valueAsNumber });
+                          }
+                        }}
+                      />
+                    </div>
+                    <span className="muted">{t.settings.retentionDaysUnit}</span>
+                  </div>
+                )}
               </div>
             </div>
             <Divider color="light" />

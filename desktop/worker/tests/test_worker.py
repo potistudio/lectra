@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 
+from lectra_worker import main as worker_module
 from lectra_worker.main import serve_stdio
 
 
@@ -241,3 +242,32 @@ def test_summary_records_the_model_that_actually_ran(models_dir: Path) -> None:
     assert by_id["c"]["error"]["code"] == "POLICY_DENIED"
     assert "sk-secret-value" not in json.dumps(by_id["c"])
     assert by_id["u"]["error"]["code"] == "INVALID_PARAMS"
+
+
+def test_custom_summary_passes_prompt_to_the_configured_model(models_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original_adapter = worker_module.OllamaLLMAdapter
+    requests = []
+
+    def transport(url, headers, body, timeout):
+        requests.append(body)
+        return {"message": {"content": "- 規制の事例 [S2]"}}
+
+    monkeypatch.setattr(worker_module, "OllamaLLMAdapter", lambda model, base_url: original_adapter(model, base_url=base_url, transport=transport))
+    session_id = str(uuid4())
+    prompt = "規制に関する発話だけを箇条書きにしてください。"
+    params = {
+        "session_id": session_id,
+        "revision": _revision(session_id),
+        "provider": "ollama",
+        "model_id": "qwen3.5:9b",
+        "template_id": "custom",
+        "custom_prompt": prompt,
+    }
+    worker = worker_module.LocalInferenceWorker(models_dir)
+    response = worker.handle_request({"id": "custom", "method": "summarize", "params": params})
+    assert response["ok"], response
+    assert response["result"]["template_id"] == "custom"
+    assert requests[0]["messages"][1]["content"].startswith(prompt)
+
+    response = worker.handle_request({"id": "extractive", "method": "summarize", "params": {**params, "provider": "local"}})
+    assert response["error"]["code"] == "LLM_UNAVAILABLE"

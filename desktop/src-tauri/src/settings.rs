@@ -95,8 +95,8 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
     if !(5_000..=120_000).contains(&settings.chunk_duration_ms) {
         return Err(StorageError::Invalid("chunk_duration_ms must be 5000..=120000".into()));
     }
-    if !(7..=3650).contains(&settings.retention_days) {
-        return Err(StorageError::Invalid("retention_days must be 7..=3650".into()));
+    if settings.retention_days != 0 && !(7..=3650).contains(&settings.retention_days) {
+        return Err(StorageError::Invalid("retention_days must be 0 (unlimited) or 7..=3650".into()));
     }
     if let Some(url) = &settings.server_url {
         let lower = url.to_ascii_lowercase();
@@ -226,6 +226,10 @@ mod tests {
         assert_eq!(load_app_settings(&store).unwrap().retention_days, 30);
 
         s.retention_days = 0;
+        save_app_settings(&store, &s).unwrap();
+        assert_eq!(load_app_settings(&store).unwrap().retention_days, 0);
+
+        s.retention_days = 6;
         assert!(save_app_settings(&store, &s).is_err());
     }
 

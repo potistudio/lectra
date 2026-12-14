@@ -149,11 +149,16 @@ class LocalInferenceWorker:
             session_id=UUID(params["session_id"]),
             revision=revision,
             template_id=params.get("template_id", "lecture_summary"),
+            custom_prompt=params.get("custom_prompt"),
             provider=adapter.provider_name,
             model_id=getattr(adapter, "model_id", None) or adapter.provider_name,
             is_cloud_provider=adapter.is_cloud or bool(params.get("is_cloud_provider", False)),
             policy=self._policy(params),
         )
+        if sum_req.template_id == "custom" and not (sum_req.custom_prompt or "").strip():
+            raise RequestError("INVALID_PARAMS", "custom summary requires a prompt")
+        if sum_req.custom_prompt and adapter.provider_name == LocalExtractiveLLMAdapter.provider_name:
+            raise RequestError("LLM_UNAVAILABLE", "custom summary requires an instruction-following model")
         try:
             summary = adapter.summarize(sum_req)
         except LLMProviderError as exc:

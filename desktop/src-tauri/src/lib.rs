@@ -2,9 +2,11 @@ pub mod asr_runtime;
 mod crispasr_engine;
 pub mod audio_capture;
 pub mod audio_import;
+pub mod auto_process;
 pub mod commands;
 pub mod exporter;
 pub mod local_summary;
+mod live_recording;
 pub mod model_manager;
 pub mod models;
 pub mod ollama_install;
@@ -23,6 +25,8 @@ pub mod zoom_window;
 
 #[cfg(test)]
 mod tests_asr_runtime;
+#[cfg(test)]
+mod tests_auto_process;
 #[cfg(test)]
 mod tests_backend;
 #[cfg(test)]
@@ -162,6 +166,8 @@ pub fn run() {
             commands::get_recording_state,
             commands::get_audio_level,
             commands::get_audio_level_report,
+            live_recording::poll_live_transcript,
+            live_recording::ask_live_recording,
             commands::read_session_audio_wav,
             commands::read_session_audio,
             commands::pick_audio_file,

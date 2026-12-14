@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Banner, Button, Divider, Steps, Switch } from "@serendie/ui";
+import { Banner, Button, Divider, ProgressIndicator, Steps, Switch } from "@serendie/ui";
 import {
   AiProfile,
   AsrRuntimeDetection,
@@ -8,6 +8,7 @@ import {
   EnvironmentPrecheck,
   LocalSettingsState,
   ModelItem,
+  LIVE_ASR_MODEL_ID,
   PermissionActionResult,
   SelfTestResult,
 } from "../api/client";
@@ -27,6 +28,8 @@ interface OnboardingPageProps {
   theme: "light" | "dark";
   precheck: EnvironmentPrecheck;
   models: ModelItem[];
+  pendingDownloads: string[];
+  startingRuntimeInstall: boolean;
   settings: LocalSettingsState;
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
@@ -73,6 +76,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   theme,
   precheck,
   models,
+  pendingDownloads,
+  startingRuntimeInstall,
   settings,
   selfTestByModel,
   testingModelId,
@@ -107,6 +112,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   const [showCustomModels, setShowCustomModels] = useState(false);
   const [profileTouched, setProfileTouched] = useState(false);
   const [asrQuantByModel, setAsrQuantByModel] = useState<Record<string, string>>({});
+  const [summarySetupActive, setSummarySetupActive] = useState(false);
   const isJa = locale === "ja";
   const t = getMessages(locale);
 
@@ -172,7 +178,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
 
   const targetBundleIds = activeBundleAsrId
     ? [
-        activeBundleAsrId,
+        ...new Set([activeBundleAsrId, LIVE_ASR_MODEL_ID]),
         ...(settings.summaryEngine === "ollama"
           ? [settings.defaultLlmModel, OLLAMA_EMBEDDING_MODEL]
           : []),
@@ -187,7 +193,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       recommendedQuant
     : recommendedQuant;
 
-  const bundleOllamaIds = targetBundleIds.filter((id) => id !== activeBundleAsrId);
+  const bundleOllamaIds = targetBundleIds.filter((id) => id !== activeBundleAsrId && id !== LIVE_ASR_MODEL_ID);
   const pendingOllamaIds = useRef<string[]>([]);
   const ollamaSetup = useOllamaSetup(() => {
     if (pendingOllamaIds.current.length > 0) onDownloadPreset(pendingOllamaIds.current);
@@ -195,10 +201,25 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   });
   const needsOllama =
     bundleOllamaIds.length > 0 && ollamaSetup.status !== null && !ollamaSetup.status.running;
+  const refreshOllama = ollamaSetup.refresh;
+  useEffect(() => {
+    if (step === 5) void refreshOllama();
+  }, [step, refreshOllama]);
+  const runtimeState = asrRuntimeStatus?.state;
+  const downloadsActive = startingRuntimeInstall || runningRuntimeSelfTest ||
+    runtimeState === "downloading" || runtimeState === "verifying" || runtimeState === "extracting" ||
+    summarySetupActive || ollamaSetup.active || pendingDownloads.length > 0 ||
+    models.some((model) => model.state === "downloading" || model.state === "verifying");
+  const bundleReady = targetBundleIds.every((id) => {
+    const model = models.find((item) => item.model_id === id);
+    return model?.state === "installed" &&
+      (id !== activeBundleAsrId || model.selected_quantization === activeBundleAsrQuant);
+  });
+  const finishReady = bundleReady && (!activeBundleAsrId || runtimeState === "installed");
   const startBundle = async () => {
     const quants = activeBundleAsrId ? { [activeBundleAsrId]: activeBundleAsrQuant } : undefined;
     if (needsOllama && ollamaSetup.status?.supported) {
-      if (activeBundleAsrId) onDownloadPreset([activeBundleAsrId], quants);
+      onDownloadPreset(targetBundleIds.filter((id) => !bundleOllamaIds.includes(id)), quants);
       pendingOllamaIds.current = bundleOllamaIds;
       await ollamaSetup.start();
     } else {
@@ -259,7 +280,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         <div className="row-between">
           <h2 className="page-heading">{t.onboarding.title}</h2>
           {onCloseReopen && (
-            <Button styleType="outlined" size="small" onClick={onCloseReopen}>
+            <Button styleType="outlined" size="small" disabled={downloadsActive} onClick={onCloseReopen}>
               {t.onboarding.backToApp}
             </Button>
           )}
@@ -272,7 +293,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           step={step - 1}
           onStepChange={(details) => {
             const targetStep = (details.step + 1) as Step;
-            if (targetStep < step) {
+            if (targetStep < step && !(step === 4 && summarySetupActive)) {
               setStep(targetStep);
             }
           }}
@@ -558,6 +579,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             models={models}
             onUpdateSettings={onUpdateSettings}
             onDownloadModel={(id) => onDownloadModel(id)}
+            onSetupActiveChange={setSummarySetupActive}
           />
         </section>
       )}
@@ -592,26 +614,50 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                         ? "軽量"
                         : "Light"}
                   </strong>
-                  <div className="muted mono">
-                    {targetBundleIds
-                      .map((id) =>
-                        id === activeBundleAsrId ? `${id} (${activeBundleAsrQuant})` : id
-                      )
-                      .join(" · ")}
-                  </div>
                 </div>
                 <Button
                   type="button"
                   styleType="filled"
                   size="small"
-                  disabled={ollamaSetup.active}
+                  disabled={downloadsActive || bundleReady ||
+                    (!ollamaSetup.status && bundleOllamaIds.length > 0 && !ollamaSetup.error)}
                   leftIcon={<SymIcon name="download" size="xs" />}
                   onClick={() => void startBundle()}
                 >
-                  {isJa ? "まとめて取得" : "Download All"}
+                  {downloadsActive ? t.onboarding.downloadsInProgress : t.onboarding.downloadBundle}
                 </Button>
               </div>
-              {needsOllama && ollamaSetup.status && (
+              <ul className="stack-sm bundle-downloads">
+                {targetBundleIds.map((id) => {
+                  const model = models.find((item) => item.model_id === id);
+                  const starting = pendingDownloads.includes(id);
+                  const downloading = model?.state === "downloading";
+                  const percent = Math.round((model?.progress ?? 0) * 100);
+                  const state = id === activeBundleAsrId && model?.state === "installed" &&
+                    model.selected_quantization !== activeBundleAsrQuant ? "not_installed" : model?.state;
+                  const name = model?.display_name ?? id;
+                  return (
+                    <li key={id} className="stack-xs">
+                      <div className="row-between">
+                        <span>
+                          {name}{id === activeBundleAsrId ? ` (${activeBundleAsrQuant})` : ""}
+                          {id === LIVE_ASR_MODEL_ID && id !== activeBundleAsrId && ` · ${t.liveRecording.title}`}
+                        </span>
+                        <span className="muted tabular-nums">
+                          {starting ? t.onboarding.downloadStarting : t.models.states[state ?? "not_installed"]}
+                          {downloading && !starting ? ` ${percent}%` : ""}
+                        </span>
+                      </div>
+                      {(starting || downloading || state === "verifying") && (
+                        <ProgressIndicator type="linear" size="small" value={downloading && !starting ? percent : undefined}
+                          max={100} className="sd-progress-full" aria-label={t.models.progressAriaLabel.replace("{name}", name)} />
+                      )}
+                      {model?.error && <div className="muted">{model.error}</div>}
+                    </li>
+                  );
+                })}
+              </ul>
+              {(needsOllama || ollamaSetup.active || ollamaSetup.error) && (
                 <OllamaSetupProgress locale={locale} setup={ollamaSetup} />
               )}
               {needsOllama && <div className="muted">{t.summaryEngine.bundleNoteOllama}</div>}
@@ -697,12 +743,17 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       )}
 
       {/* Footer Navigation */}
+      {(downloadsActive || (step === 5 && !bundleReady)) && (
+        <p className="muted" role="status">
+          {downloadsActive ? t.onboarding.downloadWait : t.onboarding.downloadRequired}
+        </p>
+      )}
       <div className="row-between">
         <Button
           type="button"
           styleType="outlined"
           size="small"
-          disabled={step === 1}
+          disabled={step === 1 || (step === 4 && summarySetupActive)}
           leftIcon={<SymIcon name="arrow-left" size="xs" />}
           onClick={() => setStep((s) => Math.max(1, s - 1) as Step)}
         >
@@ -713,8 +764,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           <Button
             type="button"
             styleType="filled"
-            size="small"
-            rightIcon={<SymIcon name="arrow-right" size="xs" />}
+            size="medium"
+            disabled={downloadsActive}
+            rightIcon={<SymIcon name="arrow-right" size="sm" />}
             onClick={() => setStep((s) => Math.min(5, s + 1) as Step)}
           >
             {isJa ? "次へ" : "Next"}
@@ -723,8 +775,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           <Button
             type="button"
             styleType="filled"
-            size="small"
-            leftIcon={<SymIcon name="check-circle" size="xs" />}
+            size="medium"
+            disabled={downloadsActive || !finishReady}
+            leftIcon={<SymIcon name="check-circle" size="sm" />}
             onClick={onComplete}
           >
             {isJa ? "完了" : "Done"}

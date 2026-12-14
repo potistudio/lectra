@@ -21,6 +21,7 @@
 //! dropped (counted) if that thread falls behind.
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -29,11 +30,52 @@ use std::time::{Duration, Instant};
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 pub const CHUNK_MS: i64 = 30_000;
-pub const LEVEL_HISTORY: usize = 8;
+pub const LEVEL_HISTORY: usize = 128;
 const CHUNK_SAMPLES: usize = (TARGET_SAMPLE_RATE as i64 * CHUNK_MS / 1000) as usize;
 const CHANNEL_CAPACITY: usize = 512;
-/// Window used for one RMS level reading (~50 ms at 16 kHz).
-const LEVEL_WINDOW: usize = 800;
+/// Window used for one RMS level reading (10 ms at 16 kHz).
+const LEVEL_WINDOW: usize = (TARGET_SAMPLE_RATE / 100) as usize;
+const LIVE_WINDOW: usize = TARGET_SAMPLE_RATE as usize * 6;
+const LIVE_BUFFER: usize = LIVE_WINDOW * 4;
+
+#[derive(Default)]
+struct LiveAudio {
+    samples: VecDeque<i16>,
+    end_frame: u64,
+}
+
+pub(crate) struct LiveAudioWindow {
+    pub start_frame: u64,
+    pub end_frame: u64,
+    pub samples: Vec<i16>,
+}
+
+impl LiveAudio {
+    fn push(&mut self, samples: &[i16]) {
+        self.end_frame += samples.len() as u64;
+        let drop = (self.samples.len() + samples.len()).saturating_sub(LIVE_BUFFER);
+        let from_buffer = drop.min(self.samples.len());
+        self.samples.drain(..from_buffer);
+        self.samples.extend(&samples[drop - from_buffer..]);
+    }
+
+    fn window(&self, after: u64, paused: bool) -> Option<LiveAudioWindow> {
+        let oldest = self.end_frame - self.samples.len() as u64;
+        let start = after.max(oldest);
+        let available = self.end_frame.saturating_sub(start) as usize;
+        let minimum = if paused { TARGET_SAMPLE_RATE as usize } else { LIVE_WINDOW };
+        if available < minimum {
+            return None;
+        }
+        let count = available.min(LIVE_WINDOW);
+        let offset = (start - oldest) as usize;
+        Some(LiveAudioWindow {
+            start_frame: start,
+            end_frame: start + count as u64,
+            samples: self.samples.range(offset..offset + count).copied().collect(),
+        })
+    }
+}
 
 /// One finished 16 kHz mono PCM16 WAV chunk, positioned on the recorded timeline.
 #[derive(Debug, Clone)]
@@ -68,16 +110,29 @@ pub struct CaptureStats {
     pub last_error: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AudioLevelReport {
     /// Most recent level, 0.0..=1.0 (dB-scaled RMS, -60 dBFS → 0.0, 0 dBFS → 1.0).
     pub level: f32,
     /// Last `LEVEL_HISTORY` levels, oldest first.
-    pub history: [f32; LEVEL_HISTORY],
+    pub history: Vec<f32>,
     pub capturing: bool,
     pub paused: bool,
     pub device_name: Option<String>,
     pub error: Option<String>,
+}
+
+impl Default for AudioLevelReport {
+    fn default() -> Self {
+        Self {
+            level: 0.0,
+            history: vec![0.0; LEVEL_HISTORY],
+            capturing: false,
+            paused: false,
+            device_name: None,
+            error: None,
+        }
+    }
 }
 
 enum Msg {
@@ -92,6 +147,7 @@ struct Shared {
     dropped: AtomicU64,
     levels: Mutex<[f32; LEVEL_HISTORY]>,
     error: Mutex<Option<String>>,
+    live: Mutex<LiveAudio>,
 }
 
 impl Shared {
@@ -101,6 +157,7 @@ impl Shared {
             dropped: AtomicU64::new(0),
             levels: Mutex::new([0.0; LEVEL_HISTORY]),
             error: Mutex::new(None),
+            live: Mutex::new(LiveAudio::default()),
         }
     }
 
@@ -291,6 +348,7 @@ impl Pipeline {
         if let Some(r) = self.resampler.as_mut() {
             r.process(&mono, &mut resampled);
         }
+        let mut pcm = Vec::with_capacity(resampled.len());
         for s in resampled {
             let s = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
             self.level_buf.push(s);
@@ -298,7 +356,13 @@ impl Pipeline {
                 self.shared.push_level(rms_to_level(rms(&self.level_buf)));
                 self.level_buf.clear();
             }
-            self.pending.push((s * i16::MAX as f32).round() as i16);
+            pcm.push((s * i16::MAX as f32).round() as i16);
+        }
+        if let Ok(mut live) = self.shared.live.lock() {
+            live.push(&pcm);
+        }
+        for sample in pcm {
+            self.pending.push(sample);
             if self.pending.len() >= CHUNK_SAMPLES {
                 if let Err(e) = self.emit() {
                     self.shared.set_error(e);
@@ -399,6 +463,10 @@ pub struct CaptureHandle {
 }
 
 impl CaptureHandle {
+    pub(crate) fn live_window(&self, after: u64, paused: bool) -> Option<LiveAudioWindow> {
+        self.shared.live.lock().ok()?.window(after, paused)
+    }
+
     pub fn start(source: CaptureSource, sink: ChunkSink) -> Result<Self, String> {
         let shared = Arc::new(Shared::new());
         let (tx, rx) = mpsc::sync_channel::<Msg>(CHANNEL_CAPACITY);
@@ -482,7 +550,7 @@ impl CaptureHandle {
         let history = self.shared.levels.lock().map(|l| *l).unwrap_or([0.0; LEVEL_HISTORY]);
         AudioLevelReport {
             level: history[LEVEL_HISTORY - 1],
-            history,
+            history: history.to_vec(),
             capturing: !self.stopped,
             paused: self.is_paused(),
             device_name: self.device_name.clone(),
@@ -758,6 +826,25 @@ mod process_loopback {
 mod tests {
     use super::*;
 
+    #[test]
+    fn live_audio_windows_keep_recording_offsets_and_bound_the_backlog() {
+        let mut live = LiveAudio::default();
+        live.push(&vec![200; LIVE_WINDOW - 1]);
+        assert!(live.window(0, false).is_none());
+        assert_eq!(live.window(0, true).unwrap().samples.len(), LIVE_WINDOW - 1);
+        live.push(&[400]);
+        let window = live.window(0, false).unwrap();
+        assert_eq!((window.start_frame, window.end_frame), (0, LIVE_WINDOW as u64));
+        assert_eq!(window.samples[LIVE_WINDOW - 1], 400);
+        assert!(live.window(window.end_frame, false).is_none());
+
+        live.push(&vec![300; LIVE_BUFFER + 500]);
+        assert_eq!(live.samples.len(), LIVE_BUFFER);
+        let window = live.window(0, false).unwrap();
+        assert_eq!(window.start_frame, (LIVE_WINDOW + 500) as u64);
+        assert!(window.samples.iter().all(|&sample| sample == 300));
+    }
+
     fn collecting_sink() -> (ChunkSink, Arc<Mutex<Vec<PcmChunk>>>) {
         let store = Arc::new(Mutex::new(Vec::new()));
         let s2 = Arc::clone(&store);
@@ -842,13 +929,16 @@ mod tests {
         let mut cap = CaptureHandle::start(CaptureSource::Synthetic, sink).unwrap();
         cap.push_samples(&vec![0.0; 16_000], 16_000, 1).unwrap();
         cap.pause().unwrap();
-        assert_eq!(cap.level().level, 0.0);
+        assert!(cap.level().history.iter().all(|&level| level == 0.0));
         cap.resume().unwrap();
         cap.push_samples(&tone(16_000, 1, 500, 0.5), 16_000, 1).unwrap();
         // pipeline is asynchronous: a pause round-trip guarantees the samples were processed
         cap.pause().unwrap();
         let lvl = cap.level();
-        assert!(lvl.history.iter().any(|l| *l > 0.5), "{:?}", lvl.history);
+        assert_eq!(lvl.history.len(), 128);
+        assert!(lvl.history[..78].iter().all(|&level| level == 0.0));
+        assert!(lvl.history[78..127].iter().all(|&level| level > 0.5));
+        assert_eq!(lvl.level, 0.0); // Pausing appends a zero reading.
         assert!(lvl.paused);
         cap.stop().unwrap();
         assert_eq!(chunks.lock().unwrap().len(), 2);

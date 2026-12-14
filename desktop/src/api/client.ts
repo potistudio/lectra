@@ -7,7 +7,6 @@ import {
   SCHEMA_VERSION,
   SearchHit,
   SessionMetadata,
-  SessionPolicy,
   Summary,
   TranscriptRevision,
   createDefaultPolicy,
@@ -23,6 +22,15 @@ declare global {
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
+}
+
+export const LIVE_ASR_MODEL_ID = "cohere-transcribe-2.0-nano";
+
+export interface LiveTranscriptSnapshot {
+  session_id: string;
+  status: "listening" | "missing_model" | "missing_runtime" | "busy" | "no_capture";
+  segments: { start_ms: number; text: string }[];
+  skipped_audio: boolean;
 }
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -41,7 +49,7 @@ export interface StorageLocations {
 
 /** Emitted by the Rust Zoom auto-recorder (`zoom_auto.rs`). */
 export interface ZoomAutoRecordEvent {
-  kind: "started" | "paused" | "resumed" | "stopped" | "error";
+  kind: "started" | "waiting_for_reconnect" | "reconnected" | "resumed" | "stopped" | "error";
   session_id: string | null;
   message: string | null;
 }
@@ -51,6 +59,12 @@ export async function onZoomAutoRecord(cb: (e: ZoomAutoRecordEvent) => void): Pr
   if (!isTauriRuntime()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   return listen<ZoomAutoRecordEvent>("zoom-auto-record", (ev) => cb(ev.payload));
+}
+
+export async function onSessionProcessingUpdated(cb: (sessionId: string) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ session_id: string }>("session-processing-updated", (event) => cb(event.payload.session_id));
 }
 
 export const EXPORT_PRESETS: ExportPreset[] = [
@@ -384,6 +398,13 @@ export interface TranscribeResult {
   message: string;
 }
 
+export const EMPTY_METER_LEVELS = Array<number>(128).fill(0);
+
+export interface SessionAudio {
+  dataUrl: string;
+  waveformPeaks: number[] | null;
+}
+
 // ---------- Browser-only Demo State (NEVER used when isTauriRuntime() is true) ----------
 
 const DEMO_RUNTIME_VARIANTS: AsrRuntimeVariantInfo[] = [
@@ -536,6 +557,7 @@ const demoSummaries: Record<string, Summary[]> = {
 
 let demoJobs: Job[] = [];
 let demoRecordingState: RecordingState = "idle";
+let demoMeterLevels = EMPTY_METER_LEVELS;
 let demoSettings: LocalSettingsState = {
   onboardingCompleted: false,
   language: "ja",
@@ -717,7 +739,7 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     autoRecordZoom: Boolean(raw.auto_record_enabled),
     zoomAutoFillTitle: raw.zoom_auto_fill_title !== undefined ? Boolean(raw.zoom_auto_fill_title) : true,
     zoomAutoStart: Boolean(raw.zoom_auto_start ?? false),
-    zoomGraceSeconds: Math.max(5, Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000)),
+    zoomGraceSeconds: Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000),
     captureMic: Boolean(raw.microphone_enabled ?? false),
     defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
     defaultLlmModel: String(raw.llm_model_id ?? "qwen3.5:9b"),
@@ -899,6 +921,19 @@ export const desktopApi = {
     return [...demoSessions];
   },
 
+  async renameSession(sessionId: string, title: string): Promise<SessionMetadata> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<SessionMetadata>("update_session_metadata", { sessionId, patch: { title } });
+    }
+    const trimmed = title.trim();
+    if (!trimmed || [...trimmed].length > 512) throw new Error("Title must be 1–512 characters");
+    const session = demoSessions.find((item) => item.session_id === sessionId);
+    if (!session) throw new Error("Session not found");
+    const updated = { ...session, title: trimmed, version: session.version + 1 };
+    demoSessions = demoSessions.map((item) => (item.session_id === sessionId ? updated : item));
+    return updated;
+  },
+
   async deleteSession(sessionId: string, mode: "soft" | "hard"): Promise<DeletionNotice> {
     if (isTauriRuntime()) {
       const report = await tauriInvoke<any>("delete_session", { sessionId, mode });
@@ -927,15 +962,23 @@ export const desktopApi = {
     return demoRecordingState;
   },
 
+  async pollLiveTranscript(): Promise<LiveTranscriptSnapshot | null> {
+    if (!isTauriRuntime()) return null;
+    return tauriInvoke("poll_live_transcript");
+  },
+
+  async askLiveRecording(sessionId: string, question: string, locale: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Live recording questions require the desktop app");
+    return tauriInvoke("ask_live_recording", { sessionId, question, locale });
+  },
+
   async getAudioLevels(): Promise<number[]> {
     if (isTauriRuntime()) {
-      try {
-        return await tauriInvoke<number[]>("get_audio_level");
-      } catch {
-        return [0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05];
-      }
+      return tauriInvoke<number[]>("get_audio_level");
     }
-    return Array.from({ length: 8 }, () => 0.2 + Math.random() * 0.7);
+    if (demoRecordingState !== "recording") return demoMeterLevels;
+    demoMeterLevels = [...demoMeterLevels.slice(3), ...Array.from({ length: 3 }, () => Math.random() * 0.85)];
+    return demoMeterLevels;
   },
 
   async startManualRecording(
@@ -952,6 +995,7 @@ export const desktopApi = {
       });
     }
     demoRecordingState = "recording";
+    demoMeterLevels = EMPTY_METER_LEVELS;
     const id = crypto.randomUUID();
     const session: SessionMetadata = {
       schema_version: SCHEMA_VERSION,
@@ -1106,10 +1150,19 @@ export const desktopApi = {
     return session;
   },
 
-  async readSessionAudioDataUrl(sessionId: string): Promise<string | null> {
+  async readSessionAudio(sessionId: string): Promise<SessionAudio | null> {
     if (!isTauriRuntime()) return null;
-    const b64 = await tauriInvoke<string>("read_session_audio_wav", { sessionId });
-    return b64 ? `data:audio/wav;base64,${b64}` : null;
+    const audio = await tauriInvoke<{
+      mime_type: string;
+      base64: string;
+      waveform_peaks: number[] | null;
+    }>("read_session_audio", { sessionId });
+    return audio.base64
+      ? {
+          dataUrl: `data:${audio.mime_type};base64,${audio.base64}`,
+          waveformPeaks: audio.waveform_peaks,
+        }
+      : null;
   },
 
   async transcribeSession(sessionId: string, modelId?: string): Promise<TranscribeResult> {
@@ -1196,18 +1249,22 @@ export const desktopApi = {
 
   async generateLocalSummary(
     sessionId: string,
-    templateId: string
+    templateId: string,
+    customPrompt?: string
   ): Promise<{ summary: Summary; fallbackReason: string | null }> {
     if (isTauriRuntime()) {
       const outcome = await tauriInvoke<{
         summary: Summary;
         used_fallback: boolean;
         fallback_reason?: string | null;
-      }>("create_local_summary", { sessionId, templateId, useWorker: true });
+      }>("create_local_summary", { sessionId, templateId, useWorker: true, customPrompt });
       return {
         summary: outcome.summary,
         fallbackReason: outcome.used_fallback ? outcome.fallback_reason ?? "worker unavailable" : null,
       };
+    }
+    if (templateId === "custom") {
+      throw new Error("カスタム要約はデスクトップアプリの AI 要約エンジンで利用できます。");
     }
     const revs = demoRevisions[sessionId] ?? [];
     const current = revs[revs.length - 1];
@@ -1230,18 +1287,6 @@ export const desktopApi = {
     };
     demoSummaries[sessionId] = [summary, ...(demoSummaries[sessionId] ?? [])];
     return { summary, fallbackReason: null };
-  },
-
-  async updatePolicy(sessionId: string, policy: SessionPolicy): Promise<SessionMetadata> {
-    if (isTauriRuntime()) {
-      return tauriInvoke<SessionMetadata>("update_session_policy", { sessionId, policy });
-    }
-    demoSessions = demoSessions.map((s) =>
-      s.session_id === sessionId ? { ...s, policy, version: s.version + 1 } : s
-    );
-    const updated = demoSessions.find((s) => s.session_id === sessionId);
-    if (!updated) throw new Error("Session not found");
-    return updated;
   },
 
   async searchFulltext(query: string): Promise<SearchHit[]> {
@@ -1480,31 +1525,24 @@ export const desktopApi = {
         expectedSha256: expectedSha256 || null,
       })
         .then(() => {
-          const poll = window.setInterval(() => {
-            void desktopApi
-              .listModels()
-              .then((list) => {
-                onProgress(list);
-                const item = list.find((m) => m.model_id === modelId);
-                if (!item || (item.state !== "downloading" && item.state !== "verifying")) {
-                  window.clearInterval(poll);
-                  activeDownloadTimers.delete(modelId);
-                  // A download that fails in the background must be visible, not silent.
-                  if (item?.state === "failed") {
-                    onError(`${modelId}: ${item.error ?? "download failed"}`);
-                  }
-                }
-              })
-              .catch(() => {
-                window.clearInterval(poll);
-                activeDownloadTimers.delete(modelId);
-              });
-          }, 450);
-          activeDownloadTimers.set(modelId, poll);
+          const poll = async () => {
+            try {
+              const list = await desktopApi.listModels();
+              onProgress(list);
+              const item = list.find((m) => m.model_id === modelId);
+              if (!item || (item.state !== "downloading" && item.state !== "verifying")) {
+                if (item?.state === "failed") onError(`${modelId}: ${item.error ?? "download failed"}`);
+                return;
+              }
+            } catch {
+              // The native transfer owns its lifetime. Keep waiting after a failed status read.
+            }
+            window.setTimeout(() => void poll(), 450);
+          };
+          void poll();
         })
         .catch((err) => {
           onError(String(err));
-          void desktopApi.listModels().then(onProgress).catch(() => {});
         });
       return;
     }
@@ -1513,7 +1551,7 @@ export const desktopApi = {
     if (existing) window.clearInterval(existing);
     demoModels = demoModels.map((m) =>
       m.model_id === modelId
-        ? { ...m, state: "downloading", progress: 0.1, downloaded_bytes: Math.round(m.total_bytes * 0.1), error: null }
+        ? { ...m, state: "downloading", selected_quantization: quantization ?? m.selected_quantization, progress: 0.1, downloaded_bytes: Math.round(m.total_bytes * 0.1), error: null }
         : m
     );
     onProgress(demoModels.map((m) => ({ ...m })));
@@ -1548,14 +1586,14 @@ export const desktopApi = {
   },
 
   async cancelModelDownload(modelId: string): Promise<ModelItem[]> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("cancel_model_download", { modelId });
+      return desktopApi.listModels();
+    }
     const existing = activeDownloadTimers.get(modelId);
     if (existing) {
       window.clearInterval(existing);
       activeDownloadTimers.delete(modelId);
-    }
-    if (isTauriRuntime()) {
-      await tauriInvoke("cancel_model_download", { modelId });
-      return desktopApi.listModels();
     }
     demoModels = demoModels.map((m) =>
       m.model_id === modelId ? { ...m, state: "cancelled", progress: 0, downloaded_bytes: 0 } : m

@@ -579,6 +579,7 @@ impl WorkerBridge {
         &mut self,
         revision: &TranscriptRevision,
         template_id: &str,
+        custom_prompt: Option<&str>,
         policy: &SessionPolicy,
         target: &SummaryTarget,
     ) -> Result<Summary, WorkerError> {
@@ -586,6 +587,7 @@ impl WorkerBridge {
             "session_id": revision.session_id,
             "revision": revision,
             "template_id": template_id,
+            "custom_prompt": custom_prompt,
             "policy": policy,
             "provider": target.provider,
             "is_cloud_provider": target.is_cloud(),

@@ -152,7 +152,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                       className="ts-chip mono tabular-nums"
                       onClick={() => onOpenSession(c.session_id, c.start_ms)}
                     >
-                      ▶ {formatMsShort(c.start_ms)} · {c.title.slice(0, 18)}
+                      <SymIcon name="play" size="xs" />
+                      {formatMsShort(c.start_ms)} · {c.title.slice(0, 18)}
                     </button>
                   ))}
                 </div>
@@ -176,8 +177,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           <Button
             type="submit"
             styleType="filled"
-            size="small"
-            leftIcon={<SymIcon name="send" size="xs" />}
+            size="medium"
+            leftIcon={<SymIcon name="send" size="sm" />}
           >
             {t.chat.send}
           </Button>

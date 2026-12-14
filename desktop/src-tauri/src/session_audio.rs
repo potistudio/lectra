@@ -18,6 +18,7 @@ use thiserror::Error;
 pub const MAX_PLAYBACK_BYTES: u64 = 768 * 1024 * 1024;
 /// Silence inserted for a single gap is capped (corrupt metadata must not allocate GBs).
 const MAX_GAP_MS: i64 = 6 * 60 * 60 * 1000;
+const WAVEFORM_POINTS: usize = 32_768;
 
 #[derive(Debug, Error)]
 pub enum SessionAudioError {
@@ -40,6 +41,33 @@ pub struct SessionAudio {
     pub duration_ms: Option<i64>,
     /// True when the bytes were produced by conversion/assembly (not the stored original).
     pub converted: bool,
+}
+
+impl SessionAudio {
+    /// Summarize the exact PCM16 playback timeline without allocating another audio buffer.
+    /// Other formats are decoded by the WebView.
+    pub fn waveform_peaks(&self) -> Option<Vec<f32>> {
+        let pcm = parse_pcm_wav(&self.bytes)?;
+        if pcm.bits_per_sample != 16 {
+            return None;
+        }
+        let frame_bytes = usize::from(pcm.channels) * 2;
+        let frames = pcm.data.len() / frame_bytes;
+        let count = frames.min(WAVEFORM_POINTS);
+        let peaks = (0..count)
+            .map(|i| {
+                let start = i * frames / count * frame_bytes;
+                let end = (i + 1) * frames / count * frame_bytes;
+                let peak = pcm.data[start..end]
+                    .chunks_exact(2)
+                    .map(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs())
+                    .max()
+                    .unwrap_or_default();
+                f32::from(peak) / 32_768.0
+            })
+            .collect();
+        Some(peaks)
+    }
 }
 
 pub(crate) fn chunk_file(session_dir: &Path, chunk: &AudioChunk) -> Result<PathBuf, SessionAudioError> {
@@ -252,10 +280,26 @@ mod tests {
         assert_eq!(out.duration_ms, Some(2_500));
         let p = parse_pcm_wav(&out.bytes).unwrap();
         assert_eq!(p.data.len(), 40_000 * 2);
+        let peaks = out.waveform_peaks().unwrap();
+        assert_eq!(peaks.len(), WAVEFORM_POINTS);
+        assert_eq!(peaks[0], 1000.0 / 32_768.0);
+        assert_eq!(peaks[WAVEFORM_POINTS / 2], 0.0);
+        assert_eq!(peaks[WAVEFORM_POINTS - 1], peaks[0]);
 
         let evil = vec![chunk(0, 1, "../../etc/passwd", 1)];
         assert!(matches!(assemble(&evil, dir.path(), dir.path()), Err(SessionAudioError::InvalidPath(_))));
         assert!(matches!(assemble(&[], dir.path(), dir.path()), Err(SessionAudioError::NoAudio)));
+    }
+
+    #[test]
+    fn waveform_preserves_peaks_in_either_channel_and_short_audio() {
+        let audio = SessionAudio {
+            mime_type: "audio/wav".into(),
+            bytes: encode_wav_pcm16(&[0, i16::MIN, 8192, 0, 0, 0], 16_000, 2),
+            duration_ms: None,
+            converted: false,
+        };
+        assert_eq!(audio.waveform_peaks().unwrap(), vec![1.0, 0.25, 0.0]);
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //! without a Tauri runtime; each `#[tauri::command]` is a thin wrapper.
 //!
 //! Lock discipline (deadlock + crash isolation):
-//! - order is always `recorder` -> `capture` -> `store`; the `worker` lock is never held
+//! - order is always `recorder` -> `capture` -> `store`; live transcript updates also
+//!   take `recorder` before `live`. The `worker` lock is never held
 //!   together with `recorder`, and the store lock is released before any (potentially slow)
 //!   worker call. The worker lock is taken per request only (never across non-worker work).
 //! - the audio capture thread persists chunks by taking only the `store` lock, so a command
@@ -65,7 +66,7 @@ pub struct AppState {
     pub ollama_setup: Arc<crate::ollama_install::OllamaInstaller>,
     pub(crate) crispasr: CrispAsrEngine,
     /// Fixed app folder: runtimes, temporary files, `storage.json`, default models folder.
-    app_dir: PathBuf,
+    pub(crate) app_dir: PathBuf,
     /// Live capture of the active recording (None when idle or capture disabled).
     pub capture: Mutex<Option<CaptureHandle>>,
     /// Own microphone on the separate `mic` track while recording Zoom audio
@@ -75,6 +76,8 @@ pub struct AppState {
     mic_capture_error: Mutex<Option<String>>,
     /// Sessions with a `transcribe_session` in progress (duplicate-run guard).
     pub(crate) transcribing: Mutex<HashSet<String>>,
+    pub(crate) live: Mutex<crate::live_recording::LiveTranscript>,
+    pub(crate) live_inference: Mutex<()>,
 }
 
 /// Removes the session from the in-progress set when the transcription ends (any path).
@@ -126,7 +129,7 @@ pub struct TranscribeOutcome {
     pub adapter: serde_json::Value,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -218,6 +221,8 @@ impl AppState {
             crispasr,
             app_dir,
             capture: Mutex::new(None),
+            live: Mutex::default(),
+            live_inference: Mutex::default(),
             mic_capture: Mutex::new(None),
             mic_capture_error: Mutex::new(None),
             transcribing: Mutex::new(HashSet::new()),
@@ -405,7 +410,26 @@ impl AppState {
     /// Stop: the live capture is flushed (the last partial chunk is ALWAYS persisted and
     /// `duration_ms` updated) before the session is finalized.
     pub fn stop_recording(&self) -> Result<RecordingState, String> {
+        self.stop_recording_with_session_id().1
+    }
+
+    fn stop_recording_with_session_id(&self) -> (Option<String>, Result<RecordingState, String>) {
         let mut rec = lock(&self.recorder);
+        let session_id = rec.active_session_id().map(str::to_string);
+        (session_id, self.stop_recording_locked(&mut rec))
+    }
+
+    /// Stop an automatic recording only if it is still the session that requested the stop.
+    pub(crate) fn stop_recording_for(&self, session_id: &str) -> Result<bool, String> {
+        let mut rec = lock(&self.recorder);
+        if rec.active_session_id() != Some(session_id) {
+            return Ok(false);
+        }
+        self.stop_recording_locked(&mut rec)?;
+        Ok(true)
+    }
+
+    fn stop_recording_locked(&self, rec: &mut RecordingController) -> Result<RecordingState, String> {
         let sid = rec.active_session_id().map(str::to_string);
         if !matches!(rec.state(), RecordingState::Recording | RecordingState::Paused) {
             return Err(format!("cannot stop: recorder is {:?}", rec.state()));
@@ -416,6 +440,7 @@ impl AppState {
             let _ = c.stop();
         }
         rec.finalize().map_err(err)?;
+        *lock(&self.live) = Default::default();
         if let Some(sid) = sid {
             let store = lock(&self.store);
             store.set_recording_state(&sid, RecordingState::Finalized).map_err(err)?;
@@ -564,6 +589,16 @@ impl AppState {
         model_id: &str,
         language: &str,
     ) -> Result<TranscribeOutcome, String> {
+        self.transcribe_session_with_start(session_id, model_id, language, || {})
+    }
+
+    pub(crate) fn transcribe_session_with_start(
+        &self,
+        session_id: &str,
+        model_id: &str,
+        language: &str,
+        on_started: impl FnOnce(),
+    ) -> Result<TranscribeOutcome, String> {
         if !lock(&self.transcribing).insert(session_id.to_string()) {
             return Err("transcription is already running for this session".into());
         }
@@ -590,6 +625,7 @@ impl AppState {
             let job = store.update_job_status(&job.job_id, JobStatus::Running, None, None).map_err(err)?;
             (chunks, store.session_dir(session_id), job, session.source == SessionSource::File)
         };
+        on_started();
 
         let result = (|| -> Result<TranscribeOutcome, String> {
             let data_dir = self.data_dir();
@@ -656,8 +692,7 @@ impl AppState {
 
     /// The summarizer chosen in settings. A cloud engine is refused here, before any key is read,
     /// unless this session allows cloud AI (Default Deny).
-    fn summary_target(&self, policy: &SessionPolicy) -> Result<SummaryTarget, String> {
-        let settings = self.get_app_settings()?;
+    fn summary_target(&self, settings: &AppSettings, policy: &SessionPolicy) -> Result<SummaryTarget, String> {
         match settings.summary_engine.as_str() {
             "cloud" => {
                 let provider = settings
@@ -670,7 +705,7 @@ impl AppState {
                     .filter(|m| !m.trim().is_empty())
                     .ok_or_else(|| "クラウド API のモデル ID が設定されていません".to_string())?;
                 crate::policy::assert_allowed(policy, crate::policy::PolicyAction::CloudAi).map_err(|_| {
-                    "このセッションはクラウド AI への送信が許可されていません。「プライバシー」タブで許可してください。".to_string()
+                    "このセッションはクラウド AI への送信が許可されていません。設定でローカル要約エンジンを選択してください。".to_string()
                 })?;
                 let key = crate::secrets::get_api_key(&provider)?
                     .ok_or_else(|| format!("{provider} の API キーが登録されていません（設定 → 要約）"))?;
@@ -699,17 +734,70 @@ impl AppState {
     /// cloud) fails, the built-in extractive summary is saved instead and reported as a fallback,
     /// so offline use never ends with nothing. A session without cloud permission is an error.
     pub fn create_local_summary(&self, session_id: &str, template_id: &str, use_worker: bool) -> Result<SummaryOutcome, String> {
-        let (revision, policy) = {
-            let store = lock(&self.store);
-            let session = store.get_session(session_id).map_err(err)?;
-            let rev_id = session
-                .current_revision_id
-                .clone()
-                .ok_or_else(|| "session has no transcript to summarize".to_string())?;
-            (store.get_transcript_revision(&rev_id).map_err(err)?, session.policy)
-        };
+        self.create_summary(session_id, template_id, use_worker, None)
+    }
 
-        let target = self.summary_target(&policy)?;
+    fn create_summary(
+        &self,
+        session_id: &str,
+        template_id: &str,
+        use_worker: bool,
+        custom_prompt: Option<&str>,
+    ) -> Result<SummaryOutcome, String> {
+        let custom_prompt = if template_id == "custom" {
+            Some(custom_prompt.map(str::trim).filter(|s| !s.is_empty())
+                .ok_or_else(|| "カスタム要約の指示を入力してください。".to_string())?)
+        } else {
+            None
+        };
+        let (revision, policy) = self.summary_input(session_id, None)?;
+        let target = self.summary_target(&self.get_app_settings()?, &policy)?;
+        self.summarize_revision(&revision, template_id, use_worker, custom_prompt, &policy, &target)
+    }
+
+    pub(crate) fn create_automatic_summary(
+        &self,
+        session_id: &str,
+        revision_id: &str,
+        template_id: &str,
+    ) -> Result<SummaryOutcome, String> {
+        let settings = self.get_app_settings()?;
+        if !matches!(settings.summary_engine.as_str(), "extractive" | "ollama") {
+            return Err("automatic summary requires a local summary engine".into());
+        }
+        let (revision, policy) = self.summary_input(session_id, Some(revision_id))?;
+        let target = self.summary_target(&settings, &policy)?;
+        self.summarize_revision(&revision, template_id, true, None, &policy, &target)
+    }
+
+    fn summary_input(
+        &self,
+        session_id: &str,
+        revision_id: Option<&str>,
+    ) -> Result<(TranscriptRevision, SessionPolicy), String> {
+        let store = lock(&self.store);
+        let session = store.get_session(session_id).map_err(err)?;
+        let revision_id = revision_id.or(session.current_revision_id.as_deref())
+            .ok_or_else(|| "session has no transcript to summarize".to_string())?;
+        let revision = store.get_transcript_revision(revision_id).map_err(err)?;
+        if revision.session_id != session_id {
+            return Err("transcript does not belong to this session".into());
+        }
+        Ok((revision, session.policy))
+    }
+
+    fn summarize_revision(
+        &self,
+        revision: &TranscriptRevision,
+        template_id: &str,
+        use_worker: bool,
+        custom_prompt: Option<&str>,
+        policy: &SessionPolicy,
+        target: &SummaryTarget,
+    ) -> Result<SummaryOutcome, String> {
+        if custom_prompt.is_some() && (target.provider == SummaryTarget::EXTRACTIVE || !use_worker) {
+            return Err("カスタム要約には指示に対応した AI 要約エンジンが必要です。".into());
+        }
         let mut fallback_reason = None;
         let mut summary = None;
         if target.provider == SummaryTarget::EXTRACTIVE {
@@ -718,7 +806,7 @@ impl AppState {
             if target.provider == "ollama" {
                 self.ollama_setup.ensure_running();
             }
-            let attempt = lock(&self.worker).summarize(&revision, template_id, &policy, &target);
+            let attempt = lock(&self.worker).summarize(revision, template_id, custom_prompt, policy, target);
             match attempt {
                 Ok(s) => {
                     let store = lock(&self.store);
@@ -732,8 +820,13 @@ impl AppState {
         } else {
             fallback_reason = Some("worker not requested".into());
         }
+        if custom_prompt.is_some() {
+            if let Some(reason) = fallback_reason {
+                return Err(reason);
+            }
+        }
         let used_fallback = summary.is_none() && fallback_reason.is_some();
-        let summary = summary.unwrap_or_else(|| extractive_summary(&revision, template_id));
+        let summary = summary.unwrap_or_else(|| extractive_summary(revision, template_id));
 
         let store = lock(&self.store);
         store.verify_summary_citations(&summary).map_err(err)?;
@@ -920,7 +1013,7 @@ impl AppState {
 // its body through `blocking`, i.e. on `tauri::async_runtime::spawn_blocking` (Audit B3).
 
 /// Run `f(&AppState)` on the blocking thread pool, never on the UI thread.
-async fn blocking<T, F>(app: AppHandle, f: F) -> Result<T, String>
+pub(crate) async fn blocking<T, F>(app: AppHandle, f: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce(&AppState) -> Result<T, String> + Send + 'static,
@@ -1031,7 +1124,14 @@ pub async fn append_recording_chunk(
 
 #[tauri::command]
 pub async fn stop_recording(app: AppHandle) -> Result<RecordingState, String> {
-    blocking(app, |s| s.stop_recording()).await
+    let handle = app.clone();
+    let (session_id, result) = blocking(app, |s| Ok(s.stop_recording_with_session_id())).await?;
+    // Saved (also with some failed chunks): transcribe + summarize in the background. The run
+    // itself checks that the session was finalized.
+    if let Some(session_id) = session_id {
+        crate::auto_process::spawn(handle, session_id);
+    }
+    result
 }
 
 #[tauri::command]
@@ -1039,11 +1139,10 @@ pub async fn get_recording_state(app: AppHandle) -> Result<RecordingState, Strin
     blocking(app, |s| Ok(s.recording_state())).await
 }
 
-/// Live input level history for the meter: 8 values in 0.0..=1.0 (oldest first, dB-scaled
-/// RMS of ~50 ms windows). All zeros when not capturing or paused.
+/// Live input level history for the meter (oldest first, dB-scaled RMS of 10 ms windows).
 #[tauri::command]
 pub async fn get_audio_level(app: AppHandle) -> Result<Vec<f32>, String> {
-    blocking(app, |s| Ok(s.audio_level().history.to_vec())).await
+    blocking(app, |s| Ok(s.audio_level().history)).await
 }
 
 /// Full meter report (level, history, paused, device name, capture error).
@@ -1071,6 +1170,7 @@ pub struct SessionAudioPayload {
     pub bytes: usize,
     pub duration_ms: Option<i64>,
     pub converted: bool,
+    pub waveform_peaks: Option<Vec<f32>>,
 }
 
 /// Same as `read_session_audio_wav` but also reports the real MIME type.
@@ -1083,6 +1183,7 @@ pub async fn read_session_audio(app: AppHandle, session_id: String) -> Result<Se
             bytes: audio.bytes.len(),
             duration_ms: audio.duration_ms,
             converted: audio.converted,
+            waveform_peaks: audio.waveform_peaks(),
             base64: base64::engine::general_purpose::STANDARD.encode(&audio.bytes),
         })
     })
@@ -1091,7 +1192,10 @@ pub async fn read_session_audio(app: AppHandle, session_id: String) -> Result<Se
 
 #[tauri::command]
 pub async fn import_audio_file(app: AppHandle, path: String, options: Option<ImportOptions>) -> Result<ImportResult, String> {
-    blocking(app, move |s| s.import_audio_file(&path, &options.unwrap_or_default())).await
+    let handle = app.clone();
+    let result = blocking(app, move |s| s.import_audio_file(&path, &options.unwrap_or_default())).await?;
+    crate::auto_process::spawn(handle, result.session.session_id.clone());
+    Ok(result)
 }
 
 #[tauri::command]
@@ -1147,8 +1251,19 @@ pub async fn list_summaries(app: AppHandle, session_id: String) -> Result<Vec<Su
 }
 
 #[tauri::command]
-pub async fn create_local_summary(app: AppHandle, session_id: String, template_id: Option<String>, use_worker: Option<bool>) -> Result<SummaryOutcome, String> {
-    blocking(app, move |s| s.create_local_summary(&session_id, template_id.as_deref().unwrap_or("lecture_summary"), use_worker.unwrap_or(true))).await
+pub async fn create_local_summary(
+    app: AppHandle,
+    session_id: String,
+    template_id: Option<String>,
+    use_worker: Option<bool>,
+    custom_prompt: Option<String>,
+) -> Result<SummaryOutcome, String> {
+    blocking(app, move |s| s.create_summary(
+        &session_id,
+        template_id.as_deref().unwrap_or("lecture_summary"),
+        use_worker.unwrap_or(true),
+        custom_prompt.as_deref(),
+    )).await
 }
 
 /// Fixed help pages the UI may open in the browser. Only these ids are accepted, so the UI cannot
