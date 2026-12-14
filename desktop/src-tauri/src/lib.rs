@@ -120,6 +120,8 @@ fn worker_config(worker_dir: &Path, data_dir: &Path) -> WorkerConfig {
 
 pub fn run() {
     let result = tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let (store, data_dir) = match open_store(&data_dir_candidates(app)) {
                 Ok(v) => v,

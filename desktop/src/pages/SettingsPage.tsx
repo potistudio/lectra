@@ -9,6 +9,7 @@ import {
   SelfTestResult,
 } from "../api/client";
 import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
+import { AppUpdateCard } from "../components/AppUpdateCard";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
@@ -532,6 +533,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </Button>
             </div>
           </section>
+          <AppUpdateCard locale={locale} />
         </div>
       )}
     </div>
