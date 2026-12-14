@@ -1941,6 +1941,29 @@
   .library-title-btn:hover {
     color: var(--colors-sd-system-color-impression-primary);
   }
+
+  /* Chat & Export polish */
+  .chat-card-full {
+    min-height: calc(100vh - var(--lectra-topbar-height) - var(--spacing-sd-system-dimension-spacing-six-extra-large) * 1.4);
+  }
+
+  .chat-main-area {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .chat-scroll-flex {
+    max-height: calc(100vh - var(--lectra-topbar-height) - var(--spacing-sd-system-dimension-spacing-six-extra-large) * 4.2);
+  }
+
+  .chat-welcome-box {
+    padding: var(--spacing-sd-system-dimension-spacing-extra-small) var(--spacing-sd-system-dimension-spacing-none);
+  }
+
+  .export-preview-sticky {
+    position: sticky;
+    top: var(--spacing-sd-system-dimension-spacing-none);
+  }
 }
 
 @media (max-width: 960px) {

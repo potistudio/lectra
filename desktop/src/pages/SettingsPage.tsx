@@ -149,6 +149,58 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div key="general" className="stack panel-transition">
           <section className="card stack">
             <h2 className="card-title">
+              <SymIcon name="globe" size="sm" className="sd-icon-primary" />
+              {t.settings.appearanceTitle}
+            </h2>
+            <div className="row-between">
+              <span className="section-label">{t.settings.languageLabel}</span>
+              <div className="segmented-control" role="group" aria-label={t.settings.languageLabel}>
+                <button
+                  type="button"
+                  className={`segmented-btn${settings.language === "ja" ? " active" : ""}`}
+                  onClick={() => onUpdateSettings({ language: "ja" })}
+                  aria-pressed={settings.language === "ja"}
+                >
+                  日本語
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn${settings.language === "en" ? " active" : ""}`}
+                  onClick={() => onUpdateSettings({ language: "en" })}
+                  aria-pressed={settings.language === "en"}
+                >
+                  English
+                </button>
+              </div>
+            </div>
+            <Divider color="light" />
+            <div className="row-between">
+              <span className="section-label">{t.settings.themeLabel}</span>
+              <div className="segmented-control" role="group" aria-label={t.settings.themeLabel}>
+                <button
+                  type="button"
+                  className={`segmented-btn${settings.theme === "light" ? " active" : ""}`}
+                  onClick={() => onUpdateSettings({ theme: "light" })}
+                  aria-pressed={settings.theme === "light"}
+                >
+                  <SymIcon name="sun" size="xs" />
+                  <span>{t.common.themeLight}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn${settings.theme === "dark" ? " active" : ""}`}
+                  onClick={() => onUpdateSettings({ theme: "dark" })}
+                  aria-pressed={settings.theme === "dark"}
+                >
+                  <SymIcon name="moon" size="xs" />
+                  <span>{t.common.themeDark}</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section className="card stack">
+            <h2 className="card-title">
               <SymIcon name="mic" size="sm" className="sd-icon-primary" />
               {t.settings.recordingTitle}
             </h2>

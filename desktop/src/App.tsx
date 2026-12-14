@@ -1231,7 +1231,13 @@ export const App: React.FC = () => {
           )}
 
           {page === "jobs" && (
-            <JobsPage locale={locale} jobs={jobs} sessions={sessions} onRefresh={() => void refreshCore()} />
+            <JobsPage
+              locale={locale}
+              jobs={jobs}
+              sessions={sessions}
+              onRefresh={() => void refreshCore()}
+              onOpenSession={(id) => handleOpenSession(id)}
+            />
           )}
 
           {page === "settings" && (
