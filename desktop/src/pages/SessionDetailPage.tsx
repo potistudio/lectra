@@ -13,7 +13,8 @@ import {
   TextArea,
   TextField,
 } from "@serendie/ui";
-import type { SessionAudio } from "../api/client";
+import type { GenerationProgress, SessionAudio } from "../api/client";
+import { GenerationProgressCard } from "../components/GenerationProgressCard";
 import { Locale, getMessages } from "../i18n";
 import { HighlightText } from "../components/HighlightText";
 import {
@@ -54,6 +55,7 @@ interface SessionDetailPageProps {
   audioLoading: boolean;
   transcribing: boolean;
   generatingSummary: boolean;
+  summaryProgress: GenerationProgress | null;
   initialSeekMs?: number;
   onBack: () => void;
   onSelectSession: (sessionId: string) => void;
@@ -89,6 +91,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   audioLoading,
   transcribing,
   generatingSummary,
+  summaryProgress,
   initialSeekMs = 0,
   onBack,
   onSelectSession,
@@ -974,12 +977,16 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             </div>
           )}
 
+          {generatingSummary && <GenerationProgressCard locale={locale} progress={summaryProgress} />}
+
           {summaries.length === 0 ? (
+            generatingSummary ? null : (
             <EmptyState
               icon="sparkles"
               title={t.detail.noSummaryTitle}
               description={t.detail.noSummaryDesc}
             />
+            )
           ) : (
             summaries.map((sum) => {
               const headerLabel = resolveTemplateLabel(sum.template_id);

@@ -14,9 +14,15 @@ summarizer: ``provider`` = ``local-extractive`` (default) | ``ollama`` (``model_
 ``LLM_UNAVAILABLE``; the worker never silently substitutes another summarizer.
 
 Protocol (one JSON object per line):
-    request : {"id": "...", "method": "health|summarize|embed", "params": {...}}
+    request : {"id": "...", "method": "health|summarize|answer|embed", "params": {...}}
+    event   : {"id": "...", "event": "progress", "data": {"stage": "...", "text": "...", ...}}
+              (zero or more, before the response; live generation progress, never the result)
     response: {"id": "...", "ok": true, "result": {...}, "meta": {...}?}
             | {"id": "...", "ok": false, "error": {"code": "...", "message": "..."}}
+
+``answer`` (RAG chat): params ``question``, ``passages`` (``[{"ref": "C1", "label": "...",
+"text": "..."}]``) and the same provider fields as ``summarize``; result ``{"answer": "...",
+"cited": ["C1", ...], "provider": "...", "model_id": "..."}``.
 """
 
 from __future__ import annotations
@@ -24,6 +30,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -73,10 +81,32 @@ def default_models_dir() -> Path:
 
 
 class LocalInferenceWorker:
-    def __init__(self, models_dir: Path | None = None) -> None:
+    def __init__(self, models_dir: Path | None = None, emit: Callable[[dict[str, Any]], None] | None = None) -> None:
         self.models_dir = models_dir or default_models_dir()
         self.llm = LocalExtractiveLLMAdapter()
         self.embedder = LocalHashEmbeddingAdapter()
+        # Writes one protocol line (progress events). None: progress is dropped.
+        self.emit = emit
+
+    def _progress_sink(self, req_id: Any) -> Callable[[dict], None] | None:
+        """Progress events for ``req_id``, throttled (stage changes always go out)."""
+        if self.emit is None:
+            return None
+        emit = self.emit
+        state: dict[str, Any] = {"t": 0.0, "stage": None}
+
+        def sink(data: dict) -> None:
+            now = time.monotonic()
+            key = (data.get("stage"), data.get("part"))
+            if key == state["stage"] and now - state["t"] < 0.25:
+                return
+            state["t"], state["stage"] = now, key
+            try:
+                emit({"id": req_id, "event": "progress", "data": data})
+            except (OSError, ValueError):
+                pass  # progress is best effort; the response still goes out
+
+        return sink
 
     def installed_models(self) -> list[dict[str, Any]]:
         """Models recorded by the desktop model manager (``<models_dir>/<dir>/model.json``)."""
@@ -138,7 +168,7 @@ class LocalInferenceWorker:
             return CloudLLMAdapter(provider, model_id, str(params.get("api_key") or ""))
         raise RequestError("INVALID_PARAMS", f"unknown summary provider: {provider}")
 
-    def _summarize(self, params: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _summarize(self, params: dict[str, Any], req_id: Any = None) -> tuple[dict[str, Any], dict[str, Any]]:
         self._guard_cloud(params)
         revision = TranscriptRevision.model_validate(params["revision"])
         try:
@@ -154,6 +184,7 @@ class LocalInferenceWorker:
             model_id=getattr(adapter, "model_id", None) or adapter.provider_name,
             is_cloud_provider=adapter.is_cloud or bool(params.get("is_cloud_provider", False)),
             policy=self._policy(params),
+            on_progress=self._progress_sink(req_id),
         )
         if sum_req.template_id == "custom" and not (sum_req.custom_prompt or "").strip():
             raise RequestError("INVALID_PARAMS", "custom summary requires a prompt")
@@ -174,6 +205,33 @@ class LocalInferenceWorker:
             }
         }
         return summary.model_dump(mode="json"), meta
+
+    def _answer(self, params: dict[str, Any], req_id: Any = None) -> dict[str, Any]:
+        self._guard_cloud(params)
+        question = str(params.get("question") or "").strip()
+        passages = params.get("passages") or []
+        if not question:
+            raise RequestError("INVALID_PARAMS", "question is required")
+        if not isinstance(passages, list) or not all(
+            isinstance(p, dict) and isinstance(p.get("ref"), str) and isinstance(p.get("text"), str) for p in passages
+        ):
+            raise RequestError("INVALID_PARAMS", "passages must be a list of {ref, text}")
+        try:
+            adapter = self._summary_adapter(params)
+        except LLMProviderError as exc:
+            raise RequestError("LLM_UNAVAILABLE", str(exc)) from None
+        if not hasattr(adapter, "answer"):
+            raise RequestError("LLM_UNAVAILABLE", "answering questions requires an instruction-following model")
+        try:
+            answer, cited = adapter.answer(question, passages, self._progress_sink(req_id))
+        except LLMProviderError as exc:
+            raise RequestError("LLM_UNAVAILABLE", str(exc)) from None
+        return {
+            "answer": answer,
+            "cited": cited,
+            "provider": adapter.provider_name,
+            "model_id": getattr(adapter, "model_id", adapter.provider_name),
+        }
 
     def _embed(self, params: dict[str, Any]) -> dict[str, Any]:
         self._guard_cloud(params)
@@ -196,8 +254,10 @@ class LocalInferenceWorker:
             if method == "health":
                 return {"id": req_id, "ok": True, "result": self._health()}
             if method == "summarize":
-                result, meta = self._summarize(params)
+                result, meta = self._summarize(params, req_id)
                 return {"id": req_id, "ok": True, "result": result, "meta": meta}
+            if method == "answer":
+                return {"id": req_id, "ok": True, "result": self._answer(params, req_id)}
             if method == "embed":
                 return {"id": req_id, "ok": True, "result": self._embed(params)}
             return {
@@ -240,7 +300,11 @@ def serve_stdio(stdin: Any = None, stdout: Any = None) -> None:
             stdout = isolate_ipc_stdout()
         except (OSError, ValueError, AttributeError):  # pragma: no cover - exotic hosts
             stdout = sys.stdout
-    worker = LocalInferenceWorker()
+    def emit(obj: dict[str, Any]) -> None:
+        stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        stdout.flush()
+
+    worker = LocalInferenceWorker(emit=emit)
     for line in stdin:
         stripped = line.strip()
         if not stripped:

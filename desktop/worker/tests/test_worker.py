@@ -273,3 +273,56 @@ def test_custom_summary_passes_prompt_to_the_configured_model(models_dir: Path, 
 
     response = worker.handle_request({"id": "extractive", "method": "summarize", "params": {**params, "provider": "local"}})
     assert response["error"]["code"] == "LLM_UNAVAILABLE"
+
+
+def test_summarize_streams_progress_events_before_the_response(models_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original_adapter = worker_module.OllamaLLMAdapter
+
+    def stream(url, headers, body, timeout, on_json):
+        on_json({"message": {"thinking": "構成を考える"}})
+        on_json({"message": {"content": "## 概要\n- 規制の事例 [S2]"}, "done": True})
+
+    monkeypatch.setattr(
+        worker_module,
+        "OllamaLLMAdapter",
+        lambda model, base_url: original_adapter(model, base_url=base_url, transport=lambda *a: {}, stream_transport=stream),
+    )
+    session_id = str(uuid4())
+    req = {
+        "id": "p1",
+        "method": "summarize",
+        "params": {"session_id": session_id, "revision": _revision(session_id), "provider": "ollama", "model_id": "m", "template_id": "講義要約"},
+    }
+    out = io.StringIO()
+    serve_stdio(stdin=io.StringIO(json.dumps(req, ensure_ascii=False) + "\n"), stdout=out)
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    events = [line for line in lines if line.get("event") == "progress"]
+    assert events and all(e["id"] == "p1" for e in events)
+    assert events[0]["data"]["stage"] == "generate"
+    assert lines[-1]["ok"] is True and "event" not in lines[-1]
+    assert "[01:00]" not in lines[-1]["result"]["markdown"] and "[00:30]" in lines[-1]["result"]["markdown"]
+
+
+def test_answer_method_returns_cited_refs_and_requires_an_llm(models_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original_adapter = worker_module.OllamaLLMAdapter
+    monkeypatch.setattr(
+        worker_module,
+        "OllamaLLMAdapter",
+        lambda model, base_url: original_adapter(
+            model, base_url=base_url, transport=lambda *a: {"message": {"content": "- 800字のレポート [C1]"}}
+        ),
+    )
+    worker = worker_module.LocalInferenceWorker(models_dir)
+    params = {
+        "question": "課題は？",
+        "passages": [{"ref": "C1", "label": "第1回 · 01:00", "text": "課題は800字のレポート"}],
+        "provider": "ollama",
+        "model_id": "m",
+    }
+    ok = worker.handle_request({"id": "a", "method": "answer", "params": params})
+    assert ok["ok"], ok
+    assert ok["result"]["cited"] == ["C1"] and "[C1]" not in ok["result"]["answer"]
+    bad = worker.handle_request({"id": "b", "method": "answer", "params": {**params, "provider": "local"}})
+    assert bad["error"]["code"] == "LLM_UNAVAILABLE"
+    cloud = worker.handle_request({"id": "c", "method": "answer", "params": {**params, "provider": "openai", "api_key": "k"}})
+    assert cloud["error"]["code"] == "POLICY_DENIED"

@@ -67,6 +67,36 @@ export async function onSessionProcessingUpdated(cb: (sessionId: string) => void
   return listen<{ session_id: string }>("session-processing-updated", (event) => cb(event.payload.session_id));
 }
 
+/** Live generation progress of a summary / chat answer (stage, streamed text, thinking). */
+export interface GenerationProgress {
+  stage: "starting" | "searching" | "generate" | "part" | "merge" | "answer" | "done" | string;
+  part?: number;
+  total?: number;
+  provider?: string;
+  text?: string;
+  thinking?: string;
+}
+
+export async function onSummaryProgress(
+  cb: (sessionId: string, templateId: string, progress: GenerationProgress) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ session_id: string; template_id: string; data: GenerationProgress }>("summary-progress", (event) =>
+    cb(event.payload.session_id, event.payload.template_id, event.payload.data)
+  );
+}
+
+export async function onChatProgress(
+  cb: (requestId: string, progress: GenerationProgress) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ request_id: string; data: GenerationProgress }>("chat-progress", (event) =>
+    cb(event.payload.request_id, event.payload.data)
+  );
+}
+
 export const EXPORT_PRESETS: ExportPreset[] = [
   {
     id: "notebooklm",

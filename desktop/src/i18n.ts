@@ -294,6 +294,21 @@ const dict = {
       backToSession: "セッションへ戻る",
       backToLibrary: "ライブラリへ戻る",
     },
+    generation: {
+      stages: {
+        starting: "AI エンジンを準備しています…",
+        searching: "関連する発言を探しています…",
+        generate: "要約を生成しています…",
+        merge: "パートごとのメモを統合しています…",
+        answer: "回答を生成しています…",
+        done: "仕上げています…",
+      },
+      stagePart: "長い講義を分割して読んでいます（{part}/{total}）",
+      elapsed: "{s} 秒経過",
+      waiting: "モデルの応答を待っています。初回はモデルの読み込みに時間がかかることがあります。",
+      thinking: "思考過程",
+      output: "生成中のテキスト",
+    },
     chat: {
       title: "AI チャット",
       scopeAll: "すべての科目",
@@ -793,6 +808,21 @@ const dict = {
       previewError: "Failed to build preview: {error}",
       backToSession: "Back to Session",
       backToLibrary: "Back to Library",
+    },
+    generation: {
+      stages: {
+        starting: "Preparing the AI engine…",
+        searching: "Looking for relevant utterances…",
+        generate: "Generating the summary…",
+        merge: "Merging the notes of each part…",
+        answer: "Writing the answer…",
+        done: "Finishing up…",
+      },
+      stagePart: "Reading a long lecture in parts ({part}/{total})",
+      elapsed: "{s}s elapsed",
+      waiting: "Waiting for the model. The first run can take a while to load the model.",
+      thinking: "Thinking",
+      output: "Text generated so far",
     },
     chat: {
       title: "AI Chat",

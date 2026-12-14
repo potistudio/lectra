@@ -25,6 +25,8 @@ import {
   ZoomWindowStatus,
   desktopApi,
   onSessionProcessingUpdated,
+  onSummaryProgress,
+  GenerationProgress,
   onZoomAutoRecord,
 } from "./api/client";
 import { Locale, getMessages } from "./i18n";
@@ -90,6 +92,7 @@ export const App: React.FC = () => {
   const [summaries, setSummaries] = useState<Summary[]>([]);
   const [sessionAudio, setSessionAudio] = useState<SessionAudio | null>(null);
   const [audioLoading, setAudioLoading] = useState(false);
+  const [summaryProgress, setSummaryProgress] = useState<GenerationProgress | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [generatingSummary, setGeneratingSummary] = useState(false);
@@ -470,6 +473,23 @@ export const App: React.FC = () => {
     },
     [showError]
   );
+
+  // Live summary generation progress for the open session.
+  useEffect(() => {
+    if (!generatingSummary) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void onSummaryProgress((sessionId, _templateId, progress) => {
+      if (selectedSessionIdRef.current === sessionId) setSummaryProgress(progress);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [generatingSummary]);
 
   // Subscribe to backend session/job processing updates and refresh active session without interrupting playback.
   useEffect(() => {
@@ -1138,6 +1158,7 @@ export const App: React.FC = () => {
               loading={detailLoading}
               transcribing={transcribing}
               generatingSummary={generatingSummary}
+              summaryProgress={summaryProgress}
               initialSeekMs={seekMs}
               onBack={() => setPage("library")}
               onSelectSession={(id) => {
@@ -1209,6 +1230,7 @@ export const App: React.FC = () => {
               onGenerateSummary={async (templateId, customPrompt) => {
                 if (!selectedSession) return;
                 setGeneratingSummary(true);
+                setSummaryProgress(null);
                 setErrorMsg(null);
                 try {
                   const out = await desktopApi.generateLocalSummary(

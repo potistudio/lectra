@@ -46,7 +46,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Track id used for live microphone chunks.
 pub const MIC_TRACK_ID: &str = "mic";
@@ -771,7 +771,7 @@ impl AppState {
     /// cloud) fails, the built-in extractive summary is saved instead and reported as a fallback,
     /// so offline use never ends with nothing. A session without cloud permission is an error.
     pub fn create_local_summary(&self, session_id: &str, template_id: &str, use_worker: bool) -> Result<SummaryOutcome, String> {
-        self.create_summary(session_id, template_id, use_worker, None)
+        self.create_summary(session_id, template_id, use_worker, None, &|_| {})
     }
 
     fn create_summary(
@@ -780,6 +780,7 @@ impl AppState {
         template_id: &str,
         use_worker: bool,
         custom_prompt: Option<&str>,
+        progress: &dyn Fn(&serde_json::Value),
     ) -> Result<SummaryOutcome, String> {
         let custom_prompt = if template_id == "custom" {
             Some(custom_prompt.map(str::trim).filter(|s| !s.is_empty())
@@ -789,7 +790,7 @@ impl AppState {
         };
         let (revision, policy) = self.summary_input(session_id, None)?;
         let target = self.summary_target(&self.get_app_settings()?, &policy)?;
-        self.summarize_revision(&revision, template_id, use_worker, custom_prompt, &policy, &target)
+        self.summarize_revision(&revision, template_id, use_worker, custom_prompt, &policy, &target, progress)
     }
 
     pub(crate) fn create_automatic_summary(
@@ -804,7 +805,7 @@ impl AppState {
         }
         let (revision, policy) = self.summary_input(session_id, Some(revision_id))?;
         let target = self.summary_target(&settings, &policy)?;
-        self.summarize_revision(&revision, template_id, true, None, &policy, &target)
+        self.summarize_revision(&revision, template_id, true, None, &policy, &target, &|_| {})
     }
 
     fn summary_input(
@@ -831,6 +832,7 @@ impl AppState {
         custom_prompt: Option<&str>,
         policy: &SessionPolicy,
         target: &SummaryTarget,
+        progress: &dyn Fn(&serde_json::Value),
     ) -> Result<SummaryOutcome, String> {
         if custom_prompt.is_some() && (target.provider == SummaryTarget::EXTRACTIVE || !use_worker) {
             return Err("カスタム要約には指示に対応した AI 要約エンジンが必要です。".into());
@@ -840,10 +842,18 @@ impl AppState {
         if target.provider == SummaryTarget::EXTRACTIVE {
             // Chosen explicitly: the extractive summary is the result, not a fallback.
         } else if use_worker {
+            progress(&serde_json::json!({"stage": "starting", "provider": target.provider}));
             if target.provider == "ollama" {
                 self.ollama_setup.ensure_running();
             }
-            let attempt = lock(&self.worker).summarize(revision, template_id, custom_prompt, policy, target);
+            let attempt = lock(&self.worker).summarize_with_progress(
+                revision,
+                template_id,
+                custom_prompt,
+                policy,
+                target,
+                &mut |data| progress(data),
+            );
             match attempt {
                 Ok(s) => {
                     let store = lock(&self.store);
@@ -1370,12 +1380,19 @@ pub async fn create_local_summary(
     use_worker: Option<bool>,
     custom_prompt: Option<String>,
 ) -> Result<SummaryOutcome, String> {
-    blocking(app, move |s| s.create_summary(
-        &session_id,
-        template_id.as_deref().unwrap_or("lecture_summary"),
-        use_worker.unwrap_or(true),
-        custom_prompt.as_deref(),
-    )).await
+    let handle = app.clone();
+    blocking(app, move |s| {
+        let template_id = template_id.as_deref().unwrap_or("lecture_summary");
+        // Live generation progress for the session screen (stage, streamed text, thinking).
+        let emit = |data: &serde_json::Value| {
+            let _ = handle.emit(
+                "summary-progress",
+                serde_json::json!({ "session_id": session_id, "template_id": template_id, "data": data }),
+            );
+        };
+        s.create_summary(&session_id, template_id, use_worker.unwrap_or(true), custom_prompt.as_deref(), &emit)
+    })
+    .await
 }
 
 /// Fixed help pages the UI may open in the browser. Only these ids are accepted, so the UI cannot

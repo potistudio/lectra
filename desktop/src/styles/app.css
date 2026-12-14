@@ -49,6 +49,7 @@
   --lectra-chat-scroll-height: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 5.25);
   --lectra-select-sm: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 2);
   --lectra-select-md: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 2.75);
+  --lectra-generation-preview-height: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 2.5);
   --lectra-select-lg: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 3.5);
   --lectra-number-input-width: calc(var(--spacing-sd-system-dimension-spacing-four-extra-large) * 2.25);
   --lectra-segment-ts-col: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 0.88);
@@ -1867,6 +1868,53 @@
 
   .summary-evidence-row {
     flex-wrap: wrap;
+  }
+
+  /* Live AI generation (summary / chat): stage, elapsed time, streamed text and thinking. */
+  .generation-card {
+    padding: var(--spacing-sd-system-dimension-spacing-small);
+    border-radius: var(--radii-sd-system-dimension-radius-large);
+    border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
+    background-color: var(--colors-sd-system-color-component-surface-container);
+  }
+
+  .generation-stage {
+    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+  }
+
+  .generation-pulse {
+    animation: lectra-generation-pulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes lectra-generation-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+
+  .generation-preview {
+    margin: 0;
+    max-height: var(--lectra-generation-preview-height);
+    overflow-y: auto;
+    padding: var(--spacing-sd-system-dimension-spacing-extra-small);
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    background-color: var(--colors-sd-system-color-component-surface);
+    color: var(--colors-sd-system-color-component-on-surface);
+    font-family: inherit;
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-two-extra-small);
+    line-height: var(--line-heights-sd-reference-typography-line-height-relaxed);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .generation-thinking {
+    color: var(--colors-sd-system-color-component-on-surface-variant);
+    font-style: italic;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .generation-pulse {
+      animation: none;
+    }
   }
 
   .transcript-row-body {

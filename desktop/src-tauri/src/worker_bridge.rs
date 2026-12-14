@@ -314,8 +314,43 @@ pub struct SummaryTarget {
     pub api_key: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnswerPassage {
+    /// `C1`, `C2`, ... (the model cites these).
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub label: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnswerOutput {
+    pub answer: String,
+    #[serde(default)]
+    pub cited: Vec<String>,
+    pub provider: String,
+    pub model_id: String,
+}
+
+const LLM_ANSWER_TIMEOUT_MS: u64 = 10 * 60 * 1000;
+
 impl SummaryTarget {
     pub const EXTRACTIVE: &'static str = "local-extractive";
+
+    /// Model / URL / key fields of a worker request.
+    fn add_to(&self, params: &mut Value) {
+        if let Some(o) = params.as_object_mut() {
+            if let Some(m) = &self.model_id {
+                o.insert("model_id".into(), json!(m));
+            }
+            if let Some(u) = &self.ollama_url {
+                o.insert("ollama_url".into(), json!(u));
+            }
+            if let Some(k) = &self.api_key {
+                o.insert("api_key".into(), json!(k));
+            }
+        }
+    }
 
     pub fn extractive() -> Self {
         Self { provider: Self::EXTRACTIVE.into(), model_id: None, ollama_url: None, api_key: None }
@@ -484,6 +519,18 @@ impl WorkerBridge {
     }
 
     fn call_with_timeout(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, WorkerError> {
+        self.call_with_events(method, params, timeout, &mut |_| {})
+    }
+
+    /// Like `call`, but `{"id", "event": "progress", "data"}` lines of this request are handed to
+    /// `on_event` (live generation progress) until the response arrives.
+    fn call_with_events(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        on_event: &mut dyn FnMut(&Value),
+    ) -> Result<Value, WorkerError> {
         self.ensure_started()?;
         let id = format!("req-{}", self.next_id);
         self.next_id += 1;
@@ -515,6 +562,12 @@ impl WorkerBridge {
                     };
                     if resp.get("id").and_then(Value::as_str) != Some(id.as_str()) {
                         continue; // stale response from a previously timed-out request
+                    }
+                    if resp.get("event").is_some() {
+                        if let Some(data) = resp.get("data") {
+                            on_event(data);
+                        }
+                        continue;
                     }
                     return Self::decode(resp);
                 }
@@ -583,6 +636,19 @@ impl WorkerBridge {
         policy: &SessionPolicy,
         target: &SummaryTarget,
     ) -> Result<Summary, WorkerError> {
+        self.summarize_with_progress(revision, template_id, custom_prompt, policy, target, &mut |_| {})
+    }
+
+    /// `summarize` with live progress (stage, generated text, thinking) from the worker.
+    pub fn summarize_with_progress(
+        &mut self,
+        revision: &TranscriptRevision,
+        template_id: &str,
+        custom_prompt: Option<&str>,
+        policy: &SessionPolicy,
+        target: &SummaryTarget,
+        on_progress: &mut dyn FnMut(&Value),
+    ) -> Result<Summary, WorkerError> {
         let mut params = json!({
             "session_id": revision.session_id,
             "revision": revision,
@@ -592,24 +658,40 @@ impl WorkerBridge {
             "provider": target.provider,
             "is_cloud_provider": target.is_cloud(),
         });
-        if let Some(o) = params.as_object_mut() {
-            if let Some(m) = &target.model_id {
-                o.insert("model_id".into(), json!(m));
-            }
-            if let Some(u) = &target.ollama_url {
-                o.insert("ollama_url".into(), json!(u));
-            }
-            if let Some(k) = &target.api_key {
-                o.insert("api_key".into(), json!(k));
-            }
-        }
+        target.add_to(&mut params);
         // A local LLM on a long lecture takes minutes (several parts plus a merge pass).
         let timeout = if target.provider == SummaryTarget::EXTRACTIVE {
             Duration::from_millis(self.config.request_timeout_ms)
         } else {
             Duration::from_millis(self.config.request_timeout_ms.max(LLM_SUMMARY_TIMEOUT_MS))
         };
-        let mut v = self.call_with_timeout("summarize", params, timeout)?;
+        let mut v = self.call_with_events("summarize", params, timeout, on_progress)?;
+        if let Some(o) = v.as_object_mut() {
+            o.remove("__meta");
+        }
+        serde_json::from_value(v).map_err(|e| WorkerError::Protocol(e.to_string()))
+    }
+
+    /// Answer a question from numbered passages (RAG chat). Requires an LLM target; the cloud
+    /// policy is checked by the caller and again by the worker.
+    pub fn answer(
+        &mut self,
+        question: &str,
+        passages: &[AnswerPassage],
+        policy: &SessionPolicy,
+        target: &SummaryTarget,
+        on_progress: &mut dyn FnMut(&Value),
+    ) -> Result<AnswerOutput, WorkerError> {
+        let mut params = json!({
+            "question": question,
+            "passages": passages,
+            "policy": policy,
+            "provider": target.provider,
+            "is_cloud_provider": target.is_cloud(),
+        });
+        target.add_to(&mut params);
+        let timeout = Duration::from_millis(self.config.request_timeout_ms.max(LLM_ANSWER_TIMEOUT_MS));
+        let mut v = self.call_with_events("answer", params, timeout, on_progress)?;
         if let Some(o) = v.as_object_mut() {
             o.remove("__meta");
         }

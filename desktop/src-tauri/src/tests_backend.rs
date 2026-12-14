@@ -1128,3 +1128,46 @@ fn worker_timeout_kills_the_whole_process_group() {
 fn state_summary_copy(s: &crate::models::Summary) -> crate::models::Summary {
     crate::models::Summary { summary_id: uuid::Uuid::new_v4().to_string(), ..s.clone() }
 }
+
+/// Progress lines (`"event": "progress"`) reach the callback in order; the response is still the
+/// result. Uses a tiny Python stand-in for the worker (skipped when Python is not installed).
+#[test]
+fn worker_bridge_forwards_progress_events_before_the_response() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    if std::process::Command::new(python).arg("--version").output().is_err() {
+        return;
+    }
+    let script = r###"
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    rid = req["id"]
+    for t in ["## 概", "## 概要"]:
+        print(json.dumps({"id": rid, "event": "progress", "data": {"stage": "generate", "text": t}}), flush=True)
+    print(json.dumps({"id": rid, "ok": True, "result": {"answer": "ok", "cited": ["C1"], "provider": "ollama", "model_id": "m"}}), flush=True)
+"###;
+    let mut w = crate::worker_bridge::WorkerBridge::new(WorkerConfig {
+        program: python.into(),
+        args: vec!["-c".into(), script.into()],
+        cwd: None,
+        env: vec![],
+        request_timeout_ms: 10_000,
+        max_restarts: 0,
+    });
+    let mut seen: Vec<String> = Vec::new();
+    let target = crate::worker_bridge::SummaryTarget {
+        provider: "ollama".into(),
+        model_id: Some("m".into()),
+        ollama_url: Some("http://127.0.0.1:11434".into()),
+        api_key: None,
+    };
+    let passages = vec![crate::worker_bridge::AnswerPassage { reference: "C1".into(), label: "x".into(), text: "y".into() }];
+    let out = w
+        .answer("q", &passages, &SessionPolicy::default(), &target, &mut |d| {
+            seen.push(d["text"].as_str().unwrap_or_default().to_string())
+        })
+        .unwrap();
+    assert_eq!(seen, vec!["## 概", "## 概要"]);
+    assert_eq!(out.cited, vec!["C1"]);
+    w.shutdown();
+}

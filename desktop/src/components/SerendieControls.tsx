@@ -1,7 +1,7 @@
 import React, { useMemo } from "react";
 import { Badge, Banner, Button, IconButton, ModalDialog, Select } from "@serendie/ui";
 import {
-  Activity, AlignLeft, ArrowLeft, ArrowRight, ArrowUpDown, AudioLines, BookOpen, Captions, Check,
+  Activity, AlignLeft, ArrowLeft, ArrowRight, ArrowUpDown, AudioLines, BookOpen, Brain, Captions, Check,
   ChevronDown, ChevronUp, CircleAlert, CircleCheck, CirclePlay, CircleX, Clock, Cloud, Copy, Cpu,
   Download, ExternalLink, FileText, FileUp, Filter, Folder, FolderPlus, Globe,
   HardDrive, House, Info, Key, List, Lock, MessageCircle, Mic, Moon, Music, Pause, Pencil,
@@ -20,6 +20,7 @@ const icons = {
   "arrow-up-down": ArrowUpDown,
   "audio-lines": AudioLines,
   "book-open": BookOpen,
+  brain: Brain,
   captions: Captions,
   "chat-circle": MessageCircle,
   check: Check,
