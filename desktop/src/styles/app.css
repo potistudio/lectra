@@ -1723,8 +1723,8 @@
   .segmented-btn {
     display: inline-flex;
     align-items: center;
-    gap: var(--spacing-sd-system-dimension-spacing-three-extra-small);
-    padding: var(--spacing-sd-system-dimension-spacing-three-extra-small) var(--spacing-sd-system-dimension-spacing-extra-small);
+    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-small);
     border-radius: var(--radii-sd-system-dimension-radius-small);
     border: none;
     background-color: transparent;
@@ -1964,6 +1964,126 @@
     position: sticky;
     top: var(--spacing-sd-system-dimension-spacing-none);
   }
+
+  /* Compact IconButtons (overrides Serendie IconButton utility sizing cleanly) */
+  button.sd-icon-btn-compact {
+    width: var(--spacing-sd-system-dimension-spacing-extra-large);
+    height: var(--spacing-sd-system-dimension-spacing-extra-large);
+    min-width: var(--spacing-sd-system-dimension-spacing-extra-large);
+    min-height: var(--spacing-sd-system-dimension-spacing-extra-large);
+    padding: var(--spacing-sd-system-dimension-spacing-none);
+  }
+
+  button.sd-icon-btn-compact svg {
+    width: var(--spacing-sd-system-dimension-spacing-small);
+    height: var(--spacing-sd-system-dimension-spacing-small);
+  }
+
+  button.sd-play-btn {
+    width: var(--spacing-sd-system-dimension-spacing-two-extra-large);
+    height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
+    min-width: var(--spacing-sd-system-dimension-spacing-two-extra-large);
+    min-height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
+    padding: var(--spacing-sd-system-dimension-spacing-none);
+  }
+
+  button.sd-play-btn svg {
+    width: var(--spacing-sd-system-dimension-spacing-medium);
+    height: var(--spacing-sd-system-dimension-spacing-medium);
+  }
+
+  .player-divider {
+    width: var(--border-widths-sd-system-dimension-border-medium);
+    height: var(--spacing-sd-system-dimension-spacing-large);
+    background-color: var(--colors-sd-system-color-component-outline-bright);
+    flex-shrink: 0;
+  }
+
+  /* Shimmer Skeleton Loading */
+  @keyframes lectra-shimmer {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+
+  .shimmer-box {
+    border-radius: var(--radii-sd-system-dimension-radius-small);
+    background-color: var(--colors-sd-system-color-component-surface-container);
+    background-image: linear-gradient(
+      90deg,
+      var(--colors-sd-system-color-component-surface-container) 25%,
+      var(--colors-sd-system-color-interaction-hovered-variant) 50%,
+      var(--colors-sd-system-color-component-surface-container) 75%
+    );
+    background-size: 200% 100%;
+    animation: lectra-shimmer 1.5s linear infinite;
+  }
+
+  .shimmer-pill {
+    display: inline-block;
+    width: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 1.4);
+    height: var(--spacing-sd-system-dimension-spacing-small);
+  }
+
+  .shimmer-waveform {
+    flex: 1;
+    min-width: 0;
+    height: var(--lectra-waveform-height);
+  }
+
+  .shimmer-toolbar-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+    padding-bottom: var(--spacing-sd-system-dimension-spacing-extra-small);
+    border-bottom: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
+  }
+
+  .shimmer-search {
+    flex: 1;
+    height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
+  }
+
+  .shimmer-btn {
+    width: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 1.3);
+    height: var(--spacing-sd-system-dimension-spacing-two-extra-large);
+  }
+
+  .shimmer-transcript-row {
+    display: grid;
+    grid-template-columns: var(--lectra-segment-ts-col) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-small);
+    padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-extra-small);
+  }
+
+  .shimmer-ts {
+    width: calc(var(--spacing-sd-system-dimension-spacing-three-extra-large) * 1.1);
+    height: var(--spacing-sd-system-dimension-spacing-large);
+  }
+
+  .shimmer-line {
+    height: var(--spacing-sd-system-dimension-spacing-medium);
+  }
+
+  .shimmer-w-sm {
+    width: 42%;
+  }
+
+  .shimmer-w-md {
+    width: 68%;
+  }
+
+  .shimmer-w-lg {
+    width: 84%;
+  }
+
+  .shimmer-w-full {
+    width: 96%;
+  }
 }
 
 @media (max-width: 960px) {
@@ -1994,7 +2114,8 @@
   .page-transition,
   .panel-transition,
   .sd-banner-wrap,
-  .pulse-dot {
+  .pulse-dot,
+  .shimmer-box {
     animation: none !important;
   }
 

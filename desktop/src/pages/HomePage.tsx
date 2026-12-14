@@ -437,7 +437,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         <section className="card">
           <div className="card-header">
             <h2 className="card-title">
-              <SymIcon name="music" size="sm" className="sd-icon-primary" />
+              <SymIcon name="audio-lines" size="sm" className="sd-icon-primary" />
               {t.home.recentSessions}
             </h2>
             <div className="row">

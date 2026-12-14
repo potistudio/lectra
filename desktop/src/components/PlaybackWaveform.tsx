@@ -451,6 +451,7 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
               shape="rectangle"
               styleType="ghost"
               size="small"
+              className="sd-icon-btn-compact"
               disabled={!canZoomOut}
               icon={<SymIcon name="zoom-out" size="xs" />}
               onClick={() => {
@@ -474,6 +475,7 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
               shape="rectangle"
               styleType="ghost"
               size="small"
+              className="sd-icon-btn-compact"
               disabled={!canZoomIn}
               icon={<SymIcon name="zoom-in" size="xs" />}
               onClick={() => {

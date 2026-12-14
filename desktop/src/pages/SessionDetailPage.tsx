@@ -27,6 +27,20 @@ import { SummaryMarkdown } from "../components/SummaryMarkdown";
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 
+function formatPlaybackRate(rate: number): string {
+  return Number.isInteger(rate) ? `${rate}.0x` : `${rate}x`;
+}
+
+const SHIMMER_ROWS = [
+  { key: "s1", widthClass: "shimmer-w-lg" },
+  { key: "s2", widthClass: "shimmer-w-full" },
+  { key: "s3", widthClass: "shimmer-w-md" },
+  { key: "s4", widthClass: "shimmer-w-full" },
+  { key: "s5", widthClass: "shimmer-w-sm" },
+  { key: "s6", widthClass: "shimmer-w-lg" },
+  { key: "s7", widthClass: "shimmer-w-md" },
+] as const;
+
 interface SessionDetailPageProps {
   locale: Locale;
   sessions: SessionMetadata[];
@@ -304,7 +318,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         </div>
         <section className="card">
           <EmptyState
-            icon="music"
+            icon="audio-lines"
             title={t.detail.selectPrompt}
             description={t.detail.selectPromptDesc}
             action={
@@ -444,6 +458,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                   shape="rectangle"
                   styleType="ghost"
                   size="small"
+                  className="sd-icon-btn-compact"
                   icon={<SymIcon name="edit" size="xs" />}
                   onClick={() => {
                     setRenameDraft(session.title);
@@ -454,37 +469,44 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                 />
               </div>
             )}
-            <div className="muted mono tabular-nums">
-              {new Date(session.started_at).toLocaleString(locale === "ja" ? "ja-JP" : "en-US")} ·{" "}
-              {activeRevision?.model_id ?? t.detail.notTranscribed}
+            <div className="row muted mono tabular-nums">
+              <span>
+                {new Date(session.started_at).toLocaleString(locale === "ja" ? "ja-JP" : "en-US")}
+              </span>
+              {loading ? (
+                <span className="shimmer-box shimmer-pill" aria-hidden="true" />
+              ) : (
+                <span>· {activeRevision?.model_id ?? t.detail.notTranscribed}</span>
+              )}
             </div>
           </div>
 
           <div className="row">
             <Button
               styleType="filled"
-              size="medium"
+              size="small"
               isLoading={transcribing}
               disabled={transcribing || loading}
-              leftIcon={<SymIcon name="music" size="sm" />}
+              leftIcon={<SymIcon name="captions" size="xs" />}
               onClick={onTranscribe}
             >
               {transcribing ? t.detail.transcribing : t.detail.transcribe}
             </Button>
-            {activeRevision && (
+            {!loading && activeRevision && (
               <StatusBadge tone="primary" size="small">
                 {activeRevision.origin === "manual"
                   ? t.detail.editedBadge
                   : t.detail.originalBadge}
               </StatusBadge>
             )}
-            {originalRevision &&
+            {!loading &&
+              originalRevision &&
               activeRevision &&
               originalRevision.revision_id !== activeRevision.revision_id && (
                 <Button
                   styleType="outlined"
-                  size="medium"
-                  leftIcon={<SymIcon name="refresh" size="sm" />}
+                  size="small"
+                  leftIcon={<SymIcon name="refresh" size="xs" />}
                   onClick={() => onRestoreRevision(originalRevision.revision_id)}
                 >
                   {t.detail.restoreOriginal}
@@ -502,6 +524,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
               shape="rectangle"
               styleType="ghost"
               size="small"
+              className="sd-icon-btn-compact"
               onClick={() => skipBy(-10_000)}
               disabled={!audioDataUrl}
               title={t.detail.skipBack10}
@@ -511,17 +534,19 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             <IconButton
               shape="rectangle"
               styleType="filled"
-              size="medium"
+              size="small"
+              className="sd-play-btn"
               onClick={togglePlay}
               disabled={!audioDataUrl}
               title={audioDataUrl ? (playing ? t.detail.pause : t.detail.play) : t.detail.noAudio}
               aria-label={playing ? t.detail.pause : t.detail.play}
-              icon={<SymIcon name={playing ? "pause" : "play"} size="sm" />}
+              icon={<SymIcon name={playing ? "pause" : "play"} size="xs" />}
             />
             <IconButton
               shape="rectangle"
               styleType="ghost"
               size="small"
+              className="sd-icon-btn-compact"
               onClick={() => skipBy(10_000)}
               disabled={!audioDataUrl}
               title={t.detail.skipForward10}
@@ -534,17 +559,23 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             {formatMsShort(positionMs)} / {formatMsShort(totalMs)}
           </span>
 
-          <PlaybackWaveform
-            locale={locale}
-            peaks={waveformPeaks}
-            durationMs={totalMs}
-            positionMs={positionMs}
-            audioRef={audioRef}
-            playing={playing}
-            disabled={!audioDataUrl}
-            ariaLabel={t.detail.audioTimeline}
-            onSeek={(ms, autoplay = false) => seekTo(ms, autoplay)}
-          />
+          {loading && !audioDataUrl ? (
+            <div className="shimmer-box shimmer-waveform" aria-hidden="true" />
+          ) : (
+            <PlaybackWaveform
+              locale={locale}
+              peaks={waveformPeaks}
+              durationMs={totalMs}
+              positionMs={positionMs}
+              audioRef={audioRef}
+              playing={playing}
+              disabled={!audioDataUrl}
+              ariaLabel={t.detail.audioTimeline}
+              onSeek={(ms, autoplay = false) => seekTo(ms, autoplay)}
+            />
+          )}
+
+          <span className="player-divider" aria-hidden="true" />
 
           <button
             type="button"
@@ -552,9 +583,9 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             disabled={!audioDataUrl}
             onClick={cyclePlaybackRate}
             title={t.detail.playbackRate}
-            aria-label={`${t.detail.playbackRate}: ${playbackRate}x`}
+            aria-label={`${t.detail.playbackRate}: ${formatPlaybackRate(playbackRate)}`}
           >
-            {playbackRate}x
+            {formatPlaybackRate(playbackRate)}
           </button>
         </div>
         {!loading && !audioDataUrl && (
@@ -595,14 +626,30 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         )}
       </div>
 
-      {loading && <div className="card muted">{t.common.loading}</div>}
+      {loading && (
+        <section className="card stack-sm" aria-busy="true" aria-label={t.common.loading}>
+          <div className="shimmer-toolbar-row" aria-hidden="true">
+            <div className="shimmer-box shimmer-search" />
+            <div className="shimmer-box shimmer-btn" />
+            <div className="shimmer-box shimmer-btn" />
+          </div>
+          <div className="transcript-list" aria-hidden="true">
+            {SHIMMER_ROWS.map((row) => (
+              <div key={row.key} className="shimmer-transcript-row">
+                <div className="shimmer-box shimmer-ts" />
+                <div className={`shimmer-box shimmer-line ${row.widthClass}`} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Transcript Tab */}
       {!loading && tab === "transcript" && (
         <section key="transcript" className="card stack-sm panel-transition">
           {!activeRevision || activeRevision.segments.length === 0 ? (
             <EmptyState
-              icon="file-text"
+              icon="captions"
               title={t.detail.noTranscriptTitle}
               description={t.detail.noTranscriptDesc}
               action={
@@ -611,7 +658,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                   size="small"
                   isLoading={transcribing}
                   disabled={transcribing}
-                  leftIcon={<SymIcon name="music" size="xs" />}
+                  leftIcon={<SymIcon name="captions" size="xs" />}
                   onClick={onTranscribe}
                 >
                   {transcribing ? t.detail.transcribing : t.detail.transcribe}
@@ -844,6 +891,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                               shape="rectangle"
                               styleType="ghost"
                               size="small"
+                              className="sd-icon-btn-compact"
                               icon={<SymIcon name="copy" size="xs" />}
                               onClick={() => void copyText(displayText)}
                               title={t.detail.copySegment}
@@ -853,6 +901,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                               shape="rectangle"
                               styleType="ghost"
                               size="small"
+                              className="sd-icon-btn-compact"
                               icon={<SymIcon name="edit" size="xs" />}
                               onClick={() => {
                                 setEditingSegId(seg.segment_id);
@@ -938,6 +987,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                         shape="rectangle"
                         styleType="ghost"
                         size="small"
+                        className="sd-icon-btn-compact"
                         icon={<SymIcon name="copy" size="xs" />}
                         onClick={() => void copyText(sum.markdown)}
                         title={t.detail.copySummary}

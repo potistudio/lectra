@@ -258,7 +258,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 >
                   {entry.kind === "session" && (
                     <>
-                      <SymIcon name="music" size="sm" className="sd-icon-primary" />
+                      <SymIcon name="audio-lines" size="sm" className="sd-icon-primary" />
                       <div className="palette-item-main">
                         <div className="palette-item-title">
                           <HighlightText text={entry.title} query={query} />
