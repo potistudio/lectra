@@ -1114,6 +1114,7 @@ export const App: React.FC = () => {
           {page === "detail" && (
             <SessionDetailPage
               locale={locale}
+              sessions={sessions}
               session={selectedSession}
               revisions={revisions}
               summaries={summaries}
@@ -1123,9 +1124,14 @@ export const App: React.FC = () => {
               generatingSummary={generatingSummary}
               initialSeekMs={seekMs}
               onBack={() => setPage("library")}
+              onSelectSession={(id) => {
+                setSelectedSessionId(id);
+                setSeekMs(0);
+              }}
               onExport={() => {
                 if (selectedSession) handleOpenExport(selectedSession.session_id, "detail");
               }}
+              onNotify={(msg) => showToast(msg)}
               onRenameSession={async (title) => {
                 if (!selectedSession) return;
                 await handleRenameSession(selectedSession.session_id, title);

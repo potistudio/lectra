@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SessionMetadata,
   Summary,
@@ -15,12 +15,21 @@ import {
 } from "@serendie/ui";
 import type { SessionAudio } from "../api/client";
 import { Locale, getMessages } from "../i18n";
-import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
+import { HighlightText } from "../components/HighlightText";
+import {
+  EmptyState,
+  SerendieSelect,
+  StatusBadge,
+  SymIcon,
+} from "../components/SerendieControls";
 import { PlaybackWaveform, decodeWaveformPeaks } from "../components/PlaybackWaveform";
 import { SummaryMarkdown } from "../components/SummaryMarkdown";
 
+const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
+
 interface SessionDetailPageProps {
   locale: Locale;
+  sessions: SessionMetadata[];
   session: SessionMetadata | null;
   revisions: TranscriptRevision[];
   summaries: Summary[];
@@ -30,16 +39,30 @@ interface SessionDetailPageProps {
   generatingSummary: boolean;
   initialSeekMs?: number;
   onBack: () => void;
+  onSelectSession: (sessionId: string) => void;
   onExport: () => void;
   onRenameSession: (title: string) => void;
   onTranscribe: () => void;
   onSaveDerivedEdit: (parentRevId: string, segmentId: string, text: string) => void;
   onRestoreRevision: (revisionId: string) => void;
   onGenerateSummary: (templateId: string, customPrompt?: string) => void;
+  onNotify: (msg: string) => void;
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
 }
 
 export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   locale,
+  sessions,
   session,
   revisions,
   summaries,
@@ -49,25 +72,32 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   generatingSummary,
   initialSeekMs = 0,
   onBack,
+  onSelectSession,
   onExport,
   onRenameSession,
   onTranscribe,
   onSaveDerivedEdit,
   onRestoreRevision,
   onGenerateSummary,
+  onNotify,
 }) => {
   const t = getMessages(locale);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const activeSegRef = useRef<HTMLElement | null>(null);
   const [tab, setTab] = useState<"transcript" | "summary">("transcript");
   const [playMs, setPlayMs] = useState<number>(initialSeekMs);
   const [audioDurationMs, setAudioDurationMs] = useState<number>(0);
   const [playing, setPlaying] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [editingSegId, setEditingSegId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
   const [templateId, setTemplateId] = useState("講義要約");
   const [customPrompt, setCustomPrompt] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
+  const [transcriptQuery, setTranscriptQuery] = useState("");
+  const [transcriptView, setTranscriptView] = useState<"timeline" | "document">("timeline");
+  const [autoScroll, setAutoScroll] = useState(true);
   const [decodedWaveform, setDecodedWaveform] = useState<{
     audio: SessionAudio;
     peaks: number[] | null;
@@ -88,6 +118,11 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     [t.detail.summaryTemplates]
   );
 
+  const sessionOptions = useMemo(
+    () => sessions.map((s) => ({ value: s.session_id, label: s.title })),
+    [sessions]
+  );
+
   const resolveTemplateLabel = (id: string) =>
     summaryTemplates.find((tpl) => tpl.value === id)?.label ?? id;
 
@@ -95,11 +130,20 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     setPlayMs(initialSeekMs);
     setPlaying(false);
     setRenaming(false);
+    setEditingSegId(null);
+    setTranscriptQuery("");
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = initialSeekMs / 1000;
+      audioRef.current.playbackRate = playbackRate;
     }
   }, [session?.session_id, initialSeekMs]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate, audioDataUrl]);
 
   useEffect(() => {
     setDecodedWaveform(null);
@@ -140,6 +184,111 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     [revisions]
   );
 
+  const totalMs = audioDurationMs || Math.max(session?.duration_ms ?? 0, 1);
+  const positionMs = Math.min(playMs, totalMs);
+
+  const togglePlay = useCallback(() => {
+    const el = audioRef.current;
+    if (!el || !audioDataUrl) {
+      setPlaying((p) => !p);
+      return;
+    }
+    if (el.paused) {
+      el.playbackRate = playbackRate;
+      void el
+        .play()
+        .then(() => setPlaying(true))
+        .catch(() => setPlaying(false));
+    } else {
+      el.pause();
+      setPlaying(false);
+    }
+  }, [audioDataUrl, playbackRate]);
+
+  const seekTo = useCallback(
+    (ms: number, autoplay = true) => {
+      const clamped = Math.max(0, Math.min(totalMs, ms));
+      setPlayMs(clamped);
+      const el = audioRef.current;
+      if (el && audioDataUrl) {
+        el.currentTime = clamped / 1000;
+        el.playbackRate = playbackRate;
+        if (!autoplay) return;
+        void el
+          .play()
+          .then(() => setPlaying(true))
+          .catch(() => {});
+      }
+    },
+    [audioDataUrl, playbackRate, totalMs]
+  );
+
+  const skipBy = useCallback(
+    (deltaMs: number) => {
+      seekTo(positionMs + deltaMs, playing);
+    },
+    [playing, positionMs, seekTo]
+  );
+
+  const cyclePlaybackRate = () => {
+    const idx = PLAYBACK_RATES.indexOf(playbackRate as (typeof PLAYBACK_RATES)[number]);
+    const next = PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length];
+    setPlaybackRate(next);
+  };
+
+  // Keyboard shortcuts for audio playback (Space: play/pause, Left/Right: -/+5s)
+  useEffect(() => {
+    if (!session || !audioDataUrl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isEditableElement(e.target)) return;
+      if (e.key === " ") {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        skipBy(-5000);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        skipBy(5000);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [audioDataUrl, session, skipBy, togglePlay]);
+
+  const activeSegmentId = useMemo(() => {
+    if (!activeRevision) return null;
+    return (
+      activeRevision.segments.find((seg) => playMs >= seg.start_ms && playMs < seg.end_ms)
+        ?.segment_id ?? null
+    );
+  }, [activeRevision, playMs]);
+
+  // Smoothly keep the actively spoken segment in view while playing
+  useEffect(() => {
+    if (!autoScroll || !playing || !activeSegmentId || tab !== "transcript") return;
+    activeSegRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [activeSegmentId, autoScroll, playing, tab]);
+
+  const filteredSegments = useMemo(() => {
+    const segs = activeRevision?.segments ?? [];
+    const q = transcriptQuery.trim().toLowerCase();
+    if (!q) return segs;
+    return segs.filter((seg) => {
+      const text = (seg.edited ?? seg.verbatim).toLowerCase();
+      return text.includes(q) || seg.verbatim.toLowerCase().includes(q);
+    });
+  }, [activeRevision, transcriptQuery]);
+
+  const copyText = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      onNotify(t.common.copied);
+    } catch {
+      // Ignore clipboard rejection in restricted contexts
+    }
+  };
+
   if (!session) {
     return (
       <div className="stack">
@@ -153,45 +302,21 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             {t.detail.backToLibrary}
           </Button>
         </div>
-        <div className="card empty-state">
-          {locale === "ja" ? "セッションを選んでください。" : "Please select a session."}
-        </div>
+        <section className="card">
+          <EmptyState
+            icon="music"
+            title={t.detail.selectPrompt}
+            description={t.detail.selectPromptDesc}
+            action={
+              <Button styleType="outlined" size="small" onClick={onBack}>
+                {t.detail.backToLibrary}
+              </Button>
+            }
+          />
+        </section>
       </div>
     );
   }
-
-  const totalMs = audioDurationMs || Math.max(session.duration_ms, 1);
-  const positionMs = Math.min(playMs, totalMs);
-
-  const togglePlay = () => {
-    const el = audioRef.current;
-    if (!el || !audioDataUrl) {
-      setPlaying((p) => !p);
-      return;
-    }
-    if (el.paused) {
-      void el
-        .play()
-        .then(() => setPlaying(true))
-        .catch(() => setPlaying(false));
-    } else {
-      el.pause();
-      setPlaying(false);
-    }
-  };
-
-  const seekTo = (ms: number, autoplay = true) => {
-    setPlayMs(ms);
-    const el = audioRef.current;
-    if (el && audioDataUrl) {
-      el.currentTime = ms / 1000;
-      if (!autoplay) return;
-      void el
-        .play()
-        .then(() => setPlaying(true))
-        .catch(() => {});
-    }
-  };
 
   const commitRename = () => {
     const trimmed = renameDraft.trim();
@@ -206,6 +331,14 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     !generatingSummary &&
     (templateId !== "custom" || customPrompt.trim().length > 0);
 
+  const resolveSpeakerLabel = (speakerId: string | null, speakerKind: string): string | null => {
+    if (speakerId && speakerId.trim() && speakerId.toLowerCase() !== "unknown") {
+      return speakerId.trim();
+    }
+    if (speakerKind === "self") return t.detail.speakerSelf;
+    return null;
+  };
+
   return (
     <div className="stack">
       <audio
@@ -217,26 +350,41 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           setPlaying(false);
         }}
         onLoadedMetadata={(e) => {
+          e.currentTarget.playbackRate = playbackRate;
           if (Number.isFinite(e.currentTarget.duration)) {
             setAudioDurationMs(Math.round(e.currentTarget.duration * 1000));
             if (initialSeekMs > 0 && e.currentTarget.currentTime === 0) {
-              e.currentTarget.currentTime = Math.min(initialSeekMs / 1000, e.currentTarget.duration);
+              e.currentTarget.currentTime = Math.min(
+                initialSeekMs / 1000,
+                e.currentTarget.duration
+              );
             }
           }
         }}
         onEnded={() => setPlaying(false)}
       />
 
-      {/* Top Back & Export bar */}
+      {/* Top Navigation, Session Switcher & Export Bar */}
       <div className="row-between">
-        <Button
-          styleType="ghost"
-          size="small"
-          leftIcon={<SymIcon name="arrow-left" size="xs" />}
-          onClick={onBack}
-        >
-          {t.detail.backToLibrary}
-        </Button>
+        <div className="row">
+          <Button
+            styleType="ghost"
+            size="small"
+            leftIcon={<SymIcon name="arrow-left" size="xs" />}
+            onClick={onBack}
+          >
+            {t.detail.backToLibrary}
+          </Button>
+          {sessions.length > 1 && (
+            <SerendieSelect
+              className="sd-select-md"
+              items={sessionOptions}
+              value={session.session_id}
+              onChange={onSelectSession}
+              ariaLabel={t.detail.switchSession}
+            />
+          )}
+        </div>
         <Button
           styleType="outlined"
           size="small"
@@ -308,7 +456,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             )}
             <div className="muted mono tabular-nums">
               {new Date(session.started_at).toLocaleString(locale === "ja" ? "ja-JP" : "en-US")} ·{" "}
-              {activeRevision?.model_id ?? (locale === "ja" ? "未文字起こし" : "Not transcribed")}
+              {activeRevision?.model_id ?? t.detail.notTranscribed}
             </div>
           </div>
 
@@ -321,13 +469,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
               leftIcon={<SymIcon name="music" size="sm" />}
               onClick={onTranscribe}
             >
-              {transcribing
-                ? locale === "ja"
-                  ? "文字起こし中..."
-                  : "Transcribing..."
-                : locale === "ja"
-                  ? "文字起こし"
-                  : "Transcribe"}
+              {transcribing ? t.detail.transcribing : t.detail.transcribe}
             </Button>
             {activeRevision && (
               <StatusBadge tone="primary" size="small">
@@ -355,19 +497,43 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
       {/* Sticky Compact Audio Player & Dense Waveform */}
       <section className="card sticky-player-card" aria-label={t.detail.audioTimeline}>
         <div className="sticky-player-row">
-          <IconButton
-            shape="rectangle"
-            styleType="filled"
-            size="medium"
-            onClick={togglePlay}
-            disabled={!audioDataUrl}
-            title={audioDataUrl ? (playing ? t.detail.pause : t.detail.play) : t.detail.noAudio}
-            aria-label={playing ? t.detail.pause : t.detail.play}
-            icon={<SymIcon name={playing ? "pause" : "play"} size="sm" />}
-          />
+          <div className="player-transport-group">
+            <IconButton
+              shape="rectangle"
+              styleType="ghost"
+              size="small"
+              onClick={() => skipBy(-10_000)}
+              disabled={!audioDataUrl}
+              title={t.detail.skipBack10}
+              aria-label={t.detail.skipBack10}
+              icon={<SymIcon name="rotate-ccw" size="xs" />}
+            />
+            <IconButton
+              shape="rectangle"
+              styleType="filled"
+              size="medium"
+              onClick={togglePlay}
+              disabled={!audioDataUrl}
+              title={audioDataUrl ? (playing ? t.detail.pause : t.detail.play) : t.detail.noAudio}
+              aria-label={playing ? t.detail.pause : t.detail.play}
+              icon={<SymIcon name={playing ? "pause" : "play"} size="sm" />}
+            />
+            <IconButton
+              shape="rectangle"
+              styleType="ghost"
+              size="small"
+              onClick={() => skipBy(10_000)}
+              disabled={!audioDataUrl}
+              title={t.detail.skipForward10}
+              aria-label={t.detail.skipForward10}
+              icon={<SymIcon name="rotate-cw" size="xs" />}
+            />
+          </div>
+
           <span className="sticky-player-time mono tabular-nums text-strong">
             {formatMsShort(positionMs)} / {formatMsShort(totalMs)}
           </span>
+
           <PlaybackWaveform
             locale={locale}
             peaks={waveformPeaks}
@@ -379,8 +545,21 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             ariaLabel={t.detail.audioTimeline}
             onSeek={(ms, autoplay = false) => seekTo(ms, autoplay)}
           />
+
+          <button
+            type="button"
+            className="waveform-zoom-pill mono tabular-nums"
+            disabled={!audioDataUrl}
+            onClick={cyclePlaybackRate}
+            title={t.detail.playbackRate}
+            aria-label={`${t.detail.playbackRate}: ${playbackRate}x`}
+          >
+            {playbackRate}x
+          </button>
         </div>
-        {!loading && !audioDataUrl && <div className="muted sticky-player-note">{t.detail.noAudio}</div>}
+        {!loading && !audioDataUrl && (
+          <div className="muted sticky-player-note">{t.detail.noAudio}</div>
+        )}
         {decodeResult?.peaks === null && (
           <div className="muted sticky-player-note">{t.detail.waveformUnavailable}</div>
         )}
@@ -398,7 +577,11 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           }}
         >
           <TabItem title={t.detail.transcriptTab} value="transcript" />
-          <TabItem title={t.detail.summaryTab} value="summary" />
+          <TabItem
+            title={t.detail.summaryTab}
+            value="summary"
+            badge={summaries.length > 0 ? summaries.length : undefined}
+          />
         </Tabs>
 
         {revisions.length > 1 && tab === "transcript" && (
@@ -412,113 +595,280 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         )}
       </div>
 
-      {loading && <div className="card muted">{locale === "ja" ? "読み込み中..." : "Loading..."}</div>}
+      {loading && <div className="card muted">{t.common.loading}</div>}
 
       {/* Transcript Tab */}
       {!loading && tab === "transcript" && (
-        <section key="transcript" className="card panel-transition">
+        <section key="transcript" className="card stack-sm panel-transition">
           {!activeRevision || activeRevision.segments.length === 0 ? (
-            <div className="empty-state">
-              {locale === "ja" ? "まだ文字起こししていません。" : "No transcript yet."}
-            </div>
+            <EmptyState
+              icon="file-text"
+              title={t.detail.noTranscriptTitle}
+              description={t.detail.noTranscriptDesc}
+              action={
+                <Button
+                  styleType="filled"
+                  size="small"
+                  isLoading={transcribing}
+                  disabled={transcribing}
+                  leftIcon={<SymIcon name="music" size="xs" />}
+                  onClick={onTranscribe}
+                >
+                  {transcribing ? t.detail.transcribing : t.detail.transcribe}
+                </Button>
+              }
+            />
           ) : (
-            <div className="stack-xs">
-              {activeRevision.segments.map((seg) => {
-                const active = playMs >= seg.start_ms && playMs < seg.end_ms;
-                const isEditing = editingSegId === seg.segment_id;
-                const text = seg.edited ?? seg.verbatim;
-                return (
-                  <div
-                    key={seg.segment_id}
-                    className={`segment-row ${active ? "highlighted" : ""}`}
-                  >
+            <>
+              {/* Compact Transcript Toolbar */}
+              <div className="transcript-toolbar">
+                <div className="transcript-search-box">
+                  <TextField
+                    fullWidth
+                    value={transcriptQuery}
+                    onChange={(e) => setTranscriptQuery(e.target.value)}
+                    placeholder={t.detail.searchInSession}
+                    aria-label={t.detail.searchInSession}
+                    leftContent={
+                      <SymIcon name="magnifying-glass" size="xs" className="sd-icon-muted" />
+                    }
+                  />
+                  {transcriptQuery && (
+                    <div className="row transcript-search-meta">
+                      <StatusBadge tone="notice" size="small" tabular>
+                        {t.detail.matchCount.replace("{count}", String(filteredSegments.length))}
+                      </StatusBadge>
+                      <IconButton
+                        shape="rectangle"
+                        styleType="ghost"
+                        size="small"
+                        icon={<SymIcon name="close" size="xs" />}
+                        onClick={() => setTranscriptQuery("")}
+                        aria-label={t.common.clear}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="row transcript-toolbar-actions">
+                  <div className="segmented-control" role="group" aria-label={t.detail.transcriptTab}>
                     <button
                       type="button"
-                      className="ts-chip mono tabular-nums"
-                      onClick={() => seekTo(seg.start_ms)}
-                      title={t.detail.jumpToSegment}
+                      className={`segmented-btn${transcriptView === "timeline" ? " active" : ""}`}
+                      onClick={() => setTranscriptView("timeline")}
+                      aria-pressed={transcriptView === "timeline"}
                     >
-                      {formatMsShort(seg.start_ms)}
+                      <SymIcon name="list" size="xs" />
+                      <span>{t.detail.viewTimeline}</span>
                     </button>
-                    <div className="stack-xs">
-                      <div className="row-between">
-                        <span className="row muted">
-                          <span className="text-strong">
-                            {seg.speaker_id ?? (seg.speaker_kind === "self" ? "Me" : "Unknown")}
-                          </span>
-                          <StatusBadge tone="neutral" size="small">
-                            {seg.speaker_kind}
-                          </StatusBadge>
-                          {seg.edited && (
-                            <StatusBadge tone="primary" size="small">
-                              edited
-                            </StatusBadge>
+                    <button
+                      type="button"
+                      className={`segmented-btn${transcriptView === "document" ? " active" : ""}`}
+                      onClick={() => setTranscriptView("document")}
+                      aria-pressed={transcriptView === "document"}
+                    >
+                      <SymIcon name="align-left" size="xs" />
+                      <span>{t.detail.viewDocument}</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`toggle-chip${autoScroll ? " active" : ""}`}
+                    onClick={() => setAutoScroll((prev) => !prev)}
+                    aria-pressed={autoScroll}
+                  >
+                    <SymIcon name="play-circle" size="xs" />
+                    <span>{t.detail.autoScroll}</span>
+                  </button>
+
+                  <Button
+                    styleType="outlined"
+                    size="small"
+                    leftIcon={<SymIcon name="copy" size="xs" />}
+                    onClick={() => {
+                      const fullText = activeRevision.segments
+                        .map((seg) => (seg.edited ?? seg.verbatim).trim())
+                        .filter(Boolean)
+                        .join("\n");
+                      void copyText(fullText);
+                    }}
+                  >
+                    {t.detail.copyAll}
+                  </Button>
+                </div>
+              </div>
+
+              {filteredSegments.length === 0 ? (
+                <div className="empty-state">{t.home.noHits}</div>
+              ) : transcriptView === "document" ? (
+                /* Continuous Readable Document Mode */
+                <div className="transcript-document">
+                  {filteredSegments.map((seg) => {
+                    const active = seg.segment_id === activeSegmentId;
+                    const text = (seg.edited ?? seg.verbatim).trim();
+                    if (!text) return null;
+                    return (
+                      <span
+                        key={seg.segment_id}
+                        ref={active ? (el) => { activeSegRef.current = el; } : undefined}
+                        role="button"
+                        tabIndex={0}
+                        className={`doc-segment${active ? " active" : ""}`}
+                        onClick={() => seekTo(seg.start_ms)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            seekTo(seg.start_ms);
+                          }
+                        }}
+                        title={`${formatMsShort(seg.start_ms)} · ${t.detail.jumpToSegment}`}
+                      >
+                        <HighlightText text={text} query={transcriptQuery} />{" "}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                /* Compact High-Density Timeline Mode */
+                <div className="transcript-list">
+                  {filteredSegments.map((seg, idx) => {
+                    const active = seg.segment_id === activeSegmentId;
+                    const isEditing = editingSegId === seg.segment_id;
+                    const rawText = seg.edited ?? seg.verbatim;
+                    const displayText = rawText.trim();
+                    const speakerLabel = resolveSpeakerLabel(seg.speaker_id, seg.speaker_kind);
+                    const prevSeg = idx > 0 ? filteredSegments[idx - 1] : null;
+                    const prevSpeaker = prevSeg
+                      ? resolveSpeakerLabel(prevSeg.speaker_id, prevSeg.speaker_kind)
+                      : null;
+                    const showSpeakerHeader = Boolean(speakerLabel && speakerLabel !== prevSpeaker);
+
+                    return (
+                      <div
+                        key={seg.segment_id}
+                        ref={active ? (el) => { activeSegRef.current = el; } : undefined}
+                        className={`transcript-row${active ? " highlighted" : ""}${isEditing ? " is-editing" : ""}`}
+                      >
+                        <button
+                          type="button"
+                          className="ts-chip ts-chip-compact mono tabular-nums"
+                          onClick={() => seekTo(seg.start_ms)}
+                          title={t.detail.jumpToSegment}
+                        >
+                          {formatMsShort(seg.start_ms)}
+                        </button>
+
+                        <div className="transcript-row-body">
+                          {showSpeakerHeader && (
+                            <div className="transcript-speaker-tag">{speakerLabel}</div>
                           )}
-                        </span>
+
+                          {isEditing ? (
+                            <div className="stack-xs panel-transition">
+                              <TextArea
+                                fullWidth
+                                autoAdjustHeight
+                                rows={2}
+                                value={draftText}
+                                onChange={(e) => setDraftText(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                                    e.preventDefault();
+                                    onSaveDerivedEdit(
+                                      activeRevision.revision_id,
+                                      seg.segment_id,
+                                      draftText
+                                    );
+                                    setEditingSegId(null);
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    setEditingSegId(null);
+                                  }
+                                }}
+                              />
+                              <div className="row-between">
+                                <span className="muted">{t.detail.saveHint}</span>
+                                <div className="row">
+                                  <Button
+                                    styleType="outlined"
+                                    size="small"
+                                    onClick={() => setEditingSegId(null)}
+                                  >
+                                    {t.detail.cancel}
+                                  </Button>
+                                  <Button
+                                    styleType="filled"
+                                    size="small"
+                                    onClick={() => {
+                                      onSaveDerivedEdit(
+                                        activeRevision.revision_id,
+                                        seg.segment_id,
+                                        draftText
+                                      );
+                                      setEditingSegId(null);
+                                    }}
+                                  >
+                                    {t.detail.saveRevision}
+                                  </Button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="transcript-text">
+                                <HighlightText text={displayText} query={transcriptQuery} />
+                                {seg.edited && (
+                                  <StatusBadge
+                                    tone="primary"
+                                    size="small"
+                                    className="transcript-edited-badge"
+                                  >
+                                    {t.detail.editedBadge}
+                                  </StatusBadge>
+                                )}
+                              </div>
+                              {seg.edited && seg.edited !== seg.verbatim && (
+                                <div className="transcript-verbatim muted">
+                                  {t.detail.verbatimLabel}
+                                  {seg.verbatim.trim()}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+
                         {!isEditing && (
-                          <Button
-                            styleType="ghost"
-                            size="small"
-                            leftIcon={<SymIcon name="edit" size="xs" />}
-                            onClick={() => {
-                              setEditingSegId(seg.segment_id);
-                              setDraftText(text);
-                            }}
-                          >
-                            {t.detail.editSegment}
-                          </Button>
+                          <div className="transcript-row-actions">
+                            <IconButton
+                              shape="rectangle"
+                              styleType="ghost"
+                              size="small"
+                              icon={<SymIcon name="copy" size="xs" />}
+                              onClick={() => void copyText(displayText)}
+                              title={t.detail.copySegment}
+                              aria-label={t.detail.copySegment}
+                            />
+                            <IconButton
+                              shape="rectangle"
+                              styleType="ghost"
+                              size="small"
+                              icon={<SymIcon name="edit" size="xs" />}
+                              onClick={() => {
+                                setEditingSegId(seg.segment_id);
+                                setDraftText(rawText);
+                              }}
+                              title={t.detail.editSegment}
+                              aria-label={t.detail.editSegment}
+                            />
+                          </div>
                         )}
                       </div>
-
-                      {isEditing ? (
-                        <div className="stack-sm panel-transition">
-                          <TextArea
-                            fullWidth
-                            autoAdjustHeight
-                            rows={3}
-                            value={draftText}
-                            onChange={(e) => setDraftText(e.target.value)}
-                          />
-                          <div className="row">
-                            <Button
-                              styleType="filled"
-                              size="small"
-                              onClick={() => {
-                                onSaveDerivedEdit(
-                                  activeRevision.revision_id,
-                                  seg.segment_id,
-                                  draftText
-                                );
-                                setEditingSegId(null);
-                              }}
-                            >
-                              {t.detail.saveRevision}
-                            </Button>
-                            <Button
-                              styleType="outlined"
-                              size="small"
-                              onClick={() => setEditingSegId(null)}
-                            >
-                              {t.detail.cancel}
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="stack-xs">
-                          <div className="text-body">{text}</div>
-                          {seg.edited && seg.edited !== seg.verbatim && (
-                            <div className="muted">
-                              {locale === "ja" ? "原文：" : "Original: "}
-                              {seg.verbatim}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </section>
       )}
@@ -568,9 +918,11 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           )}
 
           {summaries.length === 0 ? (
-            <div className="empty-state">
-              {locale === "ja" ? "まだ要約がありません。" : "No summaries yet."}
-            </div>
+            <EmptyState
+              icon="sparkles"
+              title={t.detail.noSummaryTitle}
+              description={t.detail.noSummaryDesc}
+            />
           ) : (
             summaries.map((sum) => {
               const headerLabel = resolveTemplateLabel(sum.template_id);
@@ -578,9 +930,20 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                 <article key={sum.summary_id} className="card-subtle stack-sm">
                   <div className="row-between">
                     <strong className="section-label">{headerLabel}</strong>
-                    <span className="muted mono tabular-nums">
-                      {sum.provider} · {sum.model_id}
-                    </span>
+                    <div className="row">
+                      <span className="muted mono tabular-nums">
+                        {sum.provider} · {sum.model_id}
+                      </span>
+                      <IconButton
+                        shape="rectangle"
+                        styleType="ghost"
+                        size="small"
+                        icon={<SymIcon name="copy" size="xs" />}
+                        onClick={() => void copyText(sum.markdown)}
+                        title={t.detail.copySummary}
+                        aria-label={t.detail.copySummary}
+                      />
+                    </div>
                   </div>
                   <SummaryMarkdown
                     markdown={sum.markdown}
@@ -589,7 +952,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                   />
                   {sum.citations.length > 0 && (
                     <div className="row">
-                      <span className="muted">{locale === "ja" ? "根拠:" : "Sources:"}</span>
+                      <span className="muted">{t.detail.citationsLabel}:</span>
                       {sum.citations.map((c) => (
                         <button
                           key={c.segment_id}
