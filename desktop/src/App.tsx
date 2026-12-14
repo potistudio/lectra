@@ -1073,6 +1073,8 @@ export const App: React.FC = () => {
                 handleOpenSession(imported.session_id);
               }}
               onOpenSession={handleOpenSession}
+              onOpenLibrary={() => setPage("library")}
+              onOpenJobs={() => setPage("jobs")}
             />
           )}
 

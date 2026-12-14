@@ -1884,6 +1884,63 @@
     background-color: var(--lectra-selection);
     color: var(--lectra-on-selection);
   }
+
+  /* Home drag-over & Library enhancements */
+  .recorder-card.is-drag-over {
+    border-color: var(--colors-sd-system-color-impression-primary);
+    background-color: var(--lectra-selection);
+  }
+
+  .drop-overlay-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-extra-small);
+    padding: var(--spacing-sd-system-dimension-spacing-extra-small) var(--spacing-sd-system-dimension-spacing-small);
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    border: var(--border-widths-sd-system-dimension-border-medium) dashed var(--colors-sd-system-color-impression-primary);
+    background-color: var(--lectra-panel);
+  }
+
+  .library-toolbar-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-extra-small);
+    flex-wrap: wrap;
+  }
+
+  .filter-chip-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    flex-wrap: wrap;
+  }
+
+  .library-card-clickable {
+    cursor: pointer;
+    padding: var(--spacing-sd-system-dimension-spacing-medium) var(--spacing-sd-system-dimension-spacing-large);
+    transition: border-color var(--lectra-motion-fast) var(--lectra-ease-out),
+      box-shadow var(--lectra-motion-fast) var(--lectra-ease-out);
+  }
+
+  .library-card-clickable:hover {
+    border-color: var(--colors-sd-system-color-impression-primary);
+    box-shadow: var(--shadows-sd-system-elevation-shadow-level2);
+  }
+
+  .library-title-btn {
+    border: none;
+    background: transparent;
+    padding: var(--spacing-sd-system-dimension-spacing-none);
+    text-align: left;
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-small);
+    font-weight: var(--font-weights-sd-reference-typography-font-weight-bold);
+    color: var(--colors-sd-system-color-component-on-surface);
+    cursor: pointer;
+  }
+
+  .library-title-btn:hover {
+    color: var(--colors-sd-system-color-impression-primary);
+  }
 }
 
 @media (max-width: 960px) {

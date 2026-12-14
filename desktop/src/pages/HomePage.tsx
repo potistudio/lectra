@@ -7,11 +7,13 @@ import {
   SessionMetadata,
   formatMsShort,
 } from "@lectra/schema";
-import { Button, TextField } from "@serendie/ui";
+import { Button, IconButton, TextField } from "@serendie/ui";
 import { RecordingAudioSource, ZoomWindowStatus, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
+import { HighlightText } from "../components/HighlightText";
 import {
   DangerButton,
+  EmptyState,
   SerendieSelect,
   StatusBadge,
   SymIcon,
@@ -41,6 +43,8 @@ interface HomePageProps {
   onImportNativeFile: (courseId: string | null) => void;
   onImportDemoFile: (fileName: string, courseId: string | null) => void;
   onOpenSession: (sessionId: string, seekMs?: number) => void;
+  onOpenLibrary: () => void;
+  onOpenJobs: () => void;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -66,6 +70,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   onImportNativeFile,
   onImportDemoFile,
   onOpenSession,
+  onOpenLibrary,
+  onOpenJobs,
 }) => {
   const t = getMessages(locale);
   const isJa = locale === "ja";
@@ -73,6 +79,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [courseId, setCourseId] = useState<string>("");
   const [audioSource, setAudioSource] = useState<RecordingAudioSource>("mic");
   const [audioSourceTouched, setAudioSourceTouched] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const zoomCaptureSupported = zoomStatus?.audio_capture_supported ?? false;
   const isRecording = recordingState === "recording";
   const isPaused = recordingState === "paused";
@@ -129,6 +136,20 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
   };
 
+  const handleDrop = (e: React.DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (isActive) return;
+    if (isTauriRuntime()) {
+      onImportNativeFile(courseId || null);
+      return;
+    }
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      onImportDemoFile(file.name, courseId || null);
+    }
+  };
+
   return (
     <div className="stack">
       {/* Zoom Meeting Detection Bar */}
@@ -179,10 +200,20 @@ export const HomePage: React.FC<HomePageProps> = ({
         </section>
       )}
 
-      {/* Recording Control Card */}
+      {/* Recording Control Card (with audio file drag-and-drop highlight) */}
       <section
-        className={`card recorder-card${isRecording ? " is-recording" : ""}`}
+        className={`card recorder-card${isRecording ? " is-recording" : ""}${isDragOver ? " is-drag-over" : ""}`}
         aria-label={t.home.recorderTitle}
+        onDragOver={(e) => {
+          if (isActive) return;
+          e.preventDefault();
+          setIsDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          setIsDragOver(false);
+        }}
+        onDrop={handleDrop}
       >
         <div className="card-header">
           <h2 className="card-title">
@@ -213,7 +244,13 @@ export const HomePage: React.FC<HomePageProps> = ({
               tone={isRecording ? "negative" : isPaused ? "notice" : "neutral"}
               pulse={isRecording}
             >
-              {waitingForZoom ? t.zoomAuto.reconnecting : isRecording ? t.status.recording : isPaused ? t.status.paused : t.status.idle}
+              {waitingForZoom
+                ? t.zoomAuto.reconnecting
+                : isRecording
+                  ? t.status.recording
+                  : isPaused
+                    ? t.status.paused
+                    : t.status.idle}
             </StatusBadge>
           </div>
         </div>
@@ -291,15 +328,17 @@ export const HomePage: React.FC<HomePageProps> = ({
                     >
                       {t.home.pauseRec}
                     </Button>
-                  ) : !waitingForZoom && (
-                    <Button
-                      styleType="filled"
-                      size="medium"
-                      leftIcon={<SymIcon name="play" size="sm" />}
-                      onClick={onResumeRecording}
-                    >
-                      {t.home.resumeRec}
-                    </Button>
+                  ) : (
+                    !waitingForZoom && (
+                      <Button
+                        styleType="filled"
+                        size="medium"
+                        leftIcon={<SymIcon name="play" size="sm" />}
+                        onClick={onResumeRecording}
+                      >
+                        {t.home.resumeRec}
+                      </Button>
+                    )
                   )}
                   <DangerButton
                     size="medium"
@@ -311,6 +350,12 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </>
               )}
             </div>
+            {isDragOver && (
+              <div className="drop-overlay-hint muted">
+                <SymIcon name="file-upload" size="xs" className="sd-icon-primary" />
+                <span>{t.home.dropHint}</span>
+              </div>
+            )}
           </div>
 
           {isActive && (
@@ -329,17 +374,36 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* Quick Search */}
       <section className="card stack-sm">
-        <TextField
-          fullWidth
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={t.home.quickSearchPlaceholder}
-          aria-label={t.home.quickSearchPlaceholder}
-          leftContent={<SymIcon name="magnifying-glass" size="sm" className="sd-icon-muted" />}
-        />
+        <div className="row">
+          <div className="sd-field-flex">
+            <TextField
+              fullWidth
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={t.home.quickSearchPlaceholder}
+              aria-label={t.home.quickSearchPlaceholder}
+              leftContent={<SymIcon name="magnifying-glass" size="sm" className="sd-icon-muted" />}
+            />
+          </div>
+          {searchQuery.trim() !== "" && (
+            <>
+              <StatusBadge tone="notice" size="small" tabular>
+                {t.home.searchHitsCount.replace("{count}", String(searchHits.length))}
+              </StatusBadge>
+              <IconButton
+                shape="rectangle"
+                styleType="ghost"
+                size="small"
+                icon={<SymIcon name="close" size="xs" />}
+                onClick={() => onSearchChange("")}
+                aria-label={t.common.clear}
+              />
+            </>
+          )}
+        </div>
 
         {searchQuery.trim() !== "" && (
-          <div className="stack-sm">
+          <div className="stack-xs">
             {searchHits.length === 0 ? (
               <div className="muted">{t.home.noHits}</div>
             ) : (
@@ -350,10 +414,16 @@ export const HomePage: React.FC<HomePageProps> = ({
                   className="segment-row segment-hit-btn"
                   onClick={() => onOpenSession(hit.session_id, hit.start_ms)}
                 >
-                  <span className="ts-chip mono tabular-nums">{formatMsShort(hit.start_ms)}</span>
+                  <span className="ts-chip ts-chip-compact mono tabular-nums">
+                    {formatMsShort(hit.start_ms)}
+                  </span>
                   <div className="stack-xs">
-                    <div className="section-label">{hit.title}</div>
-                    <div className="muted">{hit.excerpt}</div>
+                    <div className="section-label">
+                      <HighlightText text={hit.title} query={searchQuery} />
+                    </div>
+                    <div className="muted">
+                      <HighlightText text={hit.excerpt} query={searchQuery} />
+                    </div>
                   </div>
                 </button>
               ))
@@ -370,18 +440,32 @@ export const HomePage: React.FC<HomePageProps> = ({
               <SymIcon name="music" size="sm" className="sd-icon-primary" />
               {t.home.recentSessions}
             </h2>
-            {sessions.length > 0 && (
-              <StatusBadge size="small" tabular>
-                {sessions.length}
-              </StatusBadge>
-            )}
+            <div className="row">
+              {sessions.length > 0 && (
+                <StatusBadge size="small" tabular>
+                  {sessions.length}
+                </StatusBadge>
+              )}
+              {sessions.length > 0 && (
+                <Button
+                  styleType="ghost"
+                  size="small"
+                  rightIcon={<SymIcon name="arrow-right" size="xs" />}
+                  onClick={onOpenLibrary}
+                >
+                  {t.home.viewAll}
+                </Button>
+              )}
+            </div>
           </div>
           {sessions.length === 0 ? (
-            <div className="empty-state">
-              {isJa ? "まだセッションがありません。" : "No sessions yet."}
-            </div>
+            <EmptyState
+              icon="mic"
+              title={t.home.emptySessionsTitle}
+              description={t.home.emptySessionsDesc}
+            />
           ) : (
-            <div className="stack-sm">
+            <div className="stack-xs">
               {sessions.slice(0, 6).map((session) => {
                 const course = courses.find((c) => c.course_id === session.course_id);
                 return (
@@ -407,6 +491,11 @@ export const HomePage: React.FC<HomePageProps> = ({
                       <StatusBadge tone="neutral" size="small">
                         {t.common.sources[session.source] ?? session.source}
                       </StatusBadge>
+                      {session.current_revision_id && (
+                        <StatusBadge tone="positive" size="small">
+                          {t.library.transcribedBadge}
+                        </StatusBadge>
+                      )}
                       <span className="muted mono tabular-nums ml-auto">
                         {session.started_at.slice(0, 10)}
                       </span>
@@ -424,38 +513,59 @@ export const HomePage: React.FC<HomePageProps> = ({
               <SymIcon name="activity" size="sm" className="sd-icon-primary" />
               {t.home.pendingJobs}
             </h2>
-            {activeJobs.length > 0 && (
-              <StatusBadge tone="notice" size="small" tabular>
-                {t.jobs.statuses.running} {activeJobs.length}
-              </StatusBadge>
-            )}
+            <div className="row">
+              {activeJobs.length > 0 && (
+                <StatusBadge tone="notice" size="small" tabular>
+                  {t.jobs.statuses.running} {activeJobs.length}
+                </StatusBadge>
+              )}
+              {jobs.length > 0 && (
+                <Button
+                  styleType="ghost"
+                  size="small"
+                  rightIcon={<SymIcon name="arrow-right" size="xs" />}
+                  onClick={onOpenJobs}
+                >
+                  {t.home.viewAll}
+                </Button>
+              )}
+            </div>
           </div>
           {jobs.length === 0 ? (
-            <div className="empty-state">{t.jobs.empty}</div>
+            <EmptyState icon="activity" title={t.jobs.empty} />
           ) : (
-            <div className="stack-sm">
-              {jobs.slice(0, 5).map((job) => (
-                <div key={job.job_id} className="card-subtle stack-xs">
-                  <div className="row-between">
-                    <span className="section-label">{t.jobs.kinds[job.kind] ?? job.kind}</span>
-                    <StatusBadge
-                      tone={
-                        job.status === "succeeded"
-                          ? "positive"
-                          : job.status === "failed"
-                            ? "negative"
-                            : "notice"
-                      }
-                      size="small"
-                    >
-                      {t.jobs.statuses[job.status] ?? job.status}
-                    </StatusBadge>
-                  </div>
-                  <div className="muted">
-                    {sessions.find((s) => s.session_id === job.session_id)?.title ?? ""}
-                  </div>
-                </div>
-              ))}
+            <div className="stack-xs">
+              {jobs.slice(0, 5).map((job) => {
+                const targetSession = sessions.find((s) => s.session_id === job.session_id);
+                return (
+                  <button
+                    key={job.job_id}
+                    type="button"
+                    className="card-interactive stack-xs"
+                    disabled={!targetSession}
+                    onClick={() => {
+                      if (targetSession) onOpenSession(targetSession.session_id);
+                    }}
+                  >
+                    <div className="row-between">
+                      <span className="section-label">{t.jobs.kinds[job.kind] ?? job.kind}</span>
+                      <StatusBadge
+                        tone={
+                          job.status === "succeeded"
+                            ? "positive"
+                            : job.status === "failed"
+                              ? "negative"
+                              : "notice"
+                        }
+                        size="small"
+                      >
+                        {t.jobs.statuses[job.status] ?? job.status}
+                      </StatusBadge>
+                    </div>
+                    <div className="muted">{targetSession?.title ?? ""}</div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>

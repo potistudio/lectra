@@ -2,7 +2,16 @@ import React, { useMemo, useState } from "react";
 import { Course, SessionMetadata, formatMsShort } from "@lectra/schema";
 import { Button, Divider, IconButton, TextField } from "@serendie/ui";
 import { Locale, getMessages } from "../i18n";
-import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
+import { HighlightText } from "../components/HighlightText";
+import {
+  ConfirmDialog,
+  EmptyState,
+  SerendieSelect,
+  StatusBadge,
+  SymIcon,
+} from "../components/SerendieControls";
+
+type SortMode = "newest" | "oldest" | "longest" | "title";
 
 interface LibraryPageProps {
   locale: Locale;
@@ -28,23 +37,18 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const t = getMessages(locale);
   const [courseFilter, setCourseFilter] = useState<string>("all");
   const [tagFilter, setTagFilter] = useState<string>("all");
+  const [sortMode, setSortMode] = useState<SortMode>("newest");
   const [query, setQuery] = useState("");
+  const [showAddCourse, setShowAddCourse] = useState(false);
   const [newCourseName, setNewCourseName] = useState("");
   const [newCourseCode, setNewCourseCode] = useState("");
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<SessionMetadata | null>(null);
 
   const allTags = useMemo(
     () => Array.from(new Set(sessions.flatMap((s) => s.tags))).sort(),
     [sessions]
-  );
-
-  const courseOptions = useMemo(
-    () => [
-      { value: "all", label: t.library.allCourses },
-      ...courses.map((c) => ({ value: c.course_id, label: c.name })),
-    ],
-    [courses, t.library.allCourses]
   );
 
   const tagOptions = useMemo(
@@ -55,9 +59,22 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     [allTags, t.library.allTags]
   );
 
+  const sortOptions = useMemo(
+    () => [
+      { value: "newest", label: t.library.sortNewest },
+      { value: "oldest", label: t.library.sortOldest },
+      { value: "longest", label: t.library.sortLongest },
+      { value: "title", label: t.library.sortTitle },
+    ],
+    [t.library]
+  );
+
+  const hasActiveFilters =
+    courseFilter !== "all" || tagFilter !== "all" || query.trim().length > 0;
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return sessions.filter((s) => {
+    const matched = sessions.filter((s) => {
       if (courseFilter !== "all" && s.course_id !== courseFilter) return false;
       if (tagFilter !== "all" && !s.tags.includes(tagFilter)) return false;
       if (
@@ -69,7 +86,23 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       }
       return true;
     });
-  }, [sessions, courseFilter, tagFilter, query]);
+
+    const sorted = [...matched];
+    sorted.sort((a, b) => {
+      switch (sortMode) {
+        case "oldest":
+          return a.started_at.localeCompare(b.started_at);
+        case "longest":
+          return b.duration_ms - a.duration_ms;
+        case "title":
+          return a.title.localeCompare(b.title, locale);
+        case "newest":
+        default:
+          return b.started_at.localeCompare(a.started_at);
+      }
+    });
+    return sorted;
+  }, [sessions, courseFilter, tagFilter, query, sortMode, locale]);
 
   const handleAddCourse = (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,6 +110,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     onCreateCourse(newCourseName.trim(), newCourseCode.trim() || null);
     setNewCourseName("");
     setNewCourseCode("");
+    setShowAddCourse(false);
   };
 
   const commitRename = (sessionId: string) => {
@@ -87,69 +121,146 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     setRenamingSessionId(null);
   };
 
+  const resetFilters = () => {
+    setCourseFilter("all");
+    setTagFilter("all");
+    setQuery("");
+  };
+
   return (
     <div className="stack">
+      {/* Search, Sort & Quick Course Filter Bar */}
       <section className="card stack-sm">
-        <div className="library-filter-grid">
-          <TextField
-            fullWidth
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t.library.searchPlaceholder}
-            leftContent={<SymIcon name="magnifying-glass" size="sm" className="sd-icon-muted" />}
-          />
+        <div className="library-toolbar-row">
+          <div className="sd-field-flex">
+            <TextField
+              fullWidth
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.library.searchPlaceholder}
+              leftContent={<SymIcon name="magnifying-glass" size="sm" className="sd-icon-muted" />}
+            />
+          </div>
+          {allTags.length > 0 && (
+            <SerendieSelect
+              className="sd-select-sm"
+              items={tagOptions}
+              value={tagFilter}
+              onChange={setTagFilter}
+              ariaLabel={t.library.allTags}
+            />
+          )}
           <SerendieSelect
-            items={courseOptions}
-            value={courseFilter}
-            onChange={setCourseFilter}
-            ariaLabel={t.library.allCourses}
-          />
-          <SerendieSelect
-            items={tagOptions}
-            value={tagFilter}
-            onChange={setTagFilter}
-            ariaLabel={t.library.allTags}
-          />
-        </div>
-
-        <Divider color="light" className="section-divider" />
-
-        <form className="library-course-grid" onSubmit={handleAddCourse}>
-          <TextField
-            fullWidth
-            value={newCourseName}
-            onChange={(e) => setNewCourseName(e.target.value)}
-            placeholder={locale === "ja" ? "科目名" : "Course name"}
-          />
-          <TextField
-            fullWidth
-            className="mono"
-            value={newCourseCode}
-            onChange={(e) => setNewCourseCode(e.target.value)}
-            placeholder="Code"
+            className="sd-select-sm"
+            items={sortOptions}
+            value={sortMode}
+            onChange={(val) => setSortMode(val as SortMode)}
+            ariaLabel={t.library.sortNewest}
           />
           <Button
-            type="submit"
-            styleType="outlined"
-            size="medium"
-            disabled={!newCourseName.trim()}
-            leftIcon={<SymIcon name="plus" size="sm" />}
+            type="button"
+            styleType={showAddCourse ? "filled" : "outlined"}
+            size="small"
+            leftIcon={<SymIcon name="folder-plus" size="xs" />}
+            onClick={() => setShowAddCourse((prev) => !prev)}
           >
-            {locale === "ja" ? "科目を追加" : "Add Course"}
+            {t.library.addCourseBtn}
           </Button>
-        </form>
+        </div>
+
+        {/* Course Quick Filter Chips + Result Count */}
+        <div className="row-between">
+          <div className="filter-chip-row" role="group" aria-label={t.library.allCourses}>
+            <button
+              type="button"
+              className={`toggle-chip${courseFilter === "all" ? " active" : ""}`}
+              onClick={() => setCourseFilter("all")}
+              aria-pressed={courseFilter === "all"}
+            >
+              {t.library.allCourses}
+            </button>
+            {courses.map((c) => {
+              const selected = courseFilter === c.course_id;
+              return (
+                <button
+                  key={c.course_id}
+                  type="button"
+                  className={`toggle-chip${selected ? " active" : ""}`}
+                  onClick={() => setCourseFilter(selected ? "all" : c.course_id)}
+                  aria-pressed={selected}
+                >
+                  {c.code ? `${c.code} · ${c.name}` : c.name}
+                </button>
+              );
+            })}
+          </div>
+          <div className="row">
+            <span className="muted mono tabular-nums">
+              {t.library.countSummary
+                .replace("{shown}", String(filtered.length))
+                .replace("{total}", String(sessions.length))}
+            </span>
+            {hasActiveFilters && (
+              <Button styleType="ghost" size="small" onClick={resetFilters}>
+                {t.library.resetFilters}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Collapsible Add Course Form */}
+        {showAddCourse && (
+          <>
+            <Divider color="light" className="section-divider" />
+            <form className="library-course-grid panel-transition" onSubmit={handleAddCourse}>
+              <TextField
+                fullWidth
+                autoFocus
+                value={newCourseName}
+                onChange={(e) => setNewCourseName(e.target.value)}
+                placeholder={t.library.courseNamePlaceholder}
+                aria-label={t.library.courseNamePlaceholder}
+              />
+              <TextField
+                fullWidth
+                className="mono"
+                value={newCourseCode}
+                onChange={(e) => setNewCourseCode(e.target.value)}
+                placeholder={t.library.courseCodePlaceholder}
+                aria-label={t.library.courseCodePlaceholder}
+              />
+              <Button
+                type="submit"
+                styleType="filled"
+                size="medium"
+                disabled={!newCourseName.trim()}
+                leftIcon={<SymIcon name="plus" size="sm" />}
+              >
+                {t.library.addCourseBtn}
+              </Button>
+            </form>
+          </>
+        )}
       </section>
 
-      <div className="stack-sm">
+      {/* Session List */}
+      <div className="stack-xs">
         {filtered.map((session) => {
           const course = courses.find((c) => c.course_id === session.course_id);
           const isRenaming = renamingSessionId === session.session_id;
           return (
-            <article key={session.session_id} className="card stack-sm library-session-card">
+            <article
+              key={session.session_id}
+              className={`card stack-xs library-session-card${isRenaming ? "" : " library-card-clickable"}`}
+              onClick={() => {
+                if (!isRenaming) onOpenSession(session.session_id);
+              }}
+            >
               <div className="row-between">
                 {isRenaming ? (
                   <form
                     className="row rename-inline-form panel-transition"
+                    onClick={(e) => e.stopPropagation()}
                     onSubmit={(e) => {
                       e.preventDefault();
                       commitRename(session.session_id);
@@ -185,27 +296,22 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     </Button>
                   </form>
                 ) : (
-                  <Button
-                    styleType="ghost"
-                    size="small"
-                    className="title-link-btn"
-                    onClick={() => onOpenSession(session.session_id)}
+                  <button
+                    type="button"
+                    className="library-title-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenSession(session.session_id);
+                    }}
                   >
-                    {session.title}
-                  </Button>
+                    <HighlightText text={session.title} query={query} />
+                  </button>
                 )}
-                <div className="row">
+
+                <div className="row" onClick={(e) => e.stopPropagation()}>
                   <span className="muted mono tabular-nums">
                     {session.started_at.slice(0, 10)} · {formatMsShort(session.duration_ms)}
                   </span>
-                  <Button
-                    styleType="outlined"
-                    size="small"
-                    leftIcon={<SymIcon name="music" size="xs" />}
-                    onClick={() => onOpenSession(session.session_id)}
-                  >
-                    {t.library.openSession}
-                  </Button>
                   <Button
                     styleType="outlined"
                     size="small"
@@ -232,14 +338,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     size="small"
                     className="sd-btn-ghost-danger"
                     icon={<SymIcon name="trash" size="xs" />}
-                    onClick={() => {
-                      if (
-                        window.confirm(`「${session.title}」を削除しますか？元に戻せません。`)
-                      ) {
-                        onDeleteSession(session.session_id, "soft");
-                      }
-                    }}
-                    aria-label="Delete session"
+                    onClick={() => setPendingDelete(session)}
+                    title={t.library.deleteAction}
+                    aria-label={t.library.deleteAction}
                   />
                 </div>
               </div>
@@ -250,6 +351,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     {course.name}
                   </StatusBadge>
                 )}
+                <StatusBadge
+                  tone={session.current_revision_id ? "positive" : "neutral"}
+                  size="small"
+                >
+                  {session.current_revision_id
+                    ? t.library.transcribedBadge
+                    : t.library.untranscribedBadge}
+                </StatusBadge>
                 {session.tags.map((tg) => (
                   <StatusBadge key={tg} tone="neutral" size="small">
                     #{tg}
@@ -274,8 +383,43 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             </article>
           );
         })}
-        {filtered.length === 0 && <div className="card empty-state">{t.home.noHits}</div>}
+
+        {filtered.length === 0 && (
+          <section className="card">
+            <EmptyState
+              icon="book-open"
+              title={t.library.emptyTitle}
+              description={t.library.emptyDesc}
+              action={
+                hasActiveFilters ? (
+                  <Button styleType="outlined" size="small" onClick={resetFilters}>
+                    {t.library.resetFilters}
+                  </Button>
+                ) : undefined
+              }
+            />
+          </section>
+        )}
       </div>
+
+      <ConfirmDialog
+        isOpen={pendingDelete !== null}
+        title={t.library.deleteTitle}
+        description={
+          pendingDelete
+            ? t.library.deleteConfirm.replace("{title}", pendingDelete.title)
+            : ""
+        }
+        confirmLabel={t.library.deleteAction}
+        cancelLabel={t.library.cancelRename}
+        danger
+        onConfirm={() => {
+          if (pendingDelete) {
+            onDeleteSession(pendingDelete.session_id, "soft");
+          }
+        }}
+        onClose={() => setPendingDelete(null)}
+      />
     </div>
   );
 };
