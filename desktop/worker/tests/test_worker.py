@@ -110,7 +110,9 @@ def test_stdio_health_summarize_embed_roundtrip(models_dir: Path) -> None:
         src = seg_by_id[c["segment_id"]]
         assert (c["start_ms"], c["end_ms"]) == (src["start_ms"], src["end_ms"])
         assert c["revision_id"] == revision["revision_id"]
-        assert f"[seg:{c['segment_id']}]" in summary["markdown"]
+        # Readable notes: one compact time reference per line, no raw segment ids.
+        assert f"[{c['start_ms'] // 60000:02d}:{c['start_ms'] // 1000 % 60:02d}]" in summary["markdown"]
+    assert "[seg:" not in summary["markdown"]
 
     # Embed: deterministic unit vectors, similar texts closer than unrelated ones.
     emb = by_id["e"]["result"]

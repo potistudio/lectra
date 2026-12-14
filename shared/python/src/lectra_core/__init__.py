@@ -7,8 +7,11 @@ from .ai_adapters import (
     LLMAdapter,
     LocalExtractiveLLMAdapter,
     LocalHashEmbeddingAdapter,
+    NO_ASSIGNMENT_MESSAGE,
     SummaryRequest,
+    assignment_segment_indexes,
     chunk_segments_for_summary,
+    mentions_assignment,
     validate_citations,
 )
 from .llm_providers import (
@@ -59,6 +62,9 @@ from .time_utils import (
 )
 
 __all__ = [
+    "NO_ASSIGNMENT_MESSAGE",
+    "assignment_segment_indexes",
+    "mentions_assignment",
     "SCHEMA_VERSION",
     "AssignmentItem",
     "AudioChunk",

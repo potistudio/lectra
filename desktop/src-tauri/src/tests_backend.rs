@@ -165,7 +165,7 @@ fn offline_90_minute_chunked_session_lifecycle() {
     for c in &summary.summary.citations {
         let seg = revision.segments.iter().find(|s| s.segment_id == c.segment_id).expect("cited segment exists");
         assert_eq!((seg.start_ms, seg.end_ms), (c.start_ms, c.end_ms));
-        assert!(summary.summary.markdown.contains(&c.segment_id));
+        assert!(!summary.summary.markdown.contains(&c.segment_id), "notes show times, not raw ids");
     }
     assert_eq!(lock_store(&state).list_summaries(&sid).unwrap().len(), 1);
 

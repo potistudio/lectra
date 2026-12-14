@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from lectra_core import (
+    NO_ASSIGNMENT_MESSAGE,
     CloudLLMAdapter,
     LLMProviderError,
     OllamaLLMAdapter,
@@ -58,11 +59,22 @@ class FakeTransport:
         return reply
 
 
+class ScriptedTransport:
+    """Replies by looking at the user prompt (order independent)."""
+
+    def __init__(self, reply_for):
+        self.reply_for = reply_for
+        self.calls: list[tuple[str, dict, dict]] = []
+
+    def __call__(self, url, headers, body, timeout):
+        self.calls.append((url, dict(headers), dict(body)))
+        return {"message": {"content": self.reply_for(body["messages"][1]["content"])}}
+
+
 def test_resolve_citations_maps_markers_and_drops_unknown_numbers():
     rev = _revision(3)
     text, cites = resolve_citations("- A [S1]\n- B [S2, S3]\n- C [S9]\n- D [S2-S3]", rev)
-    assert "[00:00]" in text and "[01:01, 02:02]" in text
-    assert "S9" not in text and "[S" not in text
+    assert text.splitlines() == ["- A [00:00]", "- B [01:01, 02:02]", "- C", "- D [01:01, 02:02]"]
     assert [c.segment_id for c in cites] == [s.segment_id for s in rev.segments]
 
 
@@ -75,7 +87,9 @@ def test_ollama_summary_records_real_provider_and_citations():
     assert [c.segment_id for c in summary.citations] == [rev.segments[1].segment_id]
     url, _, body = t.calls[0]
     assert url == "http://127.0.0.1:11434/api/chat"
-    assert "[S1] [00:00] 発話1" in body["messages"][1]["content"]
+    # Timestamps are not shown to the model (it copied them into the prose).
+    assert "[S1] 発話1" in body["messages"][1]["content"]
+    assert "00:00" not in body["messages"][1]["content"]
 
 
 def test_ollama_retries_without_think_flag():
@@ -93,8 +107,7 @@ def test_ollama_refuses_non_loopback_url():
 def test_long_transcript_is_summarized_in_parts_then_merged(monkeypatch):
     monkeypatch.setattr(OllamaLLMAdapter, "max_chars", 40)
     rev = _revision(6, text="とても長い講義の発話です")
-    replies = [{"message": {"content": f"- メモ [S{i}]"}} for i in range(1, 7)] + [{"message": {"content": "## 概要\n- まとめ [S1, S6]"}}]
-    t = FakeTransport(replies)
+    t = ScriptedTransport(lambda user: "## 概要\n- まとめ [S1, S6]" if "# メモ" in user else "- メモ [S1]")
     prompt = "登場人物だけを取り出してください。"
     request = SummaryRequest(session_id=rev.session_id, revision=rev, template_id="custom", custom_prompt=prompt)
     summary = OllamaLLMAdapter("m", transport=t).summarize(request)
@@ -147,3 +160,88 @@ def test_empty_answer_is_an_error():
 
 def test_unknown_template_uses_lecture_summary_instruction():
     assert llm_providers.TEMPLATE_INSTRUCTIONS.get("lecture_summary")
+
+
+def test_inline_markers_and_stray_times_move_to_one_trailing_reference():
+    rev = _revision(3)
+    text, cites = resolve_citations("- 定義 [S1] と（05:13）例 [S3] を説明。[12:34]\n本文", rev)
+    assert text.splitlines() == ["- 定義と例を説明。 [00:00, 02:02]", "本文"]
+    assert len(cites) == 2
+
+
+def _assignment_revision(texts: list[str]) -> TranscriptRevision:
+    rev = _revision(len(texts))
+    for seg, text in zip(rev.segments, texts):
+        seg.verbatim = text
+    return rev
+
+
+def test_assignment_template_without_mentions_answers_without_calling_the_model():
+    rev = _assignment_revision(["今日は光合成の仕組みを見ます", "葉緑体の構造です", "以上です"])
+    t = FakeTransport([])
+    request = SummaryRequest(session_id=rev.session_id, revision=rev, template_id="課題・試験情報")
+    summary = OllamaLLMAdapter("m", transport=t).summarize(request)
+    assert t.calls == []
+    assert summary.markdown.strip() == NO_ASSIGNMENT_MESSAGE
+    assert summary.citations == []
+
+
+def test_assignment_template_sends_only_coursework_talk():
+    texts = ["光合成の話をします"] * 5 + ["レポートは来週の金曜までに manaba で提出してください", "では続き"] + ["葉緑体の話"] * 5
+    rev = _assignment_revision(texts)
+    t = ScriptedTransport(lambda user: "## 課題・試験情報\n- レポート提出 [S6]\n  - 締切: 来週金曜 [S6]")
+    request = SummaryRequest(session_id=rev.session_id, revision=rev, template_id="課題・試験情報")
+    summary = OllamaLLMAdapter("m", transport=t).summarize(request)
+    user = t.calls[0][2]["messages"][1]["content"]
+    assert "[S6] レポート" in user and "[S5]" in user and "[S7]" in user
+    assert "[S1]" not in user and "[S12]" not in user
+    assert "講義内容の要約・解説は一切書かない" in user
+    assert [c.segment_id for c in summary.citations] == [rev.segments[5].segment_id]
+
+
+def test_assignment_model_saying_no_mention_is_normalized():
+    rev = _assignment_revision(["試験の話は来週します"])
+    t = ScriptedTransport(lambda user: "課題・試験に関する言及はありません。")
+    request = SummaryRequest(session_id=rev.session_id, revision=rev, template_id="課題・試験情報")
+    assert OllamaLLMAdapter("m", transport=t).summarize(request).markdown.strip() == NO_ASSIGNMENT_MESSAGE
+
+
+def test_each_template_has_its_own_part_instruction(monkeypatch):
+    monkeypatch.setattr(OllamaLLMAdapter, "max_chars", 30)
+    rev = _revision(4, text="長い講義の発話です。重要な定義")
+    t = ScriptedTransport(lambda user: "## 重要語句\n- **定義**: 説明 [S1]" if "# メモ" in user else "- 定義 [S1]")
+    request = SummaryRequest(session_id=rev.session_id, revision=rev, template_id="重要語句")
+    OllamaLLMAdapter("m", transport=t).summarize(request)
+    first = t.calls[0][2]["messages"][1]["content"]
+    assert "重要な用語・概念" in first and "話題・定義・例" not in first
+
+
+def test_ollama_streams_progress_with_text_and_thinking():
+    rev = _revision(2)
+    events: list[dict] = []
+
+    def stream(url, headers, body, timeout, on_json):
+        assert body["stream"] is True
+        on_json({"message": {"thinking": "考え中"}})
+        on_json({"message": {"content": "## 概要\n"}})
+        on_json({"message": {"content": "- 内容 [S1]"}, "done": True})
+
+    adapter = OllamaLLMAdapter("m", transport=FakeTransport([]), stream_transport=stream)
+    request = SummaryRequest(session_id=rev.session_id, revision=rev, template_id="講義要約", on_progress=events.append)
+    summary = adapter.summarize(request)
+    assert "- 内容 [00:00]" in summary.markdown
+    assert events[0]["stage"] == "generate"
+    assert any(e.get("thinking") == "考え中" for e in events)
+    assert any("- 内容 [S1]" in e.get("text", "") for e in events)
+    assert events[-1] == {"stage": "done"}
+
+
+def test_answer_cites_only_known_passages():
+    t = ScriptedTransport(lambda user: "- 試験範囲は第1〜5回 [C1, C9]（12:00）\n- 持ち込み不可 [C2]")
+    passages = [{"ref": "C1", "label": "第5回 · 10:00", "text": "試験範囲は第1回から5回"}, {"ref": "C2", "label": "x", "text": "持ち込みは不可"}]
+    text, used = OllamaLLMAdapter("m", transport=t).answer("試験範囲は？", passages)
+    assert used == ["C1", "C2"]
+    assert "[C" not in text and "12:00" not in text
+    assert "引用データ" in t.calls[0][2]["messages"][1]["content"]
+    with pytest.raises(LLMProviderError):
+        OllamaLLMAdapter("m", transport=t).answer("q", [])
