@@ -420,7 +420,7 @@ impl Server {
     }
 }
 
-struct ServerProcess {
+pub(crate) struct ServerProcess {
     child: Child,
     drain: Option<JoinHandle<()>>,
     #[cfg(windows)]
@@ -430,8 +430,12 @@ struct ServerProcess {
 }
 
 impl ServerProcess {
+    pub(crate) fn has_exited(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
     #[cfg(unix)]
-    fn spawn(command: &mut Command) -> io::Result<Self> {
+    pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
         Ok(Self {
             child: command.process_group(0).spawn()?,
@@ -441,7 +445,7 @@ impl ServerProcess {
     }
 
     #[cfg(windows)]
-    fn spawn(command: &mut Command) -> io::Result<Self> {
+    pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use std::os::windows::process::CommandExt;
         use windows_sys::Win32::System::{JobObjects::*, Threading::CREATE_NO_WINDOW};

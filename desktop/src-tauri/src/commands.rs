@@ -206,6 +206,7 @@ impl AppState {
             app_dir.join("tmp"),
             downloader.clone(),
             Arc::new(move || probe.ollama_reachable(std::time::Duration::from_millis(800))),
+            &models.ollama_base_url(),
         );
         Self {
             store: Arc::new(Mutex::new(store)),
@@ -714,6 +715,9 @@ impl AppState {
         if target.provider == SummaryTarget::EXTRACTIVE {
             // Chosen explicitly: the extractive summary is the result, not a fallback.
         } else if use_worker {
+            if target.provider == "ollama" {
+                self.ollama_setup.ensure_running();
+            }
             let attempt = lock(&self.worker).summarize(&revision, template_id, &policy, &target);
             match attempt {
                 Ok(s) => {
@@ -740,6 +744,7 @@ impl AppState {
     // ------------------------------------------------------------------ summary engines
 
     pub fn ollama_status(&self) -> OllamaStatus {
+        self.ollama_setup.ensure_running();
         let base_url = self.models.ollama_base_url();
         match self.models.ollama_models(std::time::Duration::from_secs(2)) {
             Ok(models) => OllamaStatus { reachable: true, base_url, models, error: None },

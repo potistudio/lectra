@@ -5,6 +5,10 @@
 //! - Windows: `OllamaSetup.exe` silent per-user install (`%LOCALAPPDATA%\Programs\Ollama`).
 //! - macOS: `Ollama-darwin.zip` unpacked to `/Applications` (or `~/Applications`).
 //! Afterwards the Ollama app is started and we wait until its local API answers.
+//!
+//! When Ollama is installed but not running, `ensure_running` starts its headless server
+//! (`ollama serve`) as Lectra's own hidden child, so the user never has to open Ollama by hand.
+//! That server is stopped when Lectra exits.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -18,6 +22,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::crispasr_engine::ServerProcess;
 use crate::model_manager::{AbortHandle, ModelDownloader};
 
 pub const OLLAMA_VERSION: &str = "v0.40.21";
@@ -44,6 +49,7 @@ const ASSET: Option<OllamaAsset> = Some(OllamaAsset {
 const ASSET: Option<OllamaAsset> = None;
 
 const START_TIMEOUT: Duration = Duration::from_secs(90);
+const SERVE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Ollama's own app (it runs the local server). `None` when Ollama is not installed.
 pub fn installed_app() -> Option<PathBuf> {
@@ -65,6 +71,16 @@ pub fn installed_app() -> Option<PathBuf> {
     {
         None
     }
+}
+
+/// The `ollama` CLI shipped inside the installed app (runs the API with `ollama serve`).
+pub fn installed_cli() -> Option<PathBuf> {
+    let app = installed_app()?;
+    #[cfg(windows)]
+    let cli = app.with_file_name("ollama.exe");
+    #[cfg(not(windows))]
+    let cli = app.join("Contents").join("Resources").join("ollama");
+    cli.is_file().then_some(cli)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +137,9 @@ pub struct OllamaInstaller {
     reachable: Reachable,
     inner: Mutex<Inner>,
     abort: Mutex<Option<AbortHandle>>,
+    /// `host:port` the API is expected on (`OLLAMA_HOST` for a server we start).
+    serve_host: String,
+    server: Mutex<Option<ServerProcess>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -128,8 +147,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl OllamaInstaller {
-    pub fn new(tmp_dir: PathBuf, downloader: Arc<dyn ModelDownloader>, reachable: Reachable) -> Arc<Self> {
+    pub fn new(tmp_dir: PathBuf, downloader: Arc<dyn ModelDownloader>, reachable: Reachable, base_url: &str) -> Arc<Self> {
+        let host = base_url.split_once("://").map_or(base_url, |(_, rest)| rest);
+        let serve_host = host.split('/').next().unwrap_or_default().to_string();
         Arc::new(Self {
+            serve_host,
+            server: Mutex::new(None),
             tmp_dir,
             downloader,
             reachable,
@@ -159,6 +182,52 @@ impl OllamaInstaller {
             total_bytes: ASSET.as_ref().map_or(0, |a| a.bytes),
             error,
         }
+    }
+
+    /// Make sure the local API answers, starting a hidden `ollama serve` when Ollama is
+    /// installed but not running. Returns whether the API answers.
+    pub fn ensure_running(&self) -> bool {
+        if (self.reachable)() {
+            return true;
+        }
+        let Some(cli) = installed_cli() else { return false };
+        {
+            let mut server = lock(&self.server);
+            if !server.as_mut().is_some_and(|s| !s.has_exited()) {
+                let mut cmd = Command::new(&cli);
+                cmd.arg("serve")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                if !self.serve_host.is_empty() {
+                    cmd.env("OLLAMA_HOST", &self.serve_host);
+                }
+                match ServerProcess::spawn(&mut cmd) {
+                    Ok(p) => *server = Some(p),
+                    Err(e) => {
+                        eprintln!("lectra: could not start ollama serve: {e}");
+                        return false;
+                    }
+                }
+            }
+        }
+        let started = Instant::now();
+        while started.elapsed() < SERVE_TIMEOUT {
+            if (self.reachable)() {
+                return true;
+            }
+            if lock(&self.server).as_mut().is_none_or(|s| s.has_exited()) {
+                // Lost a port race to another Ollama, or failed: the API may answer anyway.
+                return (self.reachable)();
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        false
+    }
+
+    /// Stop the `ollama serve` Lectra started (an Ollama the user opened is left alone).
+    pub fn shutdown(&self) {
+        lock(&self.server).take();
     }
 
     fn set(&self, state: OllamaSetupState) {
@@ -374,7 +443,7 @@ mod tests {
     }
 
     fn installer(data: &[u8], dir: &Path) -> Arc<OllamaInstaller> {
-        OllamaInstaller::new(dir.to_path_buf(), Arc::new(Fixed(data.to_vec())), Arc::new(|| false))
+        OllamaInstaller::new(dir.to_path_buf(), Arc::new(Fixed(data.to_vec())), Arc::new(|| false), "http://127.0.0.1:11434")
     }
 
     #[test]
@@ -398,8 +467,25 @@ mod tests {
     #[test]
     fn already_running_ollama_needs_no_setup() {
         let dir = tempfile::tempdir().unwrap();
-        let inst = OllamaInstaller::new(dir.path().to_path_buf(), Arc::new(Fixed(vec![])), Arc::new(|| true));
+        let inst = OllamaInstaller::new(dir.path().to_path_buf(), Arc::new(Fixed(vec![])), Arc::new(|| true), "http://127.0.0.1:11434");
+        assert!(inst.ensure_running());
         assert!(inst.run(&AtomicBool::new(false)).is_ok());
         assert!(inst.status().running);
+    }
+
+    /// Needs Ollama installed and not running: `cargo test -- --ignored ollama_serve_live`.
+    #[test]
+    #[ignore]
+    fn ollama_serve_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = crate::model_manager::ModelManager::new(dir.path().join("m"), Arc::new(Fixed(vec![])));
+        let probe = Arc::clone(&models);
+        let reachable: Reachable = Arc::new(move || probe.ollama_reachable(Duration::from_millis(800)));
+        assert!(!reachable(), "stop Ollama first");
+        let inst = OllamaInstaller::new(dir.path().to_path_buf(), Arc::new(Fixed(vec![])), reachable.clone(), &models.ollama_base_url());
+        assert!(inst.ensure_running());
+        inst.shutdown();
+        thread::sleep(Duration::from_secs(1));
+        assert!(!reachable());
     }
 }

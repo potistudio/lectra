@@ -27,7 +27,7 @@ Zoom講義の参加・退出を検知し、許可された音声を録音、ロ�
 | ネイティブ層 | Rust + Swift/Objective-C（macOS）、Rust/C++（Windows） |
 | 推論 | Pythonワーカーを基本候補。MLX Audio（Mac）、Transformers/CUDA等（Windows）、CPU対応ランタイムは検証後採用 |
 | データ | SQLite（WAL）+ 音声ファイル。日本語全文検索・ローカル埋め込み検索 |
-| LLM | Ollamaまたは同等のローカル実行環境。OpenAI互換API等をアダプタ経由で利用 |
+| LLM | Ollamaまたは同等のローカル実行環境。OpenAI互換API等をアダプタ経由で利用。要約エンジンがOllamaで未起動なら、インストール済みの `ollama serve` をLectraが非表示の子プロセスとして自動起動し、Lectra終了時に停止する |
 | 配布 | macOS署名・公証、Windows署名付きインストーラーを目標。モデルは本体と分離 |
 
 推奨ハードウェアはApple Silicon 16GB以上またはWindows GPU VRAM 8–12GB以上を初期検証対象とする。最低要件ではない。CPU/低メモリ環境ではNano等を提示し、実測で可否を判定する。ASRとLLMを同時にロードしてメモリ不足になる場合は順次実行する。
