@@ -843,7 +843,7 @@ fn real_python_worker_schema_compatibility() {
             "lecture_summary",
             None,
             &SessionPolicy::default(),
-            &SummaryTarget { provider: "openai".into(), model_id: Some("m".into()), ollama_url: None, api_key: Some("k".into()) },
+            &SummaryTarget { provider: "openai".into(), model_id: Some("m".into()), base_url: None, api_key: Some("k".into()) },
         ),
         Err(crate::worker_bridge::WorkerError::PolicyDenied(_))
     ));
@@ -1158,7 +1158,7 @@ for line in sys.stdin:
     let target = crate::worker_bridge::SummaryTarget {
         provider: "ollama".into(),
         model_id: Some("m".into()),
-        ollama_url: Some("http://127.0.0.1:11434".into()),
+        base_url: Some("http://127.0.0.1:11434".into()),
         api_key: None,
     };
     let passages = vec![crate::worker_bridge::AnswerPassage { reference: "C1".into(), label: "x".into(), text: "y".into() }];

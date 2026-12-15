@@ -1,15 +1,16 @@
-"""LLM summarization through a local Ollama server or a cloud API (SPEC-01 §5).
+"""LLM summarization through the built-in llama.cpp server, a local Ollama server or a cloud API
+(SPEC-01 §5).
 
 Both adapters share one prompt format: every transcript segment is shown as ``[S<n>]`` (without
 its timestamp, so the model does not copy times into the prose), the model cites those markers,
 and the markers are mapped back to verified ``Citation`` objects plus one compact time reference
 at the end of each line. Markers that do not name a real segment are dropped, never invented.
 
-Ollama replies are streamed; ``SummaryRequest.on_progress`` receives the current stage and the
+Local (llama.cpp / Ollama) replies are streamed; ``SummaryRequest.on_progress`` receives the current stage and the
 text/thinking generated so far, so the desktop can show that generation is alive.
 
 Network rules (README "Default Deny"):
-- Ollama is only ever contacted on a loopback address.
+- The built-in llama.cpp server and Ollama are only ever contacted on a loopback address.
 - Cloud adapters refuse to run unless the session policy allows cloud AI.
 - API keys are only placed in request headers and are scrubbed from every error message.
 """
@@ -268,7 +269,8 @@ def http_post_json(url: str, headers: dict[str, str], body: dict, timeout: float
 def http_post_ndjson(
     url: str, headers: dict[str, str], body: dict, timeout: float, on_json: Callable[[dict], None]
 ) -> None:
-    """POST and feed each newline-delimited JSON object of the streamed reply to ``on_json``."""
+    """POST and feed each JSON object of a streamed reply to ``on_json``: newline-delimited JSON
+    (Ollama) or server-sent events (``data: {...}`` lines, OpenAI-compatible servers)."""
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
@@ -278,7 +280,9 @@ def http_post_ndjson(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             for raw in resp:
                 line = raw.decode("utf-8", "replace").strip()
-                if not line:
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                if not line or line == "[DONE]":
                     continue
                 try:
                     obj = json.loads(line)
@@ -515,6 +519,75 @@ class OllamaLLMAdapter(_ChatSummarizer):
         self.stream_transport(url, {}, dict(body, stream=True), OLLAMA_TIMEOUT_S, on_json)
         if error:
             raise LLMProviderError(f"Ollama: {error[0]}")
+        return "".join(content)
+
+
+class LlamaCppLLMAdapter(_ChatSummarizer):
+    """The built-in llama.cpp ``llama-server`` started by the desktop (OpenAI-compatible API on a
+    loopback port, guarded by a per-start API key)."""
+
+    provider_name = "llamacpp"
+    is_cloud = False
+    max_chars = OLLAMA_MAX_CHARS
+
+    def __init__(
+        self,
+        model_id: str,
+        base_url: str,
+        api_key: str = "",
+        transport: Transport = http_post_json,
+        stream_transport: StreamTransport | None = None,
+    ) -> None:
+        if not is_loopback_url(base_url):
+            raise LLMProviderError("内蔵 AI の URL は http://127.0.0.1 か localhost のみ使えます")
+        self.model_id = model_id
+        self.base_url = base_url.rstrip("/")
+        self._key = api_key
+        self.transport = transport
+        self.stream_transport = stream_transport or (http_post_ndjson if transport is http_post_json else None)
+
+    def chat(self, system: str, user: str, on_delta: DeltaSink | None = None) -> str:
+        body = {
+            "model": self.model_id,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "temperature": 0.2,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        headers = {"Authorization": f"Bearer {self._key}"} if self._key else {}
+        url = f"{self.base_url}/v1/chat/completions"
+        try:
+            if on_delta is None or self.stream_transport is None:
+                resp = self.transport(url, headers, dict(body, stream=False), OLLAMA_TIMEOUT_S)
+                return str(resp["choices"][0]["message"].get("content") or "")
+            return self._stream(url, headers, body, on_delta)
+        except LLMProviderError as exc:
+            raise LLMProviderError(_scrub(f"内蔵 AI: {exc}", self._key)) from None
+        except (KeyError, IndexError, TypeError, AttributeError):
+            raise LLMProviderError("内蔵 AI: 応答の形式が想定と違います") from None
+
+    def _stream(self, url: str, headers: dict[str, str], body: dict, on_delta: DeltaSink) -> str:
+        thinking: list[str] = []
+        content: list[str] = []
+        error: list[str] = []
+        last = [0.0]
+
+        def on_json(obj: dict) -> None:
+            if obj.get("error"):
+                err = obj["error"]
+                error.append(str(err.get("message") if isinstance(err, dict) else err))
+                return
+            choice = (obj.get("choices") or [{}])[0]
+            delta = choice.get("delta") or {}
+            thinking.append(str(delta.get("reasoning_content") or ""))
+            content.append(str(delta.get("content") or ""))
+            now = time.monotonic()
+            if choice.get("finish_reason") or now - last[0] >= 0.2:
+                last[0] = now
+                on_delta("".join(thinking), "".join(content))
+
+        self.stream_transport(url, headers, dict(body, stream=True), OLLAMA_TIMEOUT_S, on_json)
+        if error:
+            raise LLMProviderError(error[0])
         return "".join(content)
 
 

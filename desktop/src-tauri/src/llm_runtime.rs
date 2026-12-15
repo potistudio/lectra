@@ -1,0 +1,583 @@
+//! Built-in local LLM: the llama.cpp `llama-server` runtime (SPEC-01 §5).
+//!
+//! Like CrispASR, the binary is not bundled. The user installs it on request: a pinned llama.cpp
+//! release asset is downloaded from GitHub, checked against its published size and SHA-256, and
+//! extracted under `<data_dir>/runtimes/llama.cpp-<build>/<variant>/`.
+//!
+//! Variants: Windows x64 Vulkan (any GPU with a Vulkan driver) or CPU, macOS Apple Silicon (Metal).
+//!
+//! `ensure_server` starts `llama-server` for one GGUF model as a hidden child bound to
+//! 127.0.0.1 on a free port with a random API key, and waits until the model is loaded. The
+//! server is reused while the model stays the same, stopped after `IDLE_TIMEOUT` without use
+//! (to free GPU memory for transcription) and when Lectra exits.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::asr_runtime::{extract_archive, RuntimeInstallState};
+use crate::crispasr_engine::ServerProcess;
+use crate::model_manager::{loopback_request, parse_loopback_http, write_json_atomic, AbortHandle, ModelDownloader};
+
+/// llama.cpp release build (the binaries of stable v1.1.1).
+pub const LLAMA_CPP_BUILD: &str = "b12977";
+const RELEASE_BASE_URL: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b12977";
+const MANIFEST_FILE: &str = "lectra-runtime.json";
+const CURRENT_FILE: &str = "current.json";
+const STAGING_PREFIX: &str = ".staging-";
+const READ_BUF: usize = 256 * 1024;
+/// Context window given to the server (the worker splits longer transcripts).
+pub const CONTEXT_TOKENS: u32 = 16384;
+const LOAD_TIMEOUT: Duration = Duration::from_secs(300);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LlamaVariant {
+    #[serde(rename = "windows-vulkan")]
+    WindowsVulkan,
+    #[serde(rename = "windows-cpu")]
+    WindowsCpu,
+    #[serde(rename = "macos-arm64")]
+    MacosArm64,
+}
+
+pub(crate) struct LlamaAsset {
+    pub file_name: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+}
+
+impl LlamaVariant {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::WindowsVulkan => "windows-vulkan",
+            Self::WindowsCpu => "windows-cpu",
+            Self::MacosArm64 => "macos-arm64",
+        }
+    }
+
+    pub(crate) fn asset(self) -> LlamaAsset {
+        match self {
+            Self::WindowsVulkan => LlamaAsset {
+                file_name: "llama-b12977-bin-win-vulkan-x64.zip",
+                bytes: 38_599_391,
+                sha256: "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f",
+            },
+            Self::WindowsCpu => LlamaAsset {
+                file_name: "llama-b12977-bin-win-cpu-x64.zip",
+                bytes: 25_598_865,
+                sha256: "1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8",
+            },
+            Self::MacosArm64 => LlamaAsset {
+                file_name: "llama-b12977-bin-macos-arm64.tar.gz",
+                bytes: 17_066_377,
+                sha256: "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9",
+            },
+        }
+    }
+
+    fn exe_name(self) -> &'static str {
+        match self {
+            Self::WindowsVulkan | Self::WindowsCpu => "llama-server.exe",
+            Self::MacosArm64 => "llama-server",
+        }
+    }
+}
+
+/// The variant for this machine (`None` = no llama.cpp build is offered for it).
+pub fn detect_variant() -> Option<LlamaVariant> {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        let vulkan = crate::asr_runtime::system32().join("vulkan-1.dll").is_file();
+        Some(if vulkan { LlamaVariant::WindowsVulkan } else { LlamaVariant::WindowsCpu })
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        Some(LlamaVariant::MacosArm64)
+    }
+    #[cfg(not(any(all(windows, target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64"))))]
+    {
+        None
+    }
+}
+
+fn runtime_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("runtimes").join(format!("llama.cpp-{}", LLAMA_CPP_BUILD))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Manifest {
+    variant: LlamaVariant,
+    build: String,
+    sha256: String,
+    bytes: u64,
+    exe: String,
+    installed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CurrentPointer {
+    variant: LlamaVariant,
+}
+
+/// The installed `llama-server` executable, if any.
+pub fn installed_exe(data_dir: &Path) -> Option<PathBuf> {
+    let root = runtime_root(data_dir);
+    let current: CurrentPointer = serde_json::from_slice(&fs::read(root.join(CURRENT_FILE)).ok()?).ok()?;
+    let dir = root.join(current.variant.id());
+    let manifest: Manifest = serde_json::from_slice(&fs::read(dir.join(MANIFEST_FILE)).ok()?).ok()?;
+    let exe = dir.join(&manifest.exe);
+    exe.is_file().then_some(exe)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LlmRuntimeStatus {
+    pub state: RuntimeInstallState,
+    pub build: String,
+    /// This OS has a llama.cpp build we can install.
+    pub supported: bool,
+    /// Installed variant, or the one being installed / that would be installed.
+    pub variant: Option<LlamaVariant>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub error: Option<String>,
+}
+
+/// A started `llama-server` the caller may send requests to.
+#[derive(Debug, Clone)]
+pub struct LlmEndpoint {
+    pub base_url: String,
+    pub api_key: String,
+}
+
+/// Keeps the server from being stopped as idle while a request runs.
+pub struct LlmLease {
+    runtime: Arc<LlmRuntime>,
+}
+
+impl Drop for LlmLease {
+    fn drop(&mut self) {
+        self.runtime.in_use.fetch_sub(1, Ordering::SeqCst);
+        *lock(&self.runtime.last_used) = Instant::now();
+    }
+}
+
+struct Running {
+    process: ServerProcess,
+    model: PathBuf,
+    endpoint: LlmEndpoint,
+}
+
+enum Failure {
+    Failed(String),
+    Cancelled,
+}
+
+struct Inner {
+    state: RuntimeInstallState,
+    variant: Option<LlamaVariant>,
+    downloaded: u64,
+    error: Option<String>,
+    cancel: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+pub struct LlmRuntime {
+    data_dir: PathBuf,
+    downloader: Arc<dyn ModelDownloader>,
+    inner: Mutex<Inner>,
+    abort: Mutex<Option<AbortHandle>>,
+    server: Mutex<Option<Running>>,
+    in_use: AtomicUsize,
+    last_used: Mutex<Instant>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl LlmRuntime {
+    pub fn new(data_dir: impl Into<PathBuf>, downloader: Arc<dyn ModelDownloader>) -> Arc<Self> {
+        let data_dir = data_dir.into();
+        if let Ok(items) = fs::read_dir(runtime_root(&data_dir)) {
+            for it in items.flatten() {
+                if it.file_name().to_string_lossy().starts_with(STAGING_PREFIX) {
+                    let _ = fs::remove_dir_all(it.path());
+                }
+            }
+        }
+        let me = Arc::new(Self {
+            data_dir,
+            downloader,
+            inner: Mutex::new(Inner {
+                state: RuntimeInstallState::NotInstalled,
+                variant: None,
+                downloaded: 0,
+                error: None,
+                cancel: Arc::new(AtomicBool::new(false)),
+                handle: None,
+            }),
+            abort: Mutex::new(None),
+            server: Mutex::new(None),
+            in_use: AtomicUsize::new(0),
+            last_used: Mutex::new(Instant::now()),
+        });
+        let weak = Arc::downgrade(&me);
+        let _ = thread::Builder::new().name("lectra-llm-idle".into()).spawn(move || idle_reaper(weak));
+        me
+    }
+
+    pub fn status(&self) -> LlmRuntimeStatus {
+        let i = lock(&self.inner);
+        let installed = installed_exe(&self.data_dir).is_some();
+        let busy = i.state.is_active() || i.handle.as_ref().is_some_and(|h| !h.is_finished());
+        let state = if busy {
+            i.state
+        } else if installed {
+            RuntimeInstallState::Installed
+        } else if i.state == RuntimeInstallState::Installed {
+            RuntimeInstallState::NotInstalled
+        } else {
+            i.state
+        };
+        let variant = i.variant.or_else(detect_variant);
+        LlmRuntimeStatus {
+            state,
+            build: LLAMA_CPP_BUILD.into(),
+            supported: detect_variant().is_some(),
+            variant,
+            downloaded_bytes: i.downloaded,
+            total_bytes: variant.map_or(0, |v| v.asset().bytes),
+            error: i.error.clone(),
+        }
+    }
+
+    /// Install the runtime for this machine in the background. An install already running (or
+    /// a runtime already installed) is left alone.
+    pub fn start_install(self: &Arc<Self>) -> Result<LlmRuntimeStatus, String> {
+        let variant = detect_variant().ok_or("この OS では内蔵 AI を使えません / no built-in LLM runtime for this OS")?;
+        self.start_install_from(variant, format!("{}/{}", RELEASE_BASE_URL, variant.asset().file_name))
+    }
+
+    pub(crate) fn start_install_from(self: &Arc<Self>, variant: LlamaVariant, url: String) -> Result<LlmRuntimeStatus, String> {
+        if installed_exe(&self.data_dir).is_some() {
+            return Ok(self.status());
+        }
+        {
+            let mut inner = lock(&self.inner);
+            if inner.state.is_active() || inner.handle.as_ref().is_some_and(|h| !h.is_finished()) {
+                drop(inner);
+                return Ok(self.status());
+            }
+            inner.state = RuntimeInstallState::Downloading;
+            inner.variant = Some(variant);
+            inner.downloaded = 0;
+            inner.error = None;
+            let cancel = Arc::new(AtomicBool::new(false));
+            inner.cancel = cancel.clone();
+            let me = Arc::clone(self);
+            inner.handle = Some(thread::spawn(move || {
+                let result = me.install(variant, &url, &cancel);
+                let mut i = lock(&me.inner);
+                match result {
+                    Ok(()) => i.state = RuntimeInstallState::Installed,
+                    Err(Failure::Cancelled) => {
+                        i.state = RuntimeInstallState::Cancelled;
+                        i.downloaded = 0;
+                    }
+                    Err(Failure::Failed(m)) => {
+                        i.state = RuntimeInstallState::Failed;
+                        i.error = Some(crate::policy::redact_log_message(&m));
+                    }
+                }
+            }));
+        }
+        Ok(self.status())
+    }
+
+    pub fn cancel(&self) -> LlmRuntimeStatus {
+        lock(&self.inner).cancel.store(true, Ordering::SeqCst);
+        if let Some(abort) = lock(&self.abort).as_ref() {
+            abort();
+        }
+        self.status()
+    }
+
+    /// Block until the current install finishes (tests).
+    pub fn wait(&self, timeout: Duration) -> LlmRuntimeStatus {
+        let started = Instant::now();
+        while lock(&self.inner).handle.as_ref().is_some_and(|h| !h.is_finished()) && started.elapsed() < timeout {
+            thread::sleep(Duration::from_millis(20));
+        }
+        self.status()
+    }
+
+    fn set_state(&self, state: RuntimeInstallState) {
+        lock(&self.inner).state = state;
+    }
+
+    fn install(&self, variant: LlamaVariant, url: &str, cancel: &AtomicBool) -> Result<(), Failure> {
+        let root = runtime_root(&self.data_dir);
+        fs::create_dir_all(&root).map_err(|e| Failure::Failed(format!("cannot create {}: {}", root.display(), e)))?;
+        let staging = root.join(format!("{}{}", STAGING_PREFIX, uuid::Uuid::new_v4()));
+        fs::create_dir_all(&staging).map_err(|e| Failure::Failed(e.to_string()))?;
+        let result = self.install_in(variant, url, &root, &staging, cancel);
+        let _ = fs::remove_dir_all(&staging);
+        result
+    }
+
+    fn install_in(&self, variant: LlamaVariant, url: &str, root: &Path, staging: &Path, cancel: &AtomicBool) -> Result<(), Failure> {
+        let asset = variant.asset();
+        let archive = staging.join(asset.file_name);
+        self.download(url, &asset, &archive, cancel)?;
+        self.set_state(RuntimeInstallState::Extracting);
+        let extract = staging.join("extract");
+        fs::create_dir_all(&extract).map_err(|e| Failure::Failed(e.to_string()))?;
+        extract_archive(&archive, &extract).map_err(Failure::Failed)?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Failure::Cancelled);
+        }
+        // Windows zips are flat; the macOS archive has one top-level `llama-<build>/` directory.
+        let exe = variant.exe_name();
+        let unpacked = if extract.join(exe).is_file() {
+            extract
+        } else {
+            let dirs: Vec<PathBuf> = fs::read_dir(&extract)
+                .map_err(|e| Failure::Failed(e.to_string()))?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            match dirs.as_slice() {
+                [only] if only.join(exe).is_file() => only.clone(),
+                _ => return Err(Failure::Failed(format!("{} does not contain {}", asset.file_name, exe))),
+            }
+        };
+        let manifest = Manifest {
+            variant,
+            build: LLAMA_CPP_BUILD.into(),
+            sha256: asset.sha256.into(),
+            bytes: asset.bytes,
+            exe: exe.into(),
+            installed_at: chrono::Utc::now().to_rfc3339(),
+        };
+        write_json_atomic(&unpacked.join(MANIFEST_FILE), &manifest).map_err(|e| Failure::Failed(e.to_string()))?;
+        let target = root.join(variant.id());
+        if target.exists() {
+            fs::remove_dir_all(&target).map_err(|e| Failure::Failed(format!("cannot replace {}: {}", target.display(), e)))?;
+        }
+        fs::rename(&unpacked, &target).map_err(|e| Failure::Failed(format!("cannot install into {}: {}", target.display(), e)))?;
+        write_json_atomic(&root.join(CURRENT_FILE), &CurrentPointer { variant }).map_err(|e| Failure::Failed(e.to_string()))?;
+        Ok(())
+    }
+
+    fn download(&self, url: &str, asset: &LlamaAsset, dest: &Path, cancel: &AtomicBool) -> Result<(), Failure> {
+        let mut body = self
+            .downloader
+            .open(url)
+            .map_err(|e| Failure::Failed(format!("download of {} failed: {}", asset.file_name, e)))?;
+        *lock(&self.abort) = body.abort_handle();
+        let result = (|| {
+            if let Some(len) = body.content_length() {
+                if len != asset.bytes {
+                    return Err(Failure::Failed(format!("{} has {} bytes, expected {}", asset.file_name, len, asset.bytes)));
+                }
+            }
+            let mut file = File::create(dest).map_err(|e| Failure::Failed(e.to_string()))?;
+            let mut hasher = Sha256::new();
+            let mut buf = vec![0u8; READ_BUF];
+            let mut written = 0u64;
+            loop {
+                if cancel.load(Ordering::SeqCst) {
+                    return Err(Failure::Cancelled);
+                }
+                let n = match body.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) if cancel.load(Ordering::SeqCst) => return Err(Failure::Cancelled),
+                    Err(e) => return Err(Failure::Failed(format!("download of {} interrupted: {}", asset.file_name, e))),
+                };
+                written += n as u64;
+                if written > asset.bytes {
+                    return Err(Failure::Failed(format!("{} is larger than expected", asset.file_name)));
+                }
+                file.write_all(&buf[..n]).map_err(|e| Failure::Failed(format!("write failed (disk full?): {}", e)))?;
+                hasher.update(&buf[..n]);
+                lock(&self.inner).downloaded = written;
+            }
+            file.sync_all().map_err(|e| Failure::Failed(e.to_string()))?;
+            self.set_state(RuntimeInstallState::Verifying);
+            let sha = hex::encode(hasher.finalize());
+            if written != asset.bytes || sha != asset.sha256 {
+                return Err(Failure::Failed(format!(
+                    "{} failed verification (SHA-256 / size mismatch); nothing was installed",
+                    asset.file_name
+                )));
+            }
+            Ok(())
+        })();
+        *lock(&self.abort) = None;
+        result
+    }
+
+    // ------------------------------------------------------------------ server
+
+    /// Start (or reuse) `llama-server` for `model` and wait until it answers. The lease keeps
+    /// the server from being stopped as idle until it is dropped.
+    pub fn ensure_server(self: &Arc<Self>, model: &Path) -> Result<(LlmEndpoint, LlmLease), String> {
+        let exe = installed_exe(&self.data_dir)
+            .ok_or("内蔵 AI のランタイムが未インストールです（設定 → 要約） / built-in LLM runtime is not installed")?;
+        if !model.is_file() {
+            return Err(format!("model file {} is missing; download the model again", model.display()));
+        }
+        self.in_use.fetch_add(1, Ordering::SeqCst);
+        let lease = LlmLease { runtime: Arc::clone(self) };
+        let mut server = lock(&self.server);
+        if let Some(running) = server.as_mut() {
+            if running.model == model && !running.process.has_exited() {
+                return Ok((running.endpoint.clone(), lease));
+            }
+        }
+        server.take(); // another model, or it died: stop it first
+        let port = TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|l| l.local_addr())
+            .map_err(|e| format!("no free local port: {e}"))?
+            .port();
+        let endpoint = LlmEndpoint {
+            base_url: format!("http://127.0.0.1:{port}"),
+            api_key: uuid::Uuid::new_v4().simple().to_string(),
+        };
+        let logs = self.data_dir.join("logs");
+        let _ = fs::create_dir_all(&logs);
+        let log_file = logs.join("llama-server.log");
+        let mut cmd = Command::new(&exe);
+        cmd.arg("-m")
+            .arg(model)
+            .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+            .args(["--api-key", &endpoint.api_key])
+            .args(["-c", &CONTEXT_TOKENS.to_string()])
+            // One GPU (an iGPU next to a discrete GPU would only slow it down), one slot.
+            .args(["--split-mode", "none", "--parallel", "1"])
+            .args(["--reasoning", "off", "--no-webui"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(File::create(&log_file).map(Stdio::from).unwrap_or_else(|_| Stdio::null()));
+        if let Some(dir) = exe.parent() {
+            cmd.current_dir(dir);
+        }
+        let mut process = ServerProcess::spawn(&mut cmd).map_err(|e| format!("cannot start llama-server: {e}"))?;
+        let health = parse_loopback_http(&format!("{}/health", endpoint.base_url)).ok_or("bad llama-server URL")?;
+        let started = Instant::now();
+        loop {
+            if process.has_exited() {
+                return Err(format!("llama-server stopped while loading the model: {}", log_tail(&log_file)));
+            }
+            if let Ok(resp) = loopback_request("GET", &health, None, Duration::from_secs(1), Duration::from_secs(2)) {
+                if resp.status == 200 {
+                    break;
+                }
+            }
+            if started.elapsed() > LOAD_TIMEOUT {
+                return Err("llama-server did not finish loading the model in time".into());
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+        *server = Some(Running { process, model: model.to_path_buf(), endpoint: endpoint.clone() });
+        Ok((endpoint, lease))
+    }
+
+    /// Stop the server (app exit).
+    pub fn shutdown(&self) {
+        lock(&self.server).take();
+    }
+
+    pub fn server_running(&self) -> bool {
+        lock(&self.server).as_mut().is_some_and(|r| !r.process.has_exited())
+    }
+}
+
+fn idle_reaper(runtime: Weak<LlmRuntime>) {
+    loop {
+        thread::sleep(Duration::from_secs(30));
+        let Some(rt) = runtime.upgrade() else { return };
+        if rt.in_use.load(Ordering::SeqCst) == 0 && lock(&rt.last_used).elapsed() >= IDLE_TIMEOUT {
+            rt.shutdown();
+        }
+    }
+}
+
+fn log_tail(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = lines[lines.len().saturating_sub(5)..].join("\n");
+    crate::policy::redact_log_message(&tail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model_manager::DownloadBody;
+
+    struct Bytes(io::Cursor<Vec<u8>>);
+    impl Read for Bytes {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            self.0.read(b)
+        }
+    }
+    impl DownloadBody for Bytes {}
+    struct Fixed(Vec<u8>);
+    impl ModelDownloader for Fixed {
+        fn open(&self, _url: &str) -> Result<Box<dyn DownloadBody>, String> {
+            Ok(Box::new(Bytes(io::Cursor::new(self.0.clone()))))
+        }
+    }
+
+    #[test]
+    fn tampered_download_is_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = vec![0u8; LlamaVariant::WindowsCpu.asset().bytes as usize];
+        let rt = LlmRuntime::new(dir.path(), Arc::new(Fixed(bytes)));
+        rt.start_install_from(LlamaVariant::WindowsCpu, "https://example.invalid/x.zip".into()).unwrap();
+        let st = rt.wait(Duration::from_secs(30));
+        assert_eq!(st.state, RuntimeInstallState::Failed);
+        assert!(st.error.unwrap().contains("verification"));
+        assert!(installed_exe(dir.path()).is_none());
+    }
+
+    #[test]
+    fn server_needs_an_installed_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = LlmRuntime::new(dir.path(), Arc::new(Fixed(vec![])));
+        let err = rt.ensure_server(&dir.path().join("m.gguf")).err().unwrap();
+        assert!(err.contains("runtime"));
+        assert_eq!(rt.in_use.load(Ordering::SeqCst), 0);
+    }
+
+    /// Downloads llama.cpp and loads a real GGUF: `LECTRA_TEST_GGUF=<path> cargo test -- --ignored llm_runtime_live`.
+    #[test]
+    #[ignore]
+    fn llm_runtime_live() {
+        let model = PathBuf::from(std::env::var("LECTRA_TEST_GGUF").expect("LECTRA_TEST_GGUF"));
+        let dir = tempfile::tempdir().unwrap();
+        let rt = LlmRuntime::new(dir.path(), Arc::new(crate::model_manager::HttpDownloader::default()));
+        rt.start_install().unwrap();
+        let st = rt.wait(Duration::from_secs(600));
+        assert_eq!(st.state, RuntimeInstallState::Installed, "{:?}", st.error);
+        let (ep, _lease) = rt.ensure_server(&model).unwrap();
+        let url = parse_loopback_http(&format!("{}/v1/models", ep.base_url)).unwrap();
+        let resp = loopback_request("GET", &url, None, Duration::from_secs(2), Duration::from_secs(5)).unwrap();
+        assert_eq!(resp.status, 401, "the API key is required");
+        rt.shutdown();
+        assert!(!rt.server_running());
+    }
+}

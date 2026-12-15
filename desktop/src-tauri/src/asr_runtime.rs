@@ -342,7 +342,7 @@ impl RuntimeDetection {
     }
 }
 
-fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
     #[cfg(windows)]
@@ -353,15 +353,15 @@ fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 
-struct ProcessOutput {
-    success: bool,
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
+pub(crate) struct ProcessOutput {
+    pub success: bool,
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 /// Run to completion with a timeout (killed on timeout). stdin is closed.
-fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<ProcessOutput, String> {
+pub(crate) fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<ProcessOutput, String> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -399,7 +399,7 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<ProcessOutput
 }
 
 #[cfg(windows)]
-fn system32() -> PathBuf {
+pub(crate) fn system32() -> PathBuf {
     let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     root.join("System32")
 }
@@ -1204,7 +1204,7 @@ impl AsrRuntimeManager {
 
 /// Extract `.zip` / `.tar.gz` with the OS `tar` (bsdtar on Windows 10+ and macOS handles both;
 /// it refuses absolute paths and `..` entries by default).
-fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
     #[cfg(windows)]
     let tar = system32().join("tar.exe");
     #[cfg(not(windows))]

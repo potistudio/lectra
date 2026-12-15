@@ -37,7 +37,7 @@ pub struct AutoProcessReport {
 /// Why the configured summary engine may not run automatically (None = it may).
 pub fn auto_summary_block_reason(summary_engine: &str) -> Option<String> {
     match summary_engine {
-        "extractive" | "ollama" => None,
+        "extractive" | "ollama" | "builtin" => None,
         other => Some(format!(
             "自動要約はローカルエンジンのみ実行します（{other} は手動で実行してください） / automatic summary runs only with local engines"
         )),

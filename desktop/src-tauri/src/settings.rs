@@ -134,7 +134,7 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
 
 pub const AI_PROFILES: &[&str] = &["local_standard", "local_light", "cloud_api", "recording_only", "custom"];
 pub const CLOUD_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "openrouter"];
-pub const SUMMARY_ENGINES: &[&str] = &["ollama", "cloud", "extractive"];
+pub const SUMMARY_ENGINES: &[&str] = &["builtin", "ollama", "cloud", "extractive"];
 
 /// Model ids are short identifiers (Ollama tags, provider model names), never secrets.
 fn validate_model_id(field: &str, value: Option<&String>, optional: bool) -> StorageResult<()> {
@@ -207,7 +207,8 @@ mod tests {
     #[test]
     fn defaults_for_new_ai_and_zoom_fields() {
         let s = AppSettings::default();
-        assert_eq!(s.llm_model_id, "qwen3.5:9b");
+        assert_eq!(s.llm_model_id, "qwen3.5-9b-gguf");
+        assert_eq!(s.summary_engine, "builtin", "the built-in llama.cpp engine is the default");
         assert_eq!(s.ai_profile, "local_standard");
         assert_eq!(s.cloud_provider, None);
         assert_eq!(s.cloud_model_id, None);
@@ -254,7 +255,7 @@ mod tests {
         let s: AppSettings = serde_json::from_value(legacy.clone()).unwrap();
         assert_eq!(s.language, "en");
         assert!(s.onboarding_completed);
-        assert_eq!(s.llm_model_id, "qwen3.5:9b");
+        assert_eq!(s.llm_model_id, "qwen3.5-9b-gguf");
         assert_eq!(s.ai_profile, "local_standard");
         assert!(s.zoom_auto_fill_title && !s.zoom_auto_start);
 
@@ -264,7 +265,7 @@ mod tests {
         store.set_setting_raw(APP_SETTINGS_KEY, &legacy).unwrap();
         let loaded = load_app_settings(&store).unwrap();
         assert_eq!(loaded.theme, "dark");
-        assert_eq!(loaded.llm_model_id, "qwen3.5:9b");
+        assert_eq!(loaded.llm_model_id, "qwen3.5-9b-gguf");
         assert_eq!(loaded.ai_profile, "local_standard");
     }
 

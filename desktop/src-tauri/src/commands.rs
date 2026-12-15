@@ -64,6 +64,8 @@ pub struct AppState {
     /// CrispASR executable install / self-test (DESIGN-crispasr §2). Own lock, like `models`.
     pub asr_runtime: Arc<AsrRuntimeManager>,
     pub ollama_setup: Arc<crate::ollama_install::OllamaInstaller>,
+    /// Built-in LLM runtime (llama.cpp `llama-server`). Own locks.
+    pub llm: Arc<crate::llm_runtime::LlmRuntime>,
     pub(crate) crispasr: CrispAsrEngine,
     /// Fixed app folder: runtimes, temporary files, `storage.json`, default models folder.
     pub(crate) app_dir: PathBuf,
@@ -219,6 +221,7 @@ impl AppState {
             recorder: Mutex::new(recorder),
             worker: Mutex::new(WorkerBridge::new(worker)),
             models,
+            llm: crate::llm_runtime::LlmRuntime::new(data_dir.clone(), downloader.clone()),
             asr_runtime: AsrRuntimeManager::new(data_dir, downloader),
             ollama_setup,
             crispasr,
@@ -741,7 +744,58 @@ impl AppState {
                 self.cloud_target(settings)
             }
             "ollama" => Ok(self.ollama_target(settings)),
+            "builtin" => Ok(self.builtin_target(settings)),
             _ => Ok(SummaryTarget::extractive()),
+        }
+    }
+
+    /// The local LLM for chat / live questions: Ollama when it is the chosen engine, otherwise
+    /// the built-in runtime.
+    pub(crate) fn local_llm_target(&self, settings: &AppSettings) -> SummaryTarget {
+        if settings.summary_engine == "ollama" {
+            self.ollama_target(settings)
+        } else {
+            self.builtin_target(settings)
+        }
+    }
+
+    /// The configured built-in (llama.cpp) model. The server is started by `prepare_target`.
+    pub(crate) fn builtin_target(&self, settings: &AppSettings) -> SummaryTarget {
+        SummaryTarget {
+            provider: SummaryTarget::BUILTIN.into(),
+            model_id: Some(settings.llm_model_id.clone()),
+            base_url: None,
+            api_key: None,
+        }
+    }
+
+    /// Make a local target reachable right before it is used: start Ollama, or start the
+    /// built-in `llama-server` with the selected GGUF (filling in its URL and key). The lease
+    /// keeps the built-in server alive until the request finishes.
+    pub(crate) fn prepare_target(
+        &self,
+        target: SummaryTarget,
+    ) -> Result<(SummaryTarget, Option<crate::llm_runtime::LlmLease>), String> {
+        match target.provider.as_str() {
+            "ollama" => {
+                self.ollama_setup.ensure_running();
+                Ok((target, None))
+            }
+            SummaryTarget::BUILTIN => {
+                let model_id = target.model_id.clone().unwrap_or_default();
+                let status = self.models.status(&model_id)?;
+                let path = match (status.kind, status.install_method, status.state, status.local_path.as_deref()) {
+                    (model_manager::ModelKind::Llm, model_manager::InstallMethod::DirectDownload, model_manager::ModelState::Installed, Some(path)) => PathBuf::from(path),
+                    (model_manager::ModelKind::Llm, model_manager::InstallMethod::DirectDownload, _, _) => {
+                        return Err(format!("{} がダウンロードされていません（設定 → 要約） / model not downloaded", status.display_name))
+                    }
+                    _ => return Err(format!("{} は内蔵 AI で使えるモデルではありません / not a built-in model", model_id)),
+                };
+                let (endpoint, lease) = self.llm.ensure_server(&path)?;
+                let target = SummaryTarget { base_url: Some(endpoint.base_url), api_key: Some(endpoint.api_key), ..target };
+                Ok((target, Some(lease)))
+            }
+            _ => Ok((target, None)),
         }
     }
 
@@ -757,7 +811,7 @@ impl AppState {
         SummaryTarget {
             provider: "ollama".into(),
             model_id: Some(tag),
-            ollama_url: Some(self.models.ollama_base_url()),
+            base_url: Some(self.models.ollama_base_url()),
             api_key: None,
         }
     }
@@ -776,7 +830,7 @@ impl AppState {
             .ok_or_else(|| "クラウド API のモデル ID が設定されていません".to_string())?;
         let key = crate::secrets::get_api_key(&provider)?
             .ok_or_else(|| format!("{provider} の API キーが登録されていません（設定 → 要約）"))?;
-        Ok(SummaryTarget { provider, model_id: Some(model), ollama_url: None, api_key: Some(key) })
+        Ok(SummaryTarget { provider, model_id: Some(model), base_url: None, api_key: Some(key) })
     }
 
     /// Summarize the current revision with the engine chosen in settings. When the LLM (Ollama /
@@ -812,7 +866,7 @@ impl AppState {
         template_id: &str,
     ) -> Result<SummaryOutcome, String> {
         let settings = self.get_app_settings()?;
-        if !matches!(settings.summary_engine.as_str(), "extractive" | "ollama") {
+        if !matches!(settings.summary_engine.as_str(), "extractive" | "ollama" | "builtin") {
             return Err("automatic summary requires a local summary engine".into());
         }
         let (revision, policy) = self.summary_input(session_id, Some(revision_id))?;
@@ -855,17 +909,11 @@ impl AppState {
             // Chosen explicitly: the extractive summary is the result, not a fallback.
         } else if use_worker {
             progress(&serde_json::json!({"stage": "starting", "provider": target.provider}));
-            if target.provider == "ollama" {
-                self.ollama_setup.ensure_running();
-            }
-            let attempt = lock(&self.worker).summarize_with_progress(
-                revision,
-                template_id,
-                custom_prompt,
-                policy,
-                target,
-                &mut |data| progress(data),
-            );
+            let attempt = self.prepare_target(target.clone()).and_then(|(target, _lease)| {
+                lock(&self.worker)
+                    .summarize_with_progress(revision, template_id, custom_prompt, policy, &target, &mut |data| progress(data))
+                    .map_err(err)
+            });
             match attempt {
                 Ok(s) => {
                     let store = lock(&self.store);
@@ -1035,7 +1083,31 @@ impl AppState {
     /// Short synthetic-audio self-test in `<data_dir>/tmp`; never creates or modifies sessions.
     pub fn run_model_self_test(&self, model_id: &str) -> Result<SelfTestReport, String> {
         let status = self.models.status(model_id)?;
-        Ok(model_manager::run_model_self_test(&self.models, &status, &self.data_dir(), &self.crispasr))
+        let mut report = model_manager::run_model_self_test(&self.models, &status, &self.data_dir(), &self.crispasr);
+        // Built-in LLM: load the GGUF in llama.cpp and generate a few tokens.
+        if status.kind == model_manager::ModelKind::Llm
+            && status.install_method == model_manager::InstallMethod::DirectDownload
+            && report.weights_installed
+        {
+            report.reasons.retain(|r| !r.starts_with("no local runtime binding"));
+            let started = std::time::Instant::now();
+            let messages = serde_json::json!([{ "role": "user", "content": "「準備完了」とだけ答えてください。" }]);
+            match self.builtin_chat(model_id, messages, 16, std::time::Duration::from_secs(60)) {
+                Ok(text) if !text.trim().is_empty() => {
+                    report.runtime_available = Some(true);
+                    report.transcript_preview = Some(text.trim().chars().take(80).collect());
+                    report.adapter = serde_json::json!({ "selected": model_id, "runtime": format!("llama.cpp {}", crate::llm_runtime::LLAMA_CPP_BUILD) });
+                }
+                Ok(_) => report.reasons.push("the model returned an empty answer".into()),
+                Err(e) => {
+                    report.runtime_available = Some(self.llm.status().state == asr_runtime::RuntimeInstallState::Installed);
+                    report.reasons.push(crate::policy::redact_log_message(&e));
+                }
+            }
+            report.passed = report.reasons.is_empty();
+            report.duration_ms += started.elapsed().as_millis() as u64;
+        }
+        Ok(report)
     }
 
     // ------------------------------------------------------------------ CrispASR runtime
@@ -1447,6 +1519,22 @@ pub async fn start_ollama_setup(app: AppHandle) -> Result<crate::ollama_install:
 #[tauri::command]
 pub async fn cancel_ollama_setup(app: AppHandle) -> Result<crate::ollama_install::OllamaSetupStatus, String> {
     blocking(app, |s| Ok(s.ollama_setup.cancel())).await
+}
+
+#[tauri::command]
+pub async fn get_llm_runtime_status(app: AppHandle) -> Result<crate::llm_runtime::LlmRuntimeStatus, String> {
+    blocking(app, |s| Ok(s.llm.status())).await
+}
+
+/// Download, verify and install the pinned llama.cpp build for this machine (user-initiated).
+#[tauri::command]
+pub async fn start_llm_runtime_install(app: AppHandle) -> Result<crate::llm_runtime::LlmRuntimeStatus, String> {
+    blocking(app, |s| s.llm.start_install()).await
+}
+
+#[tauri::command]
+pub async fn cancel_llm_runtime_install(app: AppHandle) -> Result<crate::llm_runtime::LlmRuntimeStatus, String> {
+    blocking(app, |s| Ok(s.llm.cancel())).await
 }
 
 #[tauri::command]

@@ -307,10 +307,11 @@ const LLM_SUMMARY_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 /// it has no `Debug` impl so it cannot end up in a log line.
 #[derive(Clone)]
 pub struct SummaryTarget {
-    /// `local-extractive` | `ollama` | `openai` | `anthropic` | `gemini` | `openrouter`.
+    /// `local-extractive` | `llamacpp` (built-in) | `ollama` | `openai` | `anthropic` | `gemini` | `openrouter`.
     pub provider: String,
     pub model_id: Option<String>,
-    pub ollama_url: Option<String>,
+    /// Loopback URL of the local server (`ollama` / `llamacpp`).
+    pub base_url: Option<String>,
     pub api_key: Option<String>,
 }
 
@@ -336,6 +337,7 @@ const LLM_ANSWER_TIMEOUT_MS: u64 = 10 * 60 * 1000;
 
 impl SummaryTarget {
     pub const EXTRACTIVE: &'static str = "local-extractive";
+    pub const BUILTIN: &'static str = "llamacpp";
 
     /// Model / URL / key fields of a worker request.
     fn add_to(&self, params: &mut Value) {
@@ -343,8 +345,9 @@ impl SummaryTarget {
             if let Some(m) = &self.model_id {
                 o.insert("model_id".into(), json!(m));
             }
-            if let Some(u) = &self.ollama_url {
-                o.insert("ollama_url".into(), json!(u));
+            if let Some(u) = &self.base_url {
+                let key = if self.provider == "ollama" { "ollama_url" } else { "base_url" };
+                o.insert(key.into(), json!(u));
             }
             if let Some(k) = &self.api_key {
                 o.insert("api_key".into(), json!(k));
@@ -353,7 +356,7 @@ impl SummaryTarget {
     }
 
     pub fn extractive() -> Self {
-        Self { provider: Self::EXTRACTIVE.into(), model_id: None, ollama_url: None, api_key: None }
+        Self { provider: Self::EXTRACTIVE.into(), model_id: None, base_url: None, api_key: None }
     }
 
     pub fn is_cloud(&self) -> bool {

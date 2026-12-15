@@ -323,7 +323,7 @@ pub struct AppSettings {
     pub onboarding_completed: bool,
     /// Absolute directory for model weights; `None` = `<data_dir>/models`. Applied at startup.
     pub models_dir_override: Option<String>,
-    /// Local LLM (Ollama tag / catalog id) used for summaries and assignment extraction.
+    /// Local LLM (catalog id; a built-in GGUF or an Ollama model) used for summaries and assignment extraction.
     pub llm_model_id: String,
     /// `local_standard` | `local_light` | `cloud_api` | `recording_only` | `custom`.
     pub ai_profile: String,
@@ -331,7 +331,7 @@ pub struct AppSettings {
     /// secure store, never here.
     pub cloud_provider: Option<String>,
     pub cloud_model_id: Option<String>,
-    /// Summarizer: `ollama` (local LLM) | `cloud` (`cloud_provider`, per-session permission
+    /// Summarizer: `builtin` (llama.cpp, default) | `ollama` (local LLM) | `cloud` (`cloud_provider`, per-session permission
     /// required) | `extractive` (built-in, no LLM).
     pub summary_engine: String,
     /// Fill the session title from the detected Zoom meeting window title.
@@ -359,11 +359,11 @@ impl Default for AppSettings {
             server_url: None, // SPEC-01 §10 接続なしが既定
             onboarding_completed: false,
             models_dir_override: None,
-            llm_model_id: "qwen3.5:9b".into(),
+            llm_model_id: "qwen3.5-9b-gguf".into(),
             ai_profile: "local_standard".into(),
             cloud_provider: None,
             cloud_model_id: None,
-            summary_engine: "ollama".into(),
+            summary_engine: "builtin".into(),
             zoom_auto_fill_title: true,
             zoom_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF
             retention_days: 365,

@@ -158,6 +158,31 @@ const fn gguf(
     }
 }
 
+/// Pinned single-file GGUF of an instruction-tuned LLM, run by the built-in llama.cpp runtime.
+/// Peak memory ≈ weights + the 16K-token KV cache and compute buffers.
+const fn llm_gguf(
+    id: &'static str,
+    label: &'static str,
+    bytes: u64,
+    repo: &'static str,
+    file: &'static str,
+    sha256: &'static str,
+) -> QuantizationVariant {
+    QuantizationVariant {
+        id,
+        label,
+        approx_bytes: bytes,
+        peak_memory_bytes: Some(bytes + 1_500 * MB),
+        wer_percent: None,
+        same_as_reference_percent: None,
+        source_note: None,
+        repo_id: Some(repo),
+        primary_file: file,
+        primary_sha256: Some(sha256),
+        ollama_tag: None,
+    }
+}
+
 const fn ollama(id: &'static str, label: &'static str, approx_bytes: u64, tag: &'static str) -> QuantizationVariant {
     QuantizationVariant {
         id,
@@ -216,6 +241,74 @@ pub fn catalog() -> &'static [CatalogEntry] {
             ],
             reference_url: Some("https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF"),
             notes: "Lightweight ASR (SPEC-01 §2, §4). Single-file GGUF run by the CrispASR runtime; recommended on the CPU variant and low-memory machines.",
+        },
+        CatalogEntry {
+            model_id: "qwen3.5-9b-gguf",
+            display_name: "Qwen 3.5 9B",
+            kind: ModelKind::Llm,
+            family: "qwen3.5",
+            parameters: "9B",
+            recommended_ram_gb: Some(16),
+            low_memory: false,
+            install_method: InstallMethod::DirectDownload,
+            default_quantization: "q4_k_m",
+            quantizations: &[
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 5_680_522_464, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"),
+                llm_gguf("q8_0", "Q8_0 (高精度)", 9_527_502_048, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q8_0.gguf", "809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4"),
+            ],
+            reference_url: Some("https://huggingface.co/Qwen/Qwen3.5-9B"),
+            notes: "Standard built-in summarizer (llama.cpp). Highest Japanese score of the small open models on Nejumi Leaderboard 4 (Sep 2026). Apache 2.0. 16GB RAM / 8GB+ VRAM.",
+        },
+        CatalogEntry {
+            model_id: "qwen3.5-4b-gguf",
+            display_name: "Qwen 3.5 4B",
+            kind: ModelKind::Llm,
+            family: "qwen3.5",
+            parameters: "4B",
+            recommended_ram_gb: Some(8),
+            low_memory: true,
+            install_method: InstallMethod::DirectDownload,
+            default_quantization: "q4_k_m",
+            quantizations: &[
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 2_740_937_888, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
+                llm_gguf("q8_0", "Q8_0 (高精度)", 4_482_403_488, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q8_0.gguf", "10cc391b403021dd11c614679d2fd92f611c3681d29e29651b717316965d61e1"),
+            ],
+            reference_url: Some("https://huggingface.co/Qwen/Qwen3.5-4B"),
+            notes: "Lightweight built-in summarizer (llama.cpp) for 8GB machines. Best Japanese score among models under 5B on Nejumi Leaderboard 4 (Sep 2026). Apache 2.0.",
+        },
+        CatalogEntry {
+            model_id: "gemma-4-e4b-gguf",
+            display_name: "Gemma 4 E4B",
+            kind: ModelKind::Llm,
+            family: "gemma4",
+            parameters: "E4B",
+            recommended_ram_gb: Some(8),
+            low_memory: true,
+            install_method: InstallMethod::DirectDownload,
+            default_quantization: "q4_k_m",
+            quantizations: &[
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 4_977_171_584, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_K_M.gguf", "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87"),
+                llm_gguf("q8_0", "Q8_0 (高精度)", 8_192_953_472, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q8_0.gguf", "f8854aa4480df62585a279e7ca0a881554fc18a41c59c4f62642d16a2ae47012"),
+            ],
+            reference_url: Some("https://huggingface.co/google/gemma-4-E4B-it"),
+            notes: "Fastest built-in summarizer (llama.cpp); natural Japanese prose. Slightly lower Japanese benchmark score than Qwen 3.5. Apache 2.0.",
+        },
+        CatalogEntry {
+            model_id: "gemma-4-12b-gguf",
+            display_name: "Gemma 4 12B",
+            kind: ModelKind::Llm,
+            family: "gemma4",
+            parameters: "12B",
+            recommended_ram_gb: Some(16),
+            low_memory: false,
+            install_method: InstallMethod::DirectDownload,
+            default_quantization: "q4_k_m",
+            quantizations: &[
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 7_121_861_440, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q4_K_M.gguf", "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42"),
+                llm_gguf("q5_k_m", "Q5_K_M (高精度)", 8_413_576_000, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q5_K_M.gguf", "32c554c7d1338a23837ae39b3db482213a4a642f96df3b2619f516a2375d16cd"),
+            ],
+            reference_url: Some("https://huggingface.co/google/gemma-4-12b-it"),
+            notes: "Higher-quality built-in summarizer (llama.cpp) for long lectures; needs a GPU with 12GB+ VRAM or 16GB+ unified memory. Apache 2.0.",
         },
         CatalogEntry {
             model_id: "qwen3.5:9b",

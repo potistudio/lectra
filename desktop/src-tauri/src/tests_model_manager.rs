@@ -196,6 +196,10 @@ fn catalog_lists_all_spec_models_not_installed() {
         [
             "cohere-transcribe-2.0",
             "cohere-transcribe-2.0-nano",
+            "qwen3.5-9b-gguf",
+            "qwen3.5-4b-gguf",
+            "gemma-4-e4b-gguf",
+            "gemma-4-12b-gguf",
             "qwen3.5:9b",
             "qwen3.5:4b",
             "gemma3:4b",

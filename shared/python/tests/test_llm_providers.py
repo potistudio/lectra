@@ -1,4 +1,4 @@
-"""Ollama / cloud summarization adapters with a fake transport (no network)."""
+"""Built-in llama.cpp / Ollama / cloud summarization adapters with a fake transport (no network)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from lectra_core import (
     NO_ASSIGNMENT_MESSAGE,
     CloudLLMAdapter,
     LLMProviderError,
+    LlamaCppLLMAdapter,
     OllamaLLMAdapter,
     PolicyViolationError,
     Segment,
@@ -245,3 +246,58 @@ def test_answer_cites_only_known_passages():
     assert "引用データ" in t.calls[0][2]["messages"][1]["content"]
     with pytest.raises(LLMProviderError):
         OllamaLLMAdapter("m", transport=t).answer("q", [])
+
+
+def test_llamacpp_summary_uses_openai_api_with_key_and_no_thinking():
+    rev = _revision(2)
+    t = FakeTransport([{"choices": [{"message": {"content": "## 概要\n- 内容 [S2]"}}]}])
+    adapter = LlamaCppLLMAdapter("qwen3.5-9b-gguf", base_url="http://127.0.0.1:5001", api_key="k123", transport=t)
+    summary = adapter.summarize(_request(rev))
+    assert summary.provider == "llamacpp" and summary.model_id == "qwen3.5-9b-gguf"
+    assert "[01:01]" in summary.markdown
+    url, headers, body = t.calls[0]
+    assert url == "http://127.0.0.1:5001/v1/chat/completions"
+    assert headers == {"Authorization": "Bearer k123"}
+    assert body["chat_template_kwargs"] == {"enable_thinking": False} and body["stream"] is False
+
+
+def test_llamacpp_refuses_non_loopback_url_and_scrubs_key():
+    with pytest.raises(LLMProviderError):
+        LlamaCppLLMAdapter("m", base_url="http://example.com:5001")
+    t = FakeTransport([LLMProviderError("HTTP 401: bad key k123")])
+    adapter = LlamaCppLLMAdapter("m", base_url="http://127.0.0.1:5001", api_key="k123", transport=t)
+    with pytest.raises(LLMProviderError) as exc:
+        adapter.summarize(_request(_revision(1)))
+    assert "k123" not in str(exc.value)
+
+
+def test_llamacpp_streams_server_sent_events():
+    rev = _revision(2)
+    events: list[dict] = []
+
+    def stream(url, headers, body, timeout, on_json):
+        assert body["stream"] is True
+        on_json({"choices": [{"delta": {"reasoning_content": "考え中"}}]})
+        on_json({"choices": [{"delta": {"content": "## 概要\n"}}]})
+        on_json({"choices": [{"delta": {"content": "- 内容 [S1]"}, "finish_reason": "stop"}]})
+
+    adapter = LlamaCppLLMAdapter("m", base_url="http://127.0.0.1:5001", transport=FakeTransport([]), stream_transport=stream)
+    request = SummaryRequest(session_id=rev.session_id, revision=rev, template_id="講義要約", on_progress=events.append)
+    assert "- 内容 [00:00]" in adapter.summarize(request).markdown
+    assert any(e.get("thinking") == "考え中" for e in events)
+
+
+def test_stream_reader_accepts_sse_lines(monkeypatch):
+    lines = [b'data: {"choices": [{"delta": {"content": "a"}}]}\n', b"\n", b"data: [DONE]\n"]
+
+    class Resp:
+        def __enter__(self):
+            return iter(lines)
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(llm_providers.urllib.request, "urlopen", lambda req, timeout: Resp())
+    seen: list[dict] = []
+    llm_providers.http_post_ndjson("http://127.0.0.1:1/x", {}, {}, 1.0, seen.append)
+    assert seen == [{"choices": [{"delta": {"content": "a"}}]}]

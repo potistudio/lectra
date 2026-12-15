@@ -18,6 +18,7 @@ from .llm_providers import (
     CLOUD_PROVIDERS,
     CloudLLMAdapter,
     LLMProviderError,
+    LlamaCppLLMAdapter,
     OllamaLLMAdapter,
     resolve_citations,
 )
@@ -114,6 +115,7 @@ __all__ = [
     "CLOUD_PROVIDERS",
     "CloudLLMAdapter",
     "LLMProviderError",
+    "LlamaCppLLMAdapter",
     "OllamaLLMAdapter",
     "resolve_citations",
 ]

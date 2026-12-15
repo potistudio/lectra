@@ -6,6 +6,7 @@ pub mod auto_process;
 pub mod chat;
 pub mod commands;
 pub mod exporter;
+pub mod llm_runtime;
 pub mod local_summary;
 mod live_recording;
 pub mod model_manager;
@@ -199,6 +200,9 @@ pub fn run() {
             commands::list_summaries,
             commands::create_local_summary,
             commands::delete_summary,
+            commands::get_llm_runtime_status,
+            commands::start_llm_runtime_install,
+            commands::cancel_llm_runtime_install,
             commands::get_ollama_status,
             commands::get_ollama_setup_status,
             commands::start_ollama_setup,
@@ -246,6 +250,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 handle.state::<AppState>().crispasr.shutdown();
                 handle.state::<AppState>().ollama_setup.shutdown();
+                handle.state::<AppState>().llm.shutdown();
             }
         }),
         Err(e) => fatal_error("Lectra failed to start.\nLectra を起動できませんでした。", &e.to_string()),

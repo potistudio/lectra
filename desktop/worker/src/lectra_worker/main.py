@@ -8,7 +8,8 @@ JSON-lines protocol and fd 1 / ``sys.stdout`` are redirected to stderr, so stray
 calls or native-library output can never corrupt a response line.
 
 Summaries record the provider and model that actually ran. ``summarize`` params choose the
-summarizer: ``provider`` = ``local-extractive`` (default) | ``ollama`` (``model_id``, loopback
+summarizer: ``provider`` = ``local-extractive`` (default) | ``llamacpp`` (built-in server:
+``model_id``, loopback ``base_url``, ``api_key``) | ``ollama`` (``model_id``, loopback
 ``ollama_url``) | ``openai`` / ``anthropic`` / ``gemini`` / ``openrouter`` (``model_id``,
 ``api_key``; refused unless ``policy.cloud_ai_allowed``). An LLM failure is reported as
 ``LLM_UNAVAILABLE``; the worker never silently substitutes another summarizer.
@@ -44,6 +45,7 @@ from lectra_core import (
     LocalExtractiveLLMAdapter,
     LocalHashEmbeddingAdapter,
     PolicyAction,
+    LlamaCppLLMAdapter,
     OllamaLLMAdapter,
     PolicyViolationError,
     SessionPolicy,
@@ -162,6 +164,13 @@ class LocalInferenceWorker:
             return self.llm
         if provider == "ollama":
             return OllamaLLMAdapter(model_id, base_url=str(params.get("ollama_url") or DEFAULT_OLLAMA_URL))
+        if provider == LlamaCppLLMAdapter.provider_name:
+            try:
+                return LlamaCppLLMAdapter(
+                    model_id, base_url=str(params.get("base_url") or ""), api_key=str(params.get("api_key") or "")
+                )
+            except LLMProviderError as exc:
+                raise RequestError("INVALID_PARAMS", str(exc)) from None
         if provider in CLOUD_PROVIDERS:
             # Checked before the key is even used: no cloud call without session permission.
             assert_policy_allowed(self._policy(params), PolicyAction.CLOUD_AI)

@@ -298,7 +298,7 @@ impl AppState {
             }
             self.cloud_target(&settings)
         } else {
-            Ok(self.ollama_target(&settings))
+            Ok(self.local_llm_target(&settings))
         };
 
         if passages.is_empty() {
@@ -336,15 +336,14 @@ impl AppState {
         let attempt = match target {
             Ok(target) => {
                 progress(&json!({"stage": "starting", "provider": target.provider}));
-                if target.provider == "ollama" {
-                    self.ollama_setup.ensure_running();
-                }
                 // Every passage sent here is from a session that allows it (cloud) or stays local.
                 let policy = SessionPolicy { cloud_ai_allowed: provider == "cloud", ..Default::default() };
-                lock(&self.worker)
-                    .answer(question, &refs, &policy, &target, &mut |d| progress(d))
-                    .map(|out| (out, target))
-                    .map_err(|e| e.to_string())
+                self.prepare_target(target).and_then(|(target, _lease)| {
+                    lock(&self.worker)
+                        .answer(question, &refs, &policy, &target, &mut |d| progress(d))
+                        .map(|out| (out, target))
+                        .map_err(|e| e.to_string())
+                })
             }
             Err(e) => Err(e),
         };
