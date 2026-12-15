@@ -27,7 +27,7 @@ Zoom講義の参加・退出を検知し、許可された音声を録音、ロ�
 | ネイティブ層 | Rust + Swift/Objective-C（macOS）、Rust/C++（Windows） |
 | 推論 | Pythonワーカーを基本候補。MLX Audio（Mac）、Transformers/CUDA等（Windows）、CPU対応ランタイムは検証後採用 |
 | データ | SQLite（WAL）+ 音声ファイル。日本語全文検索・ローカル埋め込み検索 |
-| LLM | Ollamaまたは同等のローカル実行環境。OpenAI互換API等をアダプタ経由で利用。要約エンジンがOllamaで未起動なら、インストール済みの `ollama serve` をLectraが非表示の子プロセスとして自動起動し、Lectra終了時に停止する |
+| LLM | 既定は内蔵 AI：固定版の llama.cpp（`llama-server`）をユーザー操作で取得し、サイズと SHA-256 を検証して導入する（Windows x64 は Vulkan/CPU、macOS Apple Silicon は Metal）。選択した GGUF（Qwen 3.5 9B/4B、Gemma 4 E4B/12B）を初回利用時に読み込み、127.0.0.1 のランダムポートと起動ごとの API キーで非表示の子プロセスとして動かす。10 分使わなければ停止し（文字起こし用に GPU メモリを空ける）、Lectra 終了時にも停止する。Ollama も選択でき、未起動ならインストール済みの `ollama serve` を同様に自動起動する。OpenAI 互換 API 等はアダプタ経由で利用 |
 | 配布 | macOS署名・公証、Windows署名付きインストーラーを目標。モデルは本体と分離 |
 
 推奨ハードウェアはApple Silicon 16GB以上またはWindows GPU VRAM 8–12GB以上を初期検証対象とする。最低要件ではない。CPU/低メモリ環境ではNano等を提示し、実測で可否を判定する。ASRとLLMを同時にロードしてメモリ不足になる場合は順次実行する。

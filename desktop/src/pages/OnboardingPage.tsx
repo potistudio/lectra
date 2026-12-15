@@ -11,13 +11,15 @@ import {
   LIVE_ASR_MODEL_ID,
   PermissionActionResult,
   SelfTestResult,
+  defaultLlmFor,
 } from "../api/client";
 import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { QuantizationSelector } from "../components/QuantizationSelector";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
-import { OllamaSetupProgress, SummaryEngineCard } from "../components/SummaryEngineCard";
+import { LlmRuntimeProgress, OllamaSetupProgress, SummaryEngineCard } from "../components/SummaryEngineCard";
+import { useLlmRuntime } from "../hooks/useLlmRuntime";
 import { useOllamaSetup } from "../hooks/useOllamaSetup";
 import { StatusBadge, SymIcon, SymbolName } from "../components/SerendieControls";
 
@@ -126,7 +128,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     const isNano = recommendedAsrModelId === "cohere-transcribe-2.0-nano";
     const expectedProfile: AiProfile = isNano ? "local_light" : "local_standard";
     const expectedAsr = isNano ? "cohere-transcribe-2.0-nano" : "cohere-transcribe-2.0";
-    const expectedLlm = isNano ? "qwen3.5:4b" : "qwen3.5:9b";
+    const expectedLlm = defaultLlmFor(settings.summaryEngine, isNano);
     if (settings.aiProfile !== expectedProfile || settings.defaultAsrModel !== expectedAsr) {
       onUpdateSettings({
         aiProfile: expectedProfile,
@@ -139,6 +141,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     recommendedAsrModelId,
     settings.aiProfile,
     settings.defaultAsrModel,
+    settings.summaryEngine,
     onUpdateSettings,
   ]);
 
@@ -156,13 +159,13 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       onUpdateSettings({
         aiProfile: profile,
         defaultAsrModel: "cohere-transcribe-2.0",
-        defaultLlmModel: "qwen3.5:9b",
+        defaultLlmModel: defaultLlmFor(settings.summaryEngine, false),
       });
     } else if (profile === "local_light") {
       onUpdateSettings({
         aiProfile: profile,
         defaultAsrModel: "cohere-transcribe-2.0-nano",
-        defaultLlmModel: "qwen3.5:4b",
+        defaultLlmModel: defaultLlmFor(settings.summaryEngine, true),
       });
     } else {
       onUpdateSettings({ aiProfile: profile });
@@ -181,7 +184,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         ...new Set([activeBundleAsrId, LIVE_ASR_MODEL_ID]),
         ...(settings.summaryEngine === "ollama"
           ? [settings.defaultLlmModel, OLLAMA_EMBEDDING_MODEL]
-          : []),
+          : settings.summaryEngine === "builtin"
+            ? [settings.defaultLlmModel]
+            : []),
       ]
     : [];
   const activeBundleAsrModel = activeBundleAsrId
@@ -193,7 +198,12 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       recommendedQuant
     : recommendedQuant;
 
-  const bundleOllamaIds = targetBundleIds.filter((id) => id !== activeBundleAsrId && id !== LIVE_ASR_MODEL_ID);
+  const bundleOllamaIds = settings.summaryEngine === "ollama"
+    ? targetBundleIds.filter((id) => id !== activeBundleAsrId && id !== LIVE_ASR_MODEL_ID)
+    : [];
+  const llmRuntime = useLlmRuntime();
+  const needsLlmRuntime = !!activeBundleAsrId && settings.summaryEngine === "builtin" &&
+    llmRuntime.status?.supported !== false;
   const pendingOllamaIds = useRef<string[]>([]);
   const ollamaSetup = useOllamaSetup(() => {
     if (pendingOllamaIds.current.length > 0) onDownloadPreset(pendingOllamaIds.current);
@@ -208,16 +218,18 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   const runtimeState = asrRuntimeStatus?.state;
   const downloadsActive = startingRuntimeInstall || runningRuntimeSelfTest ||
     runtimeState === "downloading" || runtimeState === "verifying" || runtimeState === "extracting" ||
-    summarySetupActive || ollamaSetup.active || pendingDownloads.length > 0 ||
+    summarySetupActive || ollamaSetup.active || llmRuntime.active || pendingDownloads.length > 0 ||
     models.some((model) => model.state === "downloading" || model.state === "verifying");
   const bundleReady = targetBundleIds.every((id) => {
     const model = models.find((item) => item.model_id === id);
     return model?.state === "installed" &&
       (id !== activeBundleAsrId || model.selected_quantization === activeBundleAsrQuant);
   });
-  const finishReady = bundleReady && (!activeBundleAsrId || runtimeState === "installed");
+  const finishReady = bundleReady && (!activeBundleAsrId || runtimeState === "installed") &&
+    (!needsLlmRuntime || llmRuntime.installed);
   const startBundle = async () => {
     const quants = activeBundleAsrId ? { [activeBundleAsrId]: activeBundleAsrQuant } : undefined;
+    if (needsLlmRuntime && !llmRuntime.installed) void llmRuntime.start();
     if (needsOllama && ollamaSetup.status?.supported) {
       onDownloadPreset(targetBundleIds.filter((id) => !bundleOllamaIds.includes(id)), quants);
       pendingOllamaIds.current = bundleOllamaIds;
@@ -619,7 +631,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   type="button"
                   styleType="filled"
                   size="small"
-                  disabled={downloadsActive || bundleReady ||
+                  disabled={downloadsActive || (bundleReady && (!needsLlmRuntime || llmRuntime.installed)) ||
                     (!ollamaSetup.status && bundleOllamaIds.length > 0 && !ollamaSetup.error)}
                   leftIcon={<SymIcon name="download" size="xs" />}
                   onClick={() => void startBundle()}
@@ -661,6 +673,12 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 <OllamaSetupProgress locale={locale} setup={ollamaSetup} />
               )}
               {needsOllama && <div className="muted">{t.summaryEngine.bundleNoteOllama}</div>}
+              {needsLlmRuntime && !llmRuntime.installed && (
+                <>
+                  <LlmRuntimeProgress locale={locale} runtime={llmRuntime} />
+                  <div className="muted">{t.summaryEngine.bundleNoteBuiltin}</div>
+                </>
+              )}
             </div>
           )}
 

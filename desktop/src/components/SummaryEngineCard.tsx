@@ -9,9 +9,12 @@ import {
   ModelItem,
   OllamaStatus,
   SummaryEngine,
+  defaultLlmFor,
   desktopApi,
+  isLlmForEngine,
 } from "../api/client";
 import { Locale, getMessages } from "../i18n";
+import { useLlmRuntime } from "../hooks/useLlmRuntime";
 import { useOllamaSetup } from "../hooks/useOllamaSetup";
 import { formatDownloadBytes } from "./QuantizationSelector";
 import { SerendieSelect, StatusBadge, SymIcon, SymbolName } from "./SerendieControls";
@@ -32,7 +35,8 @@ interface SummaryEngineCardProps {
   onSetupActiveChange?: (active: boolean) => void;
 }
 
-/** Choose the summarizer: local Ollama LLM, a cloud API (key in the OS secure store), or none. */
+/** Choose the summarizer: the built-in llama.cpp AI, local Ollama, a cloud API (key in the OS
+ * secure store), or none. */
 export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   locale,
   settings,
@@ -55,6 +59,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const setup = useOllamaSetup(() => void checkOllama());
+  const runtime = useLlmRuntime();
   useEffect(() => onSetupActiveChange?.(setup.active), [onSetupActiveChange, setup.active]);
 
   const checkOllama = useCallback(async () => {
@@ -83,7 +88,19 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
 
   const choose = (next: SummaryEngine) => {
     setError(null);
-    onUpdateSettings({ summaryEngine: next });
+    const current = models.find((m) => m.model_id === settings.defaultLlmModel);
+    // Ollama and the built-in AI run different model files: keep the model usable by the engine.
+    const keepModel = next === "cloud" || next === "extractive" || (current && isLlmForEngine(current, next));
+    onUpdateSettings(
+      keepModel
+        ? { summaryEngine: next }
+        : { summaryEngine: next, defaultLlmModel: defaultLlmFor(next, settings.aiProfile === "local_light") }
+    );
+  };
+
+  const downloadBuiltin = (modelId: string) => {
+    if (!runtime.installed && !runtime.active) void runtime.start();
+    onDownloadModel(modelId);
   };
 
   const chooseProvider = (next: CloudProvider) => {
@@ -118,7 +135,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     }
   };
 
-  const llmModels = useMemo(() => models.filter((m) => m.category === "llm"), [models]);
+  const llmModels = useMemo(() => models.filter((m) => isLlmForEngine(m, engine)), [models, engine]);
   const llmOptions = useMemo(
     () => llmModels.map((m) => ({ value: m.model_id, label: m.display_name })),
     [llmModels]
@@ -138,6 +155,13 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     icon: SymbolName;
     iconClass: string;
   }[] = [
+    {
+      id: "builtin",
+      title: t.builtinTitle,
+      desc: t.builtinDesc,
+      icon: "sparkles",
+      iconClass: "sd-icon-positive",
+    },
     {
       id: "ollama",
       title: t.ollamaTitle,
@@ -193,6 +217,63 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
           );
         })}
       </div>
+
+      {engine === "builtin" && (
+        <div className="card-subtle stack-sm">
+          <div className="row-between">
+            <StatusBadge tone={runtime.installed ? "positive" : "notice"}>
+              {runtime.status === null ? "…" : runtime.installed ? t.runtimeReady : t.runtimeMissing}
+            </StatusBadge>
+            {runtime.status && !runtime.installed && !runtime.active && runtime.status.supported && (
+              <Button
+                type="button"
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name="download" size="xs" />}
+                onClick={() => void runtime.start()}
+              >
+                {t.installRuntime}
+              </Button>
+            )}
+          </div>
+          <LlmRuntimeProgress locale={locale} runtime={runtime} />
+
+          <div className="row-md row-end">
+            <div className="sd-field-flex">
+              <SerendieSelect
+                id="summary-builtin-model"
+                label={t.llmModel}
+                items={llmOptions}
+                value={settings.defaultLlmModel}
+                onChange={(val) => onUpdateSettings({ defaultLlmModel: val })}
+              />
+            </div>
+            {selectedLlm && (
+              <div className="row">
+                <StatusBadge tone={selectedLlm.state === "installed" ? "positive" : "notice"} tabular>
+                  {modelState(selectedLlm)}
+                </StatusBadge>
+                {selectedLlm.state !== "installed" &&
+                  selectedLlm.state !== "downloading" &&
+                  selectedLlm.state !== "verifying" && (
+                    <Button
+                      type="button"
+                      styleType="outlined"
+                      size="small"
+                      disabled={runtime.status?.supported === false}
+                      onClick={() => downloadBuiltin(selectedLlm.model_id)}
+                    >
+                      {t.download} ({formatDownloadBytes(selectedLlm.total_bytes)})
+                    </Button>
+                  )}
+              </div>
+            )}
+          </div>
+          {selectedLlm && t.builtinModelNotes[selectedLlm.model_id] && (
+            <div className="muted">{t.builtinModelNotes[selectedLlm.model_id]}</div>
+          )}
+        </div>
+      )}
 
       {engine === "ollama" && (
         <div className="card-subtle stack-sm">
@@ -363,6 +444,49 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
         />
       )}
     </div>
+  );
+};
+
+/** Download progress of the built-in AI engine (llama.cpp), or why it is unavailable. */
+export const LlmRuntimeProgress: React.FC<{
+  locale: Locale;
+  runtime: ReturnType<typeof useLlmRuntime>;
+}> = ({ locale, runtime }) => {
+  const t = getMessages(locale).summaryEngine;
+  const st = runtime.status;
+  const err = runtime.error ?? (st?.state === "failed" ? st.error : null);
+  if (err) {
+    return (
+      <Banner
+        type="error"
+        title={locale === "ja" ? "セットアップ失敗" : "Setup Failed"}
+        description={t.runtimeFailed.replace("{error}", err)}
+      />
+    );
+  }
+  if (!st) return null;
+  if (!st.supported) return <div className="muted">{t.runtimeUnsupported}</div>;
+  if (runtime.active) {
+    const pct = st.total_bytes ? Math.floor((st.downloaded_bytes / st.total_bytes) * 100) : 0;
+    return (
+      <div className="stack-xs">
+        <div className="row-between">
+          <span className="muted mono tabular-nums">
+            {t.runtimeDownloading
+              .replace("{done}", formatDownloadBytes(st.downloaded_bytes))
+              .replace("{total}", formatDownloadBytes(st.total_bytes))}
+          </span>
+          <Button type="button" styleType="outlined" size="small" onClick={() => void runtime.cancel()}>
+            {t.cancel}
+          </Button>
+        </div>
+        <ProgressIndicator type="linear" size="small" value={pct} max={100} className="sd-progress-full" />
+      </div>
+    );
+  }
+  if (st.state === "installed") return null;
+  return (
+    <div className="muted tabular-nums">{t.runtimeHint.replace("{size}", formatDownloadBytes(st.total_bytes))}</div>
   );
 };
 

@@ -1171,3 +1171,88 @@ for line in sys.stdin:
     assert_eq!(out.cited, vec!["C1"]);
     w.shutdown();
 }
+
+// ---------------------------------------------------------------- built-in LLM (live)
+
+/// End to end with the real llama.cpp runtime, a real GGUF and the Python worker (uv):
+/// `LECTRA_TEST_HF_ENDPOINT=http://127.0.0.1:<port> cargo test -- --ignored builtin_llm_summary_live`
+/// where the endpoint serves `unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf`.
+#[test]
+#[ignore]
+fn builtin_llm_summary_live() {
+    let endpoint = std::env::var("LECTRA_TEST_HF_ENDPOINT").expect("LECTRA_TEST_HF_ENDPOINT");
+    let dir = tempdir().unwrap();
+    let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+    let state = AppState::with_app_dir(
+        LocalStore::open(dir.path()).unwrap(),
+        dir.path().to_path_buf(),
+        WorkerConfig::for_app(&worker_dir, dir.path()),
+        std::sync::Arc::new(crate::model_manager::HttpDownloader::default()),
+    );
+    state.llm.start_install().unwrap();
+    state.models.set_hf_endpoint(&endpoint).unwrap();
+    state.models.start_download("qwen3.5-4b-gguf", None, None, None).unwrap();
+    let model = state.models.wait("qwen3.5-4b-gguf", std::time::Duration::from_secs(600)).unwrap();
+    assert_eq!(model.state, crate::model_manager::ModelState::Installed, "{:?}", model.error);
+    let runtime = state.llm.wait(std::time::Duration::from_secs(600));
+    assert_eq!(runtime.state, crate::asr_runtime::RuntimeInstallState::Installed, "{:?}", runtime.error);
+
+    let mut settings = state.get_app_settings().unwrap();
+    settings.summary_engine = "builtin".into();
+    settings.llm_model_id = "qwen3.5-4b-gguf".into();
+    state.save_app_settings(&settings).unwrap();
+
+    let self_test = state.run_model_self_test("qwen3.5-4b-gguf").unwrap();
+    assert!(self_test.passed, "{:?}", self_test.reasons);
+
+    let session = state.start_manual_recording("第3回 情報倫理", None, vec![]).unwrap();
+    let sid = session.session_id.clone();
+    state.stop_recording().unwrap();
+    let lines = [
+        "今日は個人情報保護法の基本的な考え方について説明します。",
+        "個人情報とは、生存する個人を識別できる情報のことです。",
+        "氏名だけでなく、顔写真やメールアドレスも含まれる場合があります。",
+        "事業者は利用目的をできる限り特定し、本人に通知または公表する必要があります。",
+        "来週までの課題として、身近なアプリのプライバシーポリシーを一つ読んで、利用目的を三つ書き出してください。",
+        "提出は授業支援システムから、来週の月曜日正午までです。",
+    ];
+    let revision = TranscriptRevision {
+        revision_id: Uuid::new_v4().to_string(),
+        session_id: sid.clone(),
+        parent_revision_id: None,
+        created_at: Utc::now().to_rfc3339(),
+        origin: TranscriptOrigin::Asr,
+        model_id: Some("test".into()),
+        model_revision: None,
+        runtime: None,
+        transcript_mode: TranscriptMode::Verbatim,
+        segments: lines
+            .iter()
+            .enumerate()
+            .map(|(i, text)| Segment {
+                segment_id: Uuid::new_v4().to_string(),
+                start_ms: i as i64 * 20_000,
+                end_ms: i as i64 * 20_000 + 15_000,
+                speaker_id: None,
+                speaker_kind: "unknown".into(),
+                language: Some("ja".into()),
+                verbatim: (*text).into(),
+                clean: None,
+                edited: None,
+                words: vec![],
+            })
+            .collect(),
+    };
+    lock_store(&state).save_transcript_revision(&revision, true).unwrap();
+
+    for template in ["講義要約", "課題・試験情報"] {
+        let started = std::time::Instant::now();
+        let out = state.create_local_summary(&sid, template, true).unwrap();
+        println!("--- {template} ({} ms)\n{}", started.elapsed().as_millis(), out.summary.markdown);
+        assert!(!out.used_fallback, "{:?}", out.fallback_reason);
+        assert_eq!(out.summary.provider, "llamacpp");
+        assert!(!out.summary.citations.is_empty());
+    }
+    assert!(state.llm.server_running());
+    state.llm.shutdown();
+}

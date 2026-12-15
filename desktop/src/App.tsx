@@ -23,6 +23,7 @@ import {
   SelfTestResult,
   SessionAudio,
   ZoomWindowStatus,
+  defaultLlmFor,
   desktopApi,
   onSessionProcessingUpdated,
   onSummaryProgress,
@@ -59,14 +60,14 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   aiProfile: "local_standard",
   cloudProvider: "openai",
   cloudModelId: "gpt-4.1-mini",
-  summaryEngine: "ollama",
+  summaryEngine: "builtin",
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
-  defaultLlmModel: "qwen3.5:9b",
+  defaultLlmModel: "qwen3.5-9b-gguf",
   asrTarget: "local",
   summaryTarget: "local",
   googleConnected: false,
@@ -400,7 +401,7 @@ export const App: React.FC = () => {
     const isNano = asrRuntimeDetection.recommended_model_id === "cohere-transcribe-2.0-nano";
     const nextProfile: LocalSettingsState["aiProfile"] = isNano ? "local_light" : "local_standard";
     const nextAsr = isNano ? "cohere-transcribe-2.0-nano" : "cohere-transcribe-2.0";
-    const nextLlm = isNano ? "qwen3.5:4b" : "qwen3.5:9b";
+    const nextLlm = defaultLlmFor(settings.summaryEngine, isNano);
     if (settings.aiProfile === nextProfile && settings.defaultAsrModel === nextAsr) return;
     const next: LocalSettingsState = {
       ...settings,

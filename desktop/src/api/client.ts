@@ -218,7 +218,17 @@ export interface LocalSettingsState {
   rawBackend?: Record<string, unknown>;
 }
 
-export type SummaryEngine = "ollama" | "cloud" | "extractive";
+export type SummaryEngine = "builtin" | "ollama" | "cloud" | "extractive";
+
+/** Default summary LLM per engine: built-in GGUF (llama.cpp) or the Ollama tag. */
+export const defaultLlmFor = (engine: SummaryEngine, light: boolean): string =>
+  engine === "ollama"
+    ? light ? "qwen3.5:4b" : "qwen3.5:9b"
+    : light ? "qwen3.5-4b-gguf" : "qwen3.5-9b-gguf";
+
+/** Models the engine can run: Ollama tags for Ollama, pinned GGUFs for the built-in runtime. */
+export const isLlmForEngine = (m: ModelItem, engine: SummaryEngine): boolean =>
+  m.category === "llm" && (engine === "ollama" ? m.runtime === "Ollama" : m.runtime === "llama.cpp");
 export type CloudProvider = "openai" | "anthropic" | "gemini" | "openrouter";
 export const CLOUD_PROVIDERS: CloudProvider[] = ["openai", "anthropic", "gemini", "openrouter"];
 /** Starting model id per provider; the user can type any model the provider offers. */
@@ -251,6 +261,30 @@ export interface OllamaSetupStatus {
   total_bytes: number;
   error: string | null;
 }
+
+export type LlmRuntimeState =
+  | "not_installed"
+  | "downloading"
+  | "verifying"
+  | "extracting"
+  | "installed"
+  | "failed"
+  | "cancelled";
+
+/** The built-in llama.cpp runtime (`llama-server`). */
+export interface LlmRuntimeStatus {
+  state: LlmRuntimeState;
+  build: string;
+  /** This OS has a llama.cpp build Lectra can install. */
+  supported: boolean;
+  variant: string | null;
+  downloaded_bytes: number;
+  total_bytes: number;
+  error: string | null;
+}
+
+export const isLlmRuntimeActive = (s: LlmRuntimeStatus | null): boolean =>
+  !!s && (s.state === "downloading" || s.state === "verifying" || s.state === "extracting");
 
 export const isOllamaSetupActive = (s: OllamaSetupStatus | null): boolean =>
   !!s && (s.state === "downloading" || s.state === "installing" || s.state === "starting");
@@ -615,14 +649,14 @@ let demoSettings: LocalSettingsState = {
   aiProfile: "local_standard",
   cloudProvider: "openai",
   cloudModelId: "gpt-4.1-mini",
-  summaryEngine: "ollama",
+  summaryEngine: "builtin",
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
-  defaultLlmModel: "qwen3.5:9b",
+  defaultLlmModel: "qwen3.5-9b-gguf",
   asrTarget: "local",
   summaryTarget: "local",
   googleConnected: false,
@@ -674,12 +708,84 @@ let demoModels: ModelItem[] = [
     has_default_source: true,
   },
   {
+    model_id: "qwen3.5-9b-gguf",
+    display_name: "Qwen 3.5 9B",
+    category: "llm",
+    runtime: "llama.cpp",
+    recommended_profile: "RAM 16GB+",
+    is_default_recommended: true,
+    total_bytes: 5_680_522_464,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    selected_quantization: "q4_k_m",
+    available_quantizations: [
+      { id: "q4_k_m", label: "Q4_K_M (推奨 · 省メモリ)", approx_bytes: 5_680_522_464, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 9_527_502_048, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+    ],
+    has_default_source: true,
+  },
+  {
+    model_id: "qwen3.5-4b-gguf",
+    display_name: "Qwen 3.5 4B",
+    category: "llm",
+    runtime: "llama.cpp",
+    recommended_profile: "省メモリ",
+    is_default_recommended: false,
+    total_bytes: 2_740_937_888,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    selected_quantization: "q4_k_m",
+    available_quantizations: [
+      { id: "q4_k_m", label: "Q4_K_M (推奨 · 省メモリ)", approx_bytes: 2_740_937_888, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_482_403_488, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+    ],
+    has_default_source: true,
+  },
+  {
+    model_id: "gemma-4-e4b-gguf",
+    display_name: "Gemma 4 E4B",
+    category: "llm",
+    runtime: "llama.cpp",
+    recommended_profile: "省メモリ",
+    is_default_recommended: false,
+    total_bytes: 4_977_171_584,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    selected_quantization: "q4_k_m",
+    available_quantizations: [
+      { id: "q4_k_m", label: "Q4_K_M (推奨 · 省メモリ)", approx_bytes: 4_977_171_584, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 8_192_953_472, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+    ],
+    has_default_source: true,
+  },
+  {
+    model_id: "gemma-4-12b-gguf",
+    display_name: "Gemma 4 12B",
+    category: "llm",
+    runtime: "llama.cpp",
+    recommended_profile: "RAM 16GB+",
+    is_default_recommended: false,
+    total_bytes: 7_121_861_440,
+    downloaded_bytes: 0,
+    progress: 0,
+    state: "not_installed",
+    selected_quantization: "q4_k_m",
+    available_quantizations: [
+      { id: "q4_k_m", label: "Q4_K_M (推奨 · 省メモリ)", approx_bytes: 7_121_861_440, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+      { id: "q5_k_m", label: "Q5_K_M (高精度)", approx_bytes: 8_413_576_000, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
+    ],
+    has_default_source: true,
+  },
+  {
     model_id: "qwen3.5:9b",
     display_name: "Qwen 3.5 9B",
     category: "llm",
     runtime: "Ollama",
     recommended_profile: "RAM 16GB+",
-    is_default_recommended: true,
+    is_default_recommended: false,
     total_bytes: 5_800_000_000,
     downloaded_bytes: 0,
     progress: 0,
@@ -761,6 +867,15 @@ let demoModels: ModelItem[] = [
 
 const activeDownloadTimers = new Map<string, number>();
 const demoCloudKeys = new Set<CloudProvider>();
+let demoLlmRuntime: LlmRuntimeStatus = {
+  state: "not_installed",
+  build: "demo",
+  supported: true,
+  variant: "windows-vulkan",
+  downloaded_bytes: 0,
+  total_bytes: 38_599_391,
+  error: null,
+};
 let demoOllamaSetup: OllamaSetupStatus = {
   state: "idle",
   installed: false,
@@ -781,18 +896,21 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     cloudProvider: String(raw.cloud_provider ?? "openai"),
     cloudModelId: String(raw.cloud_model_id ?? "gpt-4.1-mini"),
     summaryEngine:
-      raw.summary_engine === "cloud" || raw.summary_engine === "extractive" || raw.summary_engine === "ollama"
+      raw.summary_engine === "cloud" ||
+      raw.summary_engine === "extractive" ||
+      raw.summary_engine === "ollama" ||
+      raw.summary_engine === "builtin"
         ? raw.summary_engine
         : raw.ai_profile === "cloud_api"
           ? "cloud"
-          : "ollama",
+          : "builtin",
     autoRecordZoom: Boolean(raw.auto_record_enabled),
     zoomAutoFillTitle: raw.zoom_auto_fill_title !== undefined ? Boolean(raw.zoom_auto_fill_title) : true,
     zoomAutoStart: Boolean(raw.zoom_auto_start ?? false),
     zoomGraceSeconds: Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000),
     captureMic: Boolean(raw.microphone_enabled ?? false),
     defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
-    defaultLlmModel: String(raw.llm_model_id ?? "qwen3.5:9b"),
+    defaultLlmModel: String(raw.llm_model_id ?? "qwen3.5-9b-gguf"),
     asrTarget: (raw.asr_execution_target as LocalSettingsState["asrTarget"]) ?? "local",
     summaryTarget: (raw.summarize_execution_target as LocalSettingsState["summaryTarget"]) ?? "local",
     googleConnected: false,
@@ -1102,6 +1220,23 @@ export const desktopApi = {
   async getOllamaStatus(): Promise<OllamaStatus> {
     if (isTauriRuntime()) return tauriInvoke<OllamaStatus>("get_ollama_status");
     return { reachable: false, base_url: "http://127.0.0.1:11434", models: [], error: "browser demo" };
+  },
+
+  async getLlmRuntimeStatus(): Promise<LlmRuntimeStatus> {
+    if (isTauriRuntime()) return tauriInvoke<LlmRuntimeStatus>("get_llm_runtime_status");
+    return demoLlmRuntime;
+  },
+
+  /** Installs the pinned llama.cpp build for this machine (hash-checked) for the built-in AI. */
+  async startLlmRuntimeInstall(): Promise<LlmRuntimeStatus> {
+    if (isTauriRuntime()) return tauriInvoke<LlmRuntimeStatus>("start_llm_runtime_install");
+    demoLlmRuntime = { ...demoLlmRuntime, state: "installed", downloaded_bytes: demoLlmRuntime.total_bytes };
+    return demoLlmRuntime;
+  },
+
+  async cancelLlmRuntimeInstall(): Promise<LlmRuntimeStatus> {
+    if (isTauriRuntime()) return tauriInvoke<LlmRuntimeStatus>("cancel_llm_runtime_install");
+    return demoLlmRuntime;
   },
 
   async getOllamaSetupStatus(): Promise<OllamaSetupStatus> {
@@ -1588,7 +1723,7 @@ export const desktopApi = {
         model_id: b.model_id,
         display_name: b.display_name,
         category: b.kind,
-        runtime: b.install_method === "ollama" ? "Ollama" : "Hugging Face",
+        runtime: b.install_method === "ollama" ? "Ollama" : b.kind === "llm" ? "llama.cpp" : "Hugging Face",
         recommended_profile: b.low_memory
           ? "省メモリ"
           : b.recommended_ram_gb
@@ -1596,7 +1731,7 @@ export const desktopApi = {
             : "",
         is_default_recommended:
           b.model_id === "cohere-transcribe-2.0" ||
-          b.model_id === "qwen3.5:9b" ||
+          b.model_id === "qwen3.5-9b-gguf" ||
           b.model_id === "qwen3-embedding:0.6b",
         total_bytes: b.total_bytes ?? b.approx_bytes,
         downloaded_bytes: b.downloaded_bytes,

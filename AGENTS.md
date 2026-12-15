@@ -26,6 +26,7 @@ lectra/                      pnpm workspace（shared/schema, desktop, server/web
 │   │   ├── storage.rs       SQLite (WAL + FTS5)
 │   │   ├── recorder.rs / audio_capture.rs / session_audio.rs / audio_import.rs   録音・音声
 │   │   ├── worker_bridge.rs Python ワーカー起動（uv 経由）と JSON-lines IPC
+│   │   ├── llm_runtime.rs   内蔵 AI: llama.cpp ランタイムの取得・検証と llama-server の起動/停止
 │   │   ├── model_manager.rs モデルカタログ・HF ダウンロード・検証
 │   │   ├── permissions.rs / zoom_window.rs   OS 権限・Zoom 検出（OS 別 cfg あり）
 │   │   ├── exporter.rs / local_summary.rs / sync_outbox.rs / settings.rs / policy.rs
