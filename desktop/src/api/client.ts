@@ -208,6 +208,8 @@ export interface LocalSettingsState {
   zoomGraceSeconds: number;
   captureMic: boolean;
   defaultAsrModel: string;
+  /** ASR model for the live preview while recording. */
+  liveAsrModel: string;
   defaultLlmModel: string;
   asrTarget: "local" | "server_preferred" | "server_only";
   summaryTarget: "local" | "server_preferred" | "server_only";
@@ -656,6 +658,7 @@ let demoSettings: LocalSettingsState = {
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
+  liveAsrModel: LIVE_ASR_MODEL_ID,
   defaultLlmModel: "qwen3.5-9b-gguf",
   asrTarget: "local",
   summaryTarget: "local",
@@ -910,6 +913,7 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     zoomGraceSeconds: Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000),
     captureMic: Boolean(raw.microphone_enabled ?? false),
     defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
+    liveAsrModel: String(raw.live_asr_model_id ?? LIVE_ASR_MODEL_ID),
     defaultLlmModel: String(raw.llm_model_id ?? "qwen3.5-9b-gguf"),
     asrTarget: (raw.asr_execution_target as LocalSettingsState["asrTarget"]) ?? "local",
     summaryTarget: (raw.summarize_execution_target as LocalSettingsState["summaryTarget"]) ?? "local",
@@ -936,6 +940,7 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     zoom_auto_start: s.zoomAutoStart,
     reconnect_grace_ms: s.zoomGraceSeconds * 1000,
     asr_model_id: s.defaultAsrModel,
+    live_asr_model_id: s.liveAsrModel,
     llm_model_id: s.defaultLlmModel,
     asr_execution_target: s.asrTarget,
     microphone_enabled: s.captureMic,

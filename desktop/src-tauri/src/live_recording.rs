@@ -17,7 +17,6 @@ use std::io::{Cursor, Read};
 use std::time::Duration;
 use tauri::AppHandle;
 
-const LIVE_MODEL: &str = "cohere-transcribe-2.0-nano";
 const MAX_SEGMENTS: usize = 120;
 const MAX_CONTEXT_BYTES: usize = 10_000;
 
@@ -81,7 +80,8 @@ impl AppState {
             Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
         };
-        let (session_id, window, snapshot) = {
+        let live_model = self.get_app_settings()?.live_asr_model_id;
+        let (session_id, window, snapshot, model_status) = {
             let rec = lock(&self.recorder);
             let Some(session_id) = rec.active_session_id().filter(|_| {
                 matches!(
@@ -102,13 +102,13 @@ impl AppState {
             let Some(capture) = capture.as_ref() else {
                 return Ok(Some(live.snapshot("no_capture")));
             };
-            let model_status = self.models.status(LIVE_MODEL)?;
-            if model_status.state != ModelState::Installed {
+            let model_status = self.models.status(&live_model)?;
+            if model_status.state != ModelState::Installed || model_status.kind != ModelKind::Asr {
                 return Ok(Some(live.snapshot("missing_model")));
             }
             let window =
                 capture.live_window(live.next_frame, *rec.state() == RecordingState::Paused);
-            (session_id.to_owned(), window, live.snapshot("listening"))
+            (session_id.to_owned(), window, live.snapshot("listening"), model_status)
         };
         let Some(runtime) = asr_runtime::installed_runtime(&self.app_dir)? else {
             return self.live_snapshot_for(&session_id, "missing_runtime");
@@ -126,7 +126,7 @@ impl AppState {
             .iter()
             .any(|sample| sample.unsigned_abs() > 32)
         {
-            let model = AsrModel::installed(&self.models.status(LIVE_MODEL)?)?;
+            let model = AsrModel::installed(&model_status)?;
             let wav = encode_wav_pcm16(&window.samples, TARGET_SAMPLE_RATE, 1);
             let audio = AudioInput {
                 extension: "wav",

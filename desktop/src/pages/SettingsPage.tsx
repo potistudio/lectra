@@ -369,6 +369,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 onChange={(val) => onUpdateSettings({ defaultAsrModel: val })}
               />
               <SerendieSelect
+                id="settings-live-asr-model"
+                label={t.settings.liveAsrModelLabel}
+                items={asrModelOptions}
+                value={
+                  settings.liveAsrModel === "cohere-transcribe-2.0"
+                    ? "cohere-transcribe-2.0"
+                    : "cohere-transcribe-2.0-nano"
+                }
+                onChange={(val) => onUpdateSettings({ liveAsrModel: val })}
+              />
+              <SerendieSelect
                 id="settings-asr-target"
                 label={t.settings.asrTargetLabel}
                 items={executionTargetOptions}

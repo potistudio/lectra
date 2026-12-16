@@ -67,6 +67,7 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
+  liveAsrModel: LIVE_ASR_MODEL_ID,
   defaultLlmModel: "qwen3.5-9b-gguf",
   asrTarget: "local",
   summaryTarget: "local",
@@ -1056,9 +1057,9 @@ export const App: React.FC = () => {
                   snapshot={liveTranscript.snapshot}
                   error={liveTranscript.error}
                   paused={recordingState === "paused"}
-                  model={models.find((model) => model.model_id === LIVE_ASR_MODEL_ID)}
-                  startingDownload={pendingDownloads.includes(LIVE_ASR_MODEL_ID)}
-                  onDownload={() => handleDownloadModel(LIVE_ASR_MODEL_ID)}
+                  model={models.find((model) => model.model_id === settings.liveAsrModel)}
+                  startingDownload={pendingDownloads.includes(settings.liveAsrModel)}
+                  onDownload={() => handleDownloadModel(settings.liveAsrModel)}
                   onOpenSettings={() => setPage("settings")}
                 />
               )}

@@ -318,6 +318,8 @@ pub struct AppSettings {
     pub embed_execution_target: ExecutionTarget,
     pub cloud_asr_fallback_enabled: bool,
     pub asr_model_id: String,
+    /// ASR model for the live preview while recording; the saved transcript still uses `asr_model_id`.
+    pub live_asr_model_id: String,
     pub server_url: Option<String>,
     /// First-run onboarding (SPEC-01 §3.1) finished or explicitly skipped.
     pub onboarding_completed: bool,
@@ -356,6 +358,7 @@ impl Default for AppSettings {
             embed_execution_target: ExecutionTarget::Local,
             cloud_asr_fallback_enabled: false, // SPEC-01 §4.1 クラウドASRへの自動切替は既定OFF
             asr_model_id: "cohere-transcribe-2.0".into(),
+            live_asr_model_id: "cohere-transcribe-2.0-nano".into(),
             server_url: None, // SPEC-01 §10 接続なしが既定
             onboarding_completed: false,
             models_dir_override: None,

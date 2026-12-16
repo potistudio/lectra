@@ -8,7 +8,6 @@ import {
   EnvironmentPrecheck,
   LocalSettingsState,
   ModelItem,
-  LIVE_ASR_MODEL_ID,
   PermissionActionResult,
   SelfTestResult,
   defaultLlmFor,
@@ -181,7 +180,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
 
   const targetBundleIds = activeBundleAsrId
     ? [
-        ...new Set([activeBundleAsrId, LIVE_ASR_MODEL_ID]),
+        ...new Set([activeBundleAsrId, settings.liveAsrModel]),
         ...(settings.summaryEngine === "ollama"
           ? [settings.defaultLlmModel, OLLAMA_EMBEDDING_MODEL]
           : settings.summaryEngine === "builtin"
@@ -199,7 +198,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     : recommendedQuant;
 
   const bundleOllamaIds = settings.summaryEngine === "ollama"
-    ? targetBundleIds.filter((id) => id !== activeBundleAsrId && id !== LIVE_ASR_MODEL_ID)
+    ? targetBundleIds.filter((id) => id !== activeBundleAsrId && id !== settings.liveAsrModel)
     : [];
   const llmRuntime = useLlmRuntime();
   const needsLlmRuntime = !!activeBundleAsrId && settings.summaryEngine === "builtin" &&
@@ -653,7 +652,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                       <div className="row-between">
                         <span>
                           {name}{id === activeBundleAsrId ? ` (${activeBundleAsrQuant})` : ""}
-                          {id === LIVE_ASR_MODEL_ID && id !== activeBundleAsrId && ` · ${t.liveRecording.title}`}
+                          {id === settings.liveAsrModel && id !== activeBundleAsrId && ` · ${t.liveRecording.title}`}
                         </span>
                         <span className="muted tabular-nums">
                           {starting ? t.onboarding.downloadStarting : t.models.states[state ?? "not_installed"]}
