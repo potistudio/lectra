@@ -128,6 +128,7 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
         return Err(StorageError::Invalid(format!("summary_engine must be one of {}", SUMMARY_ENGINES.join(", "))));
     }
     validate_model_id("llm_model_id", Some(&settings.llm_model_id), false)?;
+    validate_model_id("live_asr_model_id", Some(&settings.live_asr_model_id), false)?;
     validate_model_id("cloud_model_id", settings.cloud_model_id.as_ref(), true)?;
     Ok(())
 }
@@ -189,6 +190,45 @@ pub fn load_app_settings(store: &LocalStore) -> StorageResult<AppSettings> {
     Ok(serde_json::from_value(merged).unwrap_or_default())
 }
 
+const BUILTIN_LLM_MIGRATION_KEY: &str = "migration_builtin_llm";
+
+/// Built-in GGUF that replaces an Ollama tag when settings move to the built-in engine.
+fn builtin_llm_for(ollama_tag: &str, ai_profile: &str) -> &'static str {
+    match ollama_tag {
+        "qwen3.5:4b" => "qwen3.5-4b-gguf",
+        "gemma3:4b" => "gemma-4-e4b-gguf",
+        "qwen3.5:9b" => "qwen3.5-9b-gguf",
+        _ if ai_profile == "local_light" => "qwen3.5-4b-gguf",
+        _ => "qwen3.5-9b-gguf",
+    }
+}
+
+/// One-time move of settings saved by versions where Ollama was the default local summarizer
+/// to the built-in engine. Runs once per data directory; choosing Ollama afterwards is kept.
+pub fn migrate_to_builtin_llm(store: &LocalStore) -> StorageResult<bool> {
+    if store.get_setting_raw(BUILTIN_LLM_MIGRATION_KEY)?.is_some() {
+        return Ok(false);
+    }
+    let mut changed = false;
+    if store.get_setting_raw(APP_SETTINGS_KEY)?.is_some() {
+        let mut s = load_app_settings(store)?;
+        if s.summary_engine == "ollama" {
+            s.summary_engine = "builtin".into();
+            changed = true;
+        }
+        // Ollama tags contain ':'; the built-in catalog ids never do.
+        if s.summary_engine == "builtin" && s.llm_model_id.contains(':') {
+            s.llm_model_id = builtin_llm_for(&s.llm_model_id, &s.ai_profile).into();
+            changed = true;
+        }
+        if changed {
+            save_app_settings(store, &s)?;
+        }
+    }
+    store.set_setting_raw(BUILTIN_LLM_MIGRATION_KEY, &serde_json::json!(true))?;
+    Ok(changed)
+}
+
 pub fn save_app_settings(store: &LocalStore, settings: &AppSettings) -> StorageResult<AppSettings> {
     validate(settings)?;
     let value = serde_json::to_value(settings)?;
@@ -215,6 +255,7 @@ mod tests {
         assert!(s.zoom_auto_fill_title);
         assert!(!s.zoom_auto_start, "auto start must be off by default (SPEC-01 §3.1)");
         assert_eq!(s.retention_days, 365);
+        assert_eq!(s.live_asr_model_id, "cohere-transcribe-2.0-nano");
     }
 
     #[test]
@@ -306,4 +347,42 @@ mod tests {
         assert!(!bad(&|x| x.cloud_model_id = Some("".into())));
         assert!(!bad(&|x| x.cloud_model_id = Some("openai/gpt-5.1".into())));
     }
+
+    #[test]
+    fn ollama_settings_move_to_the_builtin_engine_once() {
+        let dir = tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+        let mut old = AppSettings::default();
+        old.summary_engine = "ollama".into();
+        old.llm_model_id = "gemma3:4b".into();
+        save_app_settings(&store, &old).unwrap();
+
+        assert!(migrate_to_builtin_llm(&store).unwrap());
+        let s = load_app_settings(&store).unwrap();
+        assert_eq!(s.summary_engine, "builtin");
+        assert_eq!(s.llm_model_id, "gemma-4-e4b-gguf");
+
+        // Choosing Ollama again afterwards sticks.
+        save_app_settings(&store, &old).unwrap();
+        assert!(!migrate_to_builtin_llm(&store).unwrap());
+        assert_eq!(load_app_settings(&store).unwrap().summary_engine, "ollama");
+    }
+
+    #[test]
+    fn migration_leaves_other_engines_and_fresh_installs_alone() {
+        let dir = tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+        assert!(!migrate_to_builtin_llm(&store).unwrap());
+        assert!(store.get_setting_raw(APP_SETTINGS_KEY).unwrap().is_none());
+
+        let dir = tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+        let mut cloud = AppSettings::default();
+        cloud.summary_engine = "cloud".into();
+        cloud.llm_model_id = "qwen3.5:9b".into();
+        save_app_settings(&store, &cloud).unwrap();
+        assert!(!migrate_to_builtin_llm(&store).unwrap());
+        assert_eq!(load_app_settings(&store).unwrap(), cloud);
+    }
+
 }

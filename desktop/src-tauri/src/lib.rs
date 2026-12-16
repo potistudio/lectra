@@ -130,6 +130,9 @@ pub fn run() {
             };
             let _ = sync_outbox::recover_in_flight(&store);
             let worker = worker_config(&resolve_worker_dir(app), &data_dir);
+            if let Err(e) = settings::migrate_to_builtin_llm(&store) {
+                eprintln!("[lectra] settings migration skipped: {e}");
+            }
             let wants_ollama = settings::load_app_settings(&store)
                 .map(|s| s.summary_engine == "ollama")
                 .unwrap_or(false);
