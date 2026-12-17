@@ -30,7 +30,9 @@ struct LiveSegment {
 pub(crate) struct LiveTranscript {
     session_id: String,
     next_frame: u64,
+    preview_end_frame: u64,
     segments: Vec<LiveSegment>,
+    pending: Option<LiveSegment>,
     skipped_audio: bool,
 }
 
@@ -39,6 +41,7 @@ pub(crate) struct LiveSnapshot {
     session_id: String,
     status: &'static str,
     segments: Vec<LiveSegment>,
+    pending: Option<LiveSegment>,
     skipped_audio: bool,
 }
 
@@ -48,6 +51,7 @@ impl LiveTranscript {
             session_id: self.session_id.clone(),
             status,
             segments: self.segments.clone(),
+            pending: self.pending.clone(),
             skipped_audio: self.skipped_audio,
         }
     }
@@ -55,7 +59,9 @@ impl LiveTranscript {
     fn context(&self) -> String {
         let mut lines = Vec::new();
         let mut bytes = 0;
-        for piece in self.segments.iter().rev() {
+        let iter = self.segments.iter().chain(self.pending.iter());
+        let all: Vec<&LiveSegment> = iter.collect();
+        for piece in all.into_iter().rev() {
             let secs = piece.start_ms / 1000;
             let line = format!("[{:02}:{:02}] {}", secs / 60, secs % 60, piece.text);
             bytes += line.len() + 1;
@@ -106,8 +112,11 @@ impl AppState {
             if model_status.state != ModelState::Installed || model_status.kind != ModelKind::Asr {
                 return Ok(Some(live.snapshot("missing_model")));
             }
-            let window =
-                capture.live_window(live.next_frame, *rec.state() == RecordingState::Paused);
+            let window = capture.live_window(
+                live.next_frame,
+                live.preview_end_frame,
+                *rec.state() == RecordingState::Paused,
+            );
             (session_id.to_owned(), window, live.snapshot("listening"), model_status)
         };
         let Some(runtime) = asr_runtime::installed_runtime(&self.app_dir)? else {
@@ -148,18 +157,40 @@ impl AppState {
             return Ok(None);
         }
         let mut live = lock(&self.live);
-        live.skipped_audio |= window.start_frame > live.next_frame;
-        live.next_frame = window.end_frame;
-        live.segments
-            .extend(segments.into_iter().filter_map(|segment| {
+        let parsed: Vec<LiveSegment> = segments
+            .into_iter()
+            .filter_map(|segment| {
                 let text: String = segment.verbatim.trim().chars().take(1000).collect();
                 (!text.is_empty()).then_some(LiveSegment {
                     start_ms: segment.start_ms,
                     text,
                 })
-            }));
-        let excess = live.segments.len().saturating_sub(MAX_SEGMENTS);
-        live.segments.drain(..excess);
+            })
+            .collect();
+        if window.commit {
+            live.skipped_audio |= window.start_frame > live.next_frame;
+            live.next_frame = window.end_frame;
+            live.preview_end_frame = window.end_frame;
+            live.pending = None;
+            live.segments.extend(parsed);
+            let excess = live.segments.len().saturating_sub(MAX_SEGMENTS);
+            live.segments.drain(..excess);
+        } else {
+            live.preview_end_frame = window.end_frame;
+            let combined: String = parsed
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let combined: String = combined.trim().chars().take(1000).collect();
+            live.pending = (!combined.is_empty()).then_some(LiveSegment {
+                start_ms: parsed
+                    .first()
+                    .map(|s| s.start_ms)
+                    .unwrap_or_else(|| frame_to_ms(window.start_frame)),
+                text: combined,
+            });
+        }
         Ok(Some(live.snapshot("listening")))
     }
 
@@ -310,5 +341,13 @@ mod tests {
             text: "来週まで".into(),
         });
         assert_eq!(live.context(), "[02:03] 次の課題\n[02:10] 来週まで");
+        live.pending = Some(LiveSegment {
+            start_ms: 135_000,
+            text: "提出方法は".into(),
+        });
+        assert_eq!(
+            live.context(),
+            "[02:03] 次の課題\n[02:10] 来週まで\n[02:15] 提出方法は"
+        );
     }
 }

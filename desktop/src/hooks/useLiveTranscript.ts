@@ -13,7 +13,7 @@ export function useLiveTranscript(active: boolean) {
     let cancelled = false;
     let timer: number;
     const poll = async () => {
-      let delay = 800;
+      let delay = 350;
       try {
         const update = await desktopApi.pollLiveTranscript();
         if (cancelled) return;

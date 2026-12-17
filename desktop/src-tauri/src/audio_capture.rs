@@ -38,6 +38,16 @@ const CHANNEL_CAPACITY: usize = 512;
 const LEVEL_WINDOW: usize = (TARGET_SAMPLE_RATE as usize * 80) / 1000;
 const LIVE_WINDOW: usize = TARGET_SAMPLE_RATE as usize * 6;
 const LIVE_BUFFER: usize = LIVE_WINDOW * 4;
+/// Minimum buffered audio before emitting an interim (non-committed) live preview (~1.2 s).
+const LIVE_PREVIEW_MIN: usize = (TARGET_SAMPLE_RATE as usize * 12) / 10;
+/// Minimum new audio since the previous preview before re-transcribing the growing window (~0.6 s).
+const LIVE_PREVIEW_STEP: usize = (TARGET_SAMPLE_RATE as usize * 6) / 10;
+/// Minimum buffered audio before committing early on a speech pause (~2.0 s).
+const LIVE_VAD_MIN_COMMIT: usize = TARGET_SAMPLE_RATE as usize * 2;
+/// Trailing silence duration treated as an utterance boundary (~0.45 s).
+const LIVE_VAD_SILENCE: usize = (TARGET_SAMPLE_RATE as usize * 45) / 100;
+/// RMS threshold (i16 scale, ~-44 dBFS) below which trailing audio counts as silence.
+const LIVE_VAD_SILENCE_RMS: f32 = 200.0;
 
 #[derive(Default)]
 struct LiveAudio {
@@ -49,6 +59,9 @@ pub(crate) struct LiveAudioWindow {
     pub start_frame: u64,
     pub end_frame: u64,
     pub samples: Vec<i16>,
+    /// True when the window should advance `next_frame` and be appended to committed segments;
+    /// false for an interim preview of the still-growing utterance.
+    pub commit: bool,
 }
 
 impl LiveAudio {
@@ -60,21 +73,59 @@ impl LiveAudio {
         self.samples.extend(&samples[drop - from_buffer..]);
     }
 
-    fn window(&self, after: u64, paused: bool) -> Option<LiveAudioWindow> {
+    fn trailing_is_silence(&self, offset: usize, count: usize) -> bool {
+        if count < LIVE_VAD_SILENCE {
+            return false;
+        }
+        let tail_start = offset + count - LIVE_VAD_SILENCE;
+        let sum_sq: f64 = self
+            .samples
+            .range(tail_start..offset + count)
+            .map(|&s| {
+                let v = f64::from(s);
+                v * v
+            })
+            .sum();
+        let rms = (sum_sq / LIVE_VAD_SILENCE as f64).sqrt() as f32;
+        rms < LIVE_VAD_SILENCE_RMS
+    }
+
+    fn window(&self, after: u64, last_preview_end: u64, paused: bool) -> Option<LiveAudioWindow> {
         let oldest = self.end_frame - self.samples.len() as u64;
         let start = after.max(oldest);
         let available = self.end_frame.saturating_sub(start) as usize;
-        let minimum = if paused { TARGET_SAMPLE_RATE as usize } else { LIVE_WINDOW };
-        if available < minimum {
+        if available == 0 {
             return None;
         }
-        let count = available.min(LIVE_WINDOW);
         let offset = (start - oldest) as usize;
-        Some(LiveAudioWindow {
-            start_frame: start,
-            end_frame: start + count as u64,
-            samples: self.samples.range(offset..offset + count).copied().collect(),
-        })
+        let count = available.min(LIVE_WINDOW);
+
+        let should_commit = available >= LIVE_WINDOW
+            || (paused && available >= (TARGET_SAMPLE_RATE as usize / 2))
+            || (available >= LIVE_VAD_MIN_COMMIT && self.trailing_is_silence(offset, count));
+
+        if should_commit {
+            return Some(LiveAudioWindow {
+                start_frame: start,
+                end_frame: start + count as u64,
+                samples: self.samples.range(offset..offset + count).copied().collect(),
+                commit: true,
+            });
+        }
+
+        // Emit an interim preview so speech appears within ~1.2 s instead of waiting for a full 6 s window.
+        let preview_end = start + count as u64;
+        let new_since_preview = preview_end.saturating_sub(last_preview_end.max(start)) as usize;
+        if available >= LIVE_PREVIEW_MIN && new_since_preview >= LIVE_PREVIEW_STEP {
+            return Some(LiveAudioWindow {
+                start_frame: start,
+                end_frame: preview_end,
+                samples: self.samples.range(offset..offset + count).copied().collect(),
+                commit: false,
+            });
+        }
+
+        None
     }
 }
 
@@ -464,8 +515,13 @@ pub struct CaptureHandle {
 }
 
 impl CaptureHandle {
-    pub(crate) fn live_window(&self, after: u64, paused: bool) -> Option<LiveAudioWindow> {
-        self.shared.live.lock().ok()?.window(after, paused)
+    pub(crate) fn live_window(
+        &self,
+        after: u64,
+        last_preview_end: u64,
+        paused: bool,
+    ) -> Option<LiveAudioWindow> {
+        self.shared.live.lock().ok()?.window(after, last_preview_end, paused)
     }
 
     pub fn start(source: CaptureSource, sink: ChunkSink) -> Result<Self, String> {
@@ -830,20 +886,50 @@ mod tests {
     #[test]
     fn live_audio_windows_keep_recording_offsets_and_bound_the_backlog() {
         let mut live = LiveAudio::default();
-        live.push(&vec![200; LIVE_WINDOW - 1]);
-        assert!(live.window(0, false).is_none());
-        assert_eq!(live.window(0, true).unwrap().samples.len(), LIVE_WINDOW - 1);
+        // Below preview minimum: nothing emitted yet.
+        live.push(&vec![500; LIVE_PREVIEW_MIN - 1]);
+        assert!(live.window(0, 0, false).is_none());
+
+        // Reaching preview minimum emits a non-committed interim preview.
+        live.push(&[500]);
+        let preview = live.window(0, 0, false).unwrap();
+        assert!(!preview.commit);
+        assert_eq!((preview.start_frame, preview.end_frame), (0, LIVE_PREVIEW_MIN as u64));
+        // Re-polling immediately without enough new audio does not re-emit.
+        assert!(live.window(0, preview.end_frame, false).is_none());
+
+        // Pausing commits whatever is buffered.
+        let paused_win = live.window(0, preview.end_frame, true).unwrap();
+        assert!(paused_win.commit);
+        assert_eq!(paused_win.samples.len(), LIVE_PREVIEW_MIN);
+
+        // Filling up to LIVE_WINDOW emits a committed window.
+        let remaining = LIVE_WINDOW - LIVE_PREVIEW_MIN;
+        live.push(&vec![500; remaining - 1]);
         live.push(&[400]);
-        let window = live.window(0, false).unwrap();
+        let window = live.window(0, preview.end_frame, false).unwrap();
+        assert!(window.commit);
         assert_eq!((window.start_frame, window.end_frame), (0, LIVE_WINDOW as u64));
         assert_eq!(window.samples[LIVE_WINDOW - 1], 400);
-        assert!(live.window(window.end_frame, false).is_none());
+        assert!(live.window(window.end_frame, window.end_frame, false).is_none());
 
-        live.push(&vec![300; LIVE_BUFFER + 500]);
+        // Backlog is bounded to LIVE_BUFFER.
+        live.push(&vec![500; LIVE_BUFFER + 500]);
         assert_eq!(live.samples.len(), LIVE_BUFFER);
-        let window = live.window(0, false).unwrap();
+        let window = live.window(0, 0, false).unwrap();
+        assert!(window.commit);
         assert_eq!(window.start_frame, (LIVE_WINDOW + 500) as u64);
-        assert!(window.samples.iter().all(|&sample| sample == 300));
+        assert!(window.samples.iter().all(|&sample| sample == 500));
+    }
+
+    #[test]
+    fn live_audio_commits_early_on_trailing_silence() {
+        let mut live = LiveAudio::default();
+        // 1.6 s of speech + 0.5 s of silence = 2.1 s (>= LIVE_VAD_MIN_COMMIT)
+        live.push(&vec![2000; TARGET_SAMPLE_RATE as usize * 16 / 10]);
+        live.push(&vec![0; TARGET_SAMPLE_RATE as usize * 5 / 10]);
+        let win = live.window(0, 0, false).unwrap();
+        assert!(win.commit, "trailing silence after >=2 s should commit early");
     }
 
     fn collecting_sink() -> (ChunkSink, Arc<Mutex<Vec<PcmChunk>>>) {

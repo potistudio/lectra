@@ -27,6 +27,8 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
   const [answerError, setAnswerError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const segments = snapshot?.segments ?? [];
+  const pending = snapshot?.pending ?? null;
+  const hasAnyText = segments.length > 0 || pending !== null;
   const downloading = startingDownload || model?.state === "downloading" || model?.state === "verifying";
   const status = !isTauriRuntime() ? live.desktopOnly : paused && snapshot?.status === "listening"
     ? live.paused : live[snapshot?.status ?? "listening"];
@@ -34,7 +36,7 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
   const ask = async (event: React.FormEvent) => {
     event.preventDefault();
     const text = question.trim();
-    if (!snapshot || !segments.length || !text || asking) return;
+    if (!snapshot || !hasAnyText || !text || asking) return;
     setAsking(true);
     setAnswerError(null);
     setAnswer(null);
@@ -76,7 +78,7 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
             aria-label={live.downloadModel} />}
         </div>
       )}
-      {segments.length > 0 && (
+      {hasAnyText && (
         <ol className="card-subtle stack-xs live-transcript-lines">
           {segments.slice(-8).map((segment, index) => (
             <li className="live-transcript-line" key={`${segment.start_ms}-${index}`}>
@@ -84,6 +86,12 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
               <span>{segment.text}</span>
             </li>
           ))}
+          {pending && (
+            <li className="live-transcript-line is-pending" key={`pending-${pending.start_ms}`}>
+              <span className="muted mono tabular-nums">{formatMsShort(pending.start_ms)}</span>
+              <span>{pending.text}</span>
+            </li>
+          )}
         </ol>
       )}
       {isTauriRuntime() && (
@@ -91,7 +99,7 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
           <form className="live-question-form" onSubmit={(event) => void ask(event)}>
             <TextField fullWidth value={question} onChange={(event) => setQuestion(event.target.value)}
               maxLength={1000} placeholder={live.questionPlaceholder} aria-label={live.questionPlaceholder} />
-            <Button styleType="filled" size="medium" type="submit" disabled={!segments.length || !question.trim() || asking}
+            <Button styleType="filled" size="medium" type="submit" disabled={!hasAnyText || !question.trim() || asking}
               leftIcon={<SymIcon name="chat-circle" size="sm" />}>
               {asking ? live.asking : live.ask}
             </Button>

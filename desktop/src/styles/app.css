@@ -1451,6 +1451,10 @@
     gap: var(--spacing-sd-system-dimension-spacing-small);
   }
 
+  .live-transcript-line.is-pending > span:last-child {
+    color: var(--colors-sd-system-color-component-on-surface-variant);
+  }
+
   .live-transcript-line > span:last-child,
   .live-answer {
     overflow-wrap: anywhere;
