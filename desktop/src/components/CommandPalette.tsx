@@ -13,6 +13,7 @@ interface CommandPaletteProps {
   locale: Locale;
   sessions: SessionMetadata[];
   courses: Course[];
+  recordingSessionId?: string | null;
   onClose: () => void;
   onNavigate: (page: CommandNavPage) => void;
   onOpenSession: (sessionId: string, jumpMs?: number) => void;
@@ -25,6 +26,7 @@ type PaletteEntry =
       title: string;
       subtitle: string;
       badge?: string;
+      isRecording?: boolean;
       duration?: string;
       onSelect: () => void;
     }
@@ -49,6 +51,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   locale,
   sessions,
   courses,
+  recordingSessionId = null,
   onClose,
   onNavigate,
   onOpenSession,
@@ -120,14 +123,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     for (const s of matchedSessions) {
       const course = courses.find((c) => c.course_id === s.course_id);
+      const isRecording = recordingSessionId === s.session_id;
       list.push({
         id: `session:${s.session_id}`,
         kind: "session",
         title: s.title,
         subtitle: s.started_at.slice(0, 10),
         badge: course?.name,
+        isRecording,
         duration: formatMsShort(s.duration_ms),
         onSelect: () => {
+          if (isRecording) return;
           onOpenSession(s.session_id);
           onClose();
         },
@@ -172,7 +178,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
 
     return list;
-  }, [courses, hits, onClose, onNavigate, onOpenSession, query, sessions, t.nav]);
+  }, [courses, hits, onClose, onNavigate, onOpenSession, query, recordingSessionId, sessions, t.nav]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -246,25 +252,34 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           ) : (
             entries.map((entry, idx) => {
               const isSelected = idx === activeIndex;
+              const isDisabled = entry.kind === "session" && Boolean(entry.isRecording);
               return (
                 <button
                   key={entry.id}
                   type="button"
                   role="option"
                   aria-selected={isSelected}
-                  className={`palette-item${isSelected ? " active" : ""}`}
-                  onMouseEnter={() => setActiveIndex(idx)}
+                  disabled={isDisabled}
+                  className={`palette-item${isSelected && !isDisabled ? " active" : ""}${isDisabled ? " is-recording-disabled" : ""}`}
+                  onMouseEnter={() => {
+                    if (!isDisabled) setActiveIndex(idx);
+                  }}
                   onClick={entry.onSelect}
                 >
                   {entry.kind === "session" && (
                     <>
-                      <SymIcon name="audio-lines" size="sm" className="sd-icon-primary" />
+                      <SymIcon name="audio-lines" size="sm" className={isDisabled ? "sd-icon-muted" : "sd-icon-primary"} />
                       <div className="palette-item-main">
                         <div className="palette-item-title">
                           <HighlightText text={entry.title} query={query} />
                         </div>
                         <div className="row muted">
                           <span className="mono tabular-nums">{entry.subtitle}</span>
+                          {entry.isRecording && (
+                            <StatusBadge tone="negative" size="small" pulse>
+                              {t.status.recording}
+                            </StatusBadge>
+                          )}
                           {entry.badge && (
                             <StatusBadge tone="primary" size="small">
                               {entry.badge}

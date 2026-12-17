@@ -2056,6 +2056,11 @@
     color: var(--colors-sd-system-color-component-on-surface-variant);
   }
 
+  .palette-item.is-recording-disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
   .library-title-btn {
     border: none;
     background: transparent;

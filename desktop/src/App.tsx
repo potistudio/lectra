@@ -616,6 +616,9 @@ export const App: React.FC = () => {
   };
 
   const handleOpenSession = (sessionId: string, jumpMs = 0) => {
+    if (liveActive && recordingSessionId === sessionId) {
+      return;
+    }
     setSelectedSessionId(sessionId);
     setSeekMs(jumpMs);
     setPage("detail");
@@ -1429,6 +1432,7 @@ export const App: React.FC = () => {
         locale={locale}
         sessions={sessions}
         courses={courses}
+        recordingSessionId={liveActive ? recordingSessionId : null}
         onClose={() => setPaletteOpen(false)}
         onNavigate={(nextPage) => setPage(nextPage)}
         onOpenSession={handleOpenSession}
