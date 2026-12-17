@@ -307,10 +307,10 @@ const LLM_SUMMARY_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 /// it has no `Debug` impl so it cannot end up in a log line.
 #[derive(Clone)]
 pub struct SummaryTarget {
-    /// `local-extractive` | `llamacpp` (built-in) | `ollama` | `openai` | `anthropic` | `gemini` | `openrouter`.
+    /// `local-extractive` | `llamacpp` (built-in) | `openai` | `anthropic` | `gemini` | `openrouter`.
     pub provider: String,
     pub model_id: Option<String>,
-    /// Loopback URL of the local server (`ollama` / `llamacpp`).
+    /// Loopback URL of the local server (`llamacpp`).
     pub base_url: Option<String>,
     pub api_key: Option<String>,
 }
@@ -346,8 +346,7 @@ impl SummaryTarget {
                 o.insert("model_id".into(), json!(m));
             }
             if let Some(u) = &self.base_url {
-                let key = if self.provider == "ollama" { "ollama_url" } else { "base_url" };
-                o.insert(key.into(), json!(u));
+                o.insert("base_url".into(), json!(u));
             }
             if let Some(k) = &self.api_key {
                 o.insert("api_key".into(), json!(k));

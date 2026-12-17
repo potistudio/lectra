@@ -7,15 +7,12 @@ import {
   DEFAULT_CLOUD_MODEL,
   LocalSettingsState,
   ModelItem,
-  OllamaStatus,
   SummaryEngine,
   defaultLlmFor,
   desktopApi,
-  isLlmForEngine,
 } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { useLlmRuntime } from "../hooks/useLlmRuntime";
-import { useOllamaSetup } from "../hooks/useOllamaSetup";
 import { formatDownloadBytes } from "./QuantizationSelector";
 import { SerendieSelect, StatusBadge, SymIcon, SymbolName } from "./SerendieControls";
 
@@ -35,8 +32,8 @@ interface SummaryEngineCardProps {
   onSetupActiveChange?: (active: boolean) => void;
 }
 
-/** Choose the summarizer: the built-in llama.cpp AI, local Ollama, a cloud API (key in the OS
- * secure store), or none. */
+/** Choose the summarizer: the built-in llama.cpp AI, a cloud API (key in the OS secure store),
+ * or none. */
 export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   locale,
   settings,
@@ -51,27 +48,13 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     ? (settings.cloudProvider as CloudProvider)
     : "openai";
 
-  const [ollama, setOllama] = useState<OllamaStatus | null>(null);
-  const [checking, setChecking] = useState(false);
   const [keys, setKeys] = useState<CloudKeyStatus[]>([]);
   const [keyDraft, setKeyDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const setup = useOllamaSetup(() => void checkOllama());
   const runtime = useLlmRuntime();
-  useEffect(() => onSetupActiveChange?.(setup.active), [onSetupActiveChange, setup.active]);
-
-  const checkOllama = useCallback(async () => {
-    setChecking(true);
-    try {
-      setOllama(await desktopApi.getOllamaStatus());
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setChecking(false);
-    }
-  }, []);
+  useEffect(() => onSetupActiveChange?.(runtime.active), [onSetupActiveChange, runtime.active]);
 
   const loadKeys = useCallback(async () => {
     try {
@@ -82,19 +65,17 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   }, []);
 
   useEffect(() => {
-    if (engine === "ollama") void checkOllama();
     if (engine === "cloud") void loadKeys();
-  }, [engine, checkOllama, loadKeys]);
+  }, [engine, loadKeys]);
 
   const choose = (next: SummaryEngine) => {
     setError(null);
     const current = models.find((m) => m.model_id === settings.defaultLlmModel);
-    // Ollama and the built-in AI run different model files: keep the model usable by the engine.
-    const keepModel = next === "cloud" || next === "extractive" || (current && isLlmForEngine(current, next));
+    // Keep a model the built-in AI can run.
     onUpdateSettings(
-      keepModel
+      next !== "builtin" || current?.category === "llm"
         ? { summaryEngine: next }
-        : { summaryEngine: next, defaultLlmModel: defaultLlmFor(next, settings.aiProfile === "local_light") }
+        : { summaryEngine: next, defaultLlmModel: defaultLlmFor(settings.aiProfile === "local_light") }
     );
   };
 
@@ -135,7 +116,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     }
   };
 
-  const llmModels = useMemo(() => models.filter((m) => isLlmForEngine(m, engine)), [models, engine]);
+  const llmModels = useMemo(() => models.filter((m) => m.category === "llm"), [models]);
   const llmOptions = useMemo(
     () => llmModels.map((m) => ({ value: m.model_id, label: m.display_name })),
     [llmModels]
@@ -163,13 +144,6 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
       iconClass: "sd-icon-positive",
     },
     {
-      id: "ollama",
-      title: t.ollamaTitle,
-      desc: t.ollamaDesc,
-      icon: "cpu",
-      iconClass: "sd-icon-positive",
-    },
-    {
       id: "cloud",
       title: t.cloudTitle,
       desc: t.cloudDesc,
@@ -185,11 +159,8 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     },
   ];
 
-  const inOllama = (m: ModelItem) =>
-    ollama?.models.some((name) => name === m.model_id || name === `${m.model_id}:latest`) ?? false;
-  const ready = (m: ModelItem) => m.state === "installed" || inOllama(m);
   const modelState = (m: ModelItem) =>
-    ready(m)
+    m.state === "installed"
       ? t.modelReady
       : m.state === "downloading" || m.state === "verifying"
         ? t.modelDownloading.replace("{pct}", String(Math.round(m.progress)))
@@ -272,88 +243,6 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
           {selectedLlm && t.builtinModelNotes[selectedLlm.model_id] && (
             <div className="muted">{t.builtinModelNotes[selectedLlm.model_id]}</div>
           )}
-        </div>
-      )}
-
-      {engine === "ollama" && (
-        <div className="card-subtle stack-sm">
-          <div className="row-between">
-            <StatusBadge tone={ollama?.reachable ? "positive" : "notice"}>
-              {ollama === null ? "…" : ollama.reachable ? t.ollamaRunning : t.ollamaNotRunning}
-            </StatusBadge>
-            <div className="row">
-              {ollama && !ollama.reachable && setup.status?.supported && !setup.active && (
-                <Button
-                  type="button"
-                  styleType="filled"
-                  size="small"
-                  leftIcon={<SymIcon name="download" size="xs" />}
-                  onClick={() => void setup.start()}
-                >
-                  {setup.status.installed ? t.startOllama : t.installOllama}
-                </Button>
-              )}
-              {ollama &&
-                !ollama.reachable &&
-                (setup.status?.supported === false || setup.status?.state === "failed") && (
-                  <Button
-                    type="button"
-                    styleType="outlined"
-                    size="small"
-                    leftIcon={<SymIcon name="external-link" size="xs" />}
-                    onClick={() => void desktopApi.openHelpLink("ollama_download")}
-                  >
-                    {t.ollamaDownloadPage}
-                  </Button>
-                )}
-              <Button
-                type="button"
-                styleType="outlined"
-                size="small"
-                disabled={checking || setup.active}
-                leftIcon={<SymIcon name="refresh" size="xs" />}
-                onClick={() => void checkOllama()}
-              >
-                {t.recheck}
-              </Button>
-            </div>
-          </div>
-
-          {ollama && !ollama.reachable && setup.status && (
-            <OllamaSetupProgress locale={locale} setup={setup} />
-          )}
-
-          <div className="row-md row-end">
-            <div className="sd-field-flex">
-              <SerendieSelect
-                id="summary-llm-model"
-                label={t.llmModel}
-                items={llmOptions}
-                value={settings.defaultLlmModel}
-                onChange={(val) => onUpdateSettings({ defaultLlmModel: val })}
-              />
-            </div>
-            {selectedLlm && (
-              <div className="row">
-                <StatusBadge tone={ready(selectedLlm) ? "positive" : "notice"} tabular>
-                  {modelState(selectedLlm)}
-                </StatusBadge>
-                {!ready(selectedLlm) &&
-                  selectedLlm.state !== "downloading" &&
-                  selectedLlm.state !== "verifying" && (
-                    <Button
-                      type="button"
-                      styleType="outlined"
-                      size="small"
-                      disabled={!ollama?.reachable}
-                      onClick={() => onDownloadModel(selectedLlm.model_id)}
-                    >
-                      {t.download}
-                    </Button>
-                  )}
-              </div>
-            )}
-          </div>
         </div>
       )}
 
@@ -487,62 +376,5 @@ export const LlmRuntimeProgress: React.FC<{
   if (st.state === "installed") return null;
   return (
     <div className="muted tabular-nums">{t.runtimeHint.replace("{size}", formatDownloadBytes(st.total_bytes))}</div>
-  );
-};
-
-/** Download / install / start progress of Ollama, or the reason it failed. */
-export const OllamaSetupProgress: React.FC<{
-  locale: Locale;
-  setup: ReturnType<typeof useOllamaSetup>;
-}> = ({ locale, setup }) => {
-  const t = getMessages(locale).summaryEngine;
-  const st = setup.status;
-  const err = setup.error ?? (st?.state === "failed" ? st.error : null);
-  if (err) {
-    return (
-      <Banner
-        type="error"
-        title={locale === "ja" ? "セットアップ失敗" : "Setup Failed"}
-        description={t.setupFailed.replace("{error}", err)}
-      />
-    );
-  }
-  if (!st) return null;
-  if (st.state === "downloading") {
-    const pct = st.total_bytes ? Math.floor((st.downloaded_bytes / st.total_bytes) * 100) : 0;
-    return (
-      <div className="stack-xs">
-        <div className="row-between">
-          <span className="muted mono tabular-nums">
-            {t.setupDownloading
-              .replace("{done}", formatDownloadBytes(st.downloaded_bytes))
-              .replace("{total}", formatDownloadBytes(st.total_bytes))}
-          </span>
-          <Button
-            type="button"
-            styleType="outlined"
-            size="small"
-            onClick={() => void setup.cancel()}
-          >
-            {t.cancel}
-          </Button>
-        </div>
-        <ProgressIndicator
-          type="linear"
-          size="small"
-          value={pct}
-          max={100}
-          className="sd-progress-full"
-        />
-      </div>
-    );
-  }
-  if (st.state === "installing") return <div className="muted">{t.setupInstalling}</div>;
-  if (st.state === "starting") return <div className="muted">{t.setupStarting}</div>;
-  if (!st.supported || st.installed) return null;
-  return (
-    <div className="muted tabular-nums">
-      {t.setupHint.replace("{size}", formatDownloadBytes(st.total_bytes))}
-    </div>
   );
 };

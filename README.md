@@ -21,7 +21,7 @@ lectra/
 │   ├── src/                # React + TypeScript UI (7画面, 日英UI, ライト/ダーク)
 │   ├── src-tauri/          # Rustコア (SQLite WAL + FTS5, 録音状態マシン, チャンク保存, ジョブキュー, 同期outbox)
 │   ├── native/             # OS別ネイティブ音声キャプチャ足場 (macOS Core Audio Tap / Windows WASAPI Loopback)
-│   └── worker/             # プロセス分離ローカル推論ワーカー (Cohere Transcribe 2 / Nano / Whisper / Ollama等)
+│   └── worker/             # プロセス分離ローカル推論ワーカー (Cohere Transcribe 2 / Nano / Whisper / llama.cpp等)
 └── server/                 # ホストアプリ / 任意接続サーバー (Linux x86_64 想定)
     ├── api/                # FastAPI REST API v1 (デバイス登録, 同期, 楽観ロック, ジョブキュー, RAG検索)
     ├── mcp/                # 読み取り専用 MCP サーバー (Streamable HTTP, 全8ツール, 権限・監査ログ)

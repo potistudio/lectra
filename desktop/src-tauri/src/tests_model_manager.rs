@@ -199,12 +199,7 @@ fn catalog_lists_all_spec_models_not_installed() {
             "qwen3.5-9b-gguf",
             "qwen3.5-4b-gguf",
             "gemma-4-e4b-gguf",
-            "gemma-4-12b-gguf",
-            "qwen3.5:9b",
-            "qwen3.5:4b",
-            "gemma3:4b",
-            "qwen3-embedding:0.6b",
-            "bge-m3"
+            "gemma-4-12b-gguf"
         ]
     );
     for s in &list {
@@ -236,36 +231,21 @@ fn catalog_lists_all_spec_models_not_installed() {
             assert_eq!(s.expected_sha256.as_ref().map(String::len), Some(64), "{}", s.model_id);
         }
     }
-    // 2026 local Japanese LLM / embedding line-up (all via Ollama, tag == id).
-    let llm = |id: &str, gb_x10: u64, ram: Option<u32>, low: bool| {
+    // 2026 local Japanese LLM line-up, run by the built-in llama.cpp runtime.
+    let llm = |id: &str, bytes: u64, ram: Option<u32>, low: bool| {
         let s = by(id);
         assert_eq!(s.kind, ModelKind::Llm, "{}", id);
-        assert_eq!(s.install_method, InstallMethod::Ollama, "{}", id);
-        assert_eq!(s.ollama_tag.as_deref(), Some(id));
-        assert_eq!(s.approx_bytes, gb_x10 * 100_000_000, "{}", id);
+        assert_eq!(s.install_method, InstallMethod::DirectDownload, "{}", id);
+        assert_eq!(s.approx_bytes, bytes, "{}", id);
         assert_eq!(s.recommended_ram_gb, ram, "{}", id);
         assert_eq!(s.low_memory, low, "{}", id);
     };
-    llm("qwen3.5:9b", 58, Some(16), false);
-    llm("qwen3.5:4b", 27, Some(8), true);
-    llm("gemma3:4b", 33, Some(8), true);
-    assert_eq!(by("qwen3.5:9b").display_name, "Qwen 3.5 9B");
-    assert_eq!(by("qwen3.5:4b").display_name, "Qwen 3.5 4B");
-    assert_eq!(by("gemma3:4b").display_name, "Gemma 3 4B");
-    for (id, bytes) in [("qwen3-embedding:0.6b", 640_000_000), ("bge-m3", 1_200_000_000)] {
-        let s = by(id);
-        assert_eq!(s.kind, ModelKind::Embedding);
-        assert!(s.low_memory);
-        assert_eq!(s.ollama_tag.as_deref(), Some(id));
-        assert_eq!(s.approx_bytes, bytes);
-    }
-    assert_eq!(by("qwen3-embedding:0.6b").display_name, "Qwen3 Embedding 0.6B");
-    assert_eq!(by("bge-m3").display_name, "BGE-M3");
+    llm("qwen3.5-9b-gguf", 5_680_522_464, Some(16), false);
+    llm("qwen3.5-4b-gguf", 2_740_937_888, Some(8), true);
+    llm("gemma-4-e4b-gguf", 4_977_171_584, Some(8), true);
+    llm("gemma-4-12b-gguf", 7_121_861_440, Some(16), false);
     // The settings default LLM is in the catalog.
     assert!(list.iter().any(|s| s.model_id == crate::models::AppSettings::default().llm_model_id));
-    // Windows-safe dir names for ids containing ':'
-    assert!(by("qwen3.5:9b").local_dir.ends_with("qwen3.5_9b"));
-    assert!(by("qwen3-embedding:0.6b").local_dir.ends_with("qwen3-embedding_0.6b"));
     assert!(m.status("nope").is_err());
 }
 
@@ -297,7 +277,7 @@ fn url_policy_rejects_non_https_and_credentials() {
     // Unknown quantization is rejected up front; nothing starts.
     let e = m.start_download(NANO, Some("4bit"), None, None).unwrap_err();
     assert!(e.contains("unknown quantization") && e.contains("q8_0"), "{}", e);
-    assert!(m.start_download("gemma3:4b", Some("8bit"), None, None).is_err());
+    assert!(m.start_download("gemma-4-e4b-gguf", Some("8bit"), None, None).is_err());
     assert_eq!(m.status(NANO).unwrap().state, ModelState::NotInstalled);
 }
 
@@ -511,68 +491,13 @@ fn failed_redownload_keeps_previous_install_and_stale_part_is_cleaned() {
     assert_eq!(files_in(&m.model_dir(NANO)), [NANO_Q8_FILE, "model.json"]);
 }
 
-#[test]
-fn ollama_pull_progress_and_reachability() {
-    let (base, h) = mock_server(|line, body| {
-        if line.starts_with("POST /api/pull") {
-            assert!(body.contains("gemma3:4b"), "{}", body);
-            let lines = concat!(
-                "{\"status\":\"pulling manifest\"}\n",
-                "{\"status\":\"pulling abc\",\"digest\":\"sha256:abc\",\"total\":1000,\"completed\":500}\n",
-                "{\"status\":\"pulling abc\",\"digest\":\"sha256:abc\",\"total\":1000,\"completed\":1000}\n",
-                "{\"status\":\"verifying sha256 digest\"}\n",
-                "{\"status\":\"success\"}\n"
-            );
-            // chunked transfer-encoding, as Ollama streams it
-            let mut r = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/x-ndjson\r\n\r\n".to_vec();
-            for l in lines.split_inclusive('\n') {
-                r.extend_from_slice(format!("{:x}\r\n{}\r\n", l.len(), l).as_bytes());
-            }
-            r.extend_from_slice(b"0\r\n\r\n");
-            r
-        } else if line.starts_with("GET /api/tags") {
-            http_ok(br#"{"models":[{"name":"gemma3:4b"},{"name":"bge-m3:latest"}]}"#)
-        } else {
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
-        }
-    });
-    let dir = tempdir().unwrap();
-    let m = manager(dir.path(), FakeDownloader::new(b""));
-    m.set_ollama_base_url(&base);
-    assert!(m.ollama_reachable(Duration::from_secs(2)));
-    m.start_download("gemma3:4b", None, None, None).unwrap();
-    let st = m.wait("gemma3:4b", WAIT).unwrap();
-    assert_eq!(st.state, ModelState::Installed, "{:?}", st.error);
-    assert_eq!(st.verification, VerificationStatus::DelegatedToRuntime);
-    assert_eq!(st.downloaded_bytes, 1000);
-    assert!(m.model_dir("gemma3:4b").join(MANIFEST_FILE).exists());
-    assert_eq!(m.verify("gemma3:4b").unwrap().state, ModelState::Installed);
-    // bge-m3 pulled outside Lectra is discovered by verify.
-    assert_eq!(m.verify("bge-m3").unwrap().state, ModelState::Installed);
-    // Deleting only removes Lectra's record; user is told how to remove it from Ollama.
-    let del = m.delete("gemma3:4b").unwrap();
-    assert!(del.notice.unwrap().contains("ollama rm"));
-    stop_server(&base, h);
-
-    // Ollama down: clean failure, never panics.
-    let dir = tempdir().unwrap();
-    let m = manager(dir.path(), FakeDownloader::new(b""));
-    m.set_ollama_base_url(&unused_port_base());
-    assert!(!m.ollama_reachable(Duration::from_millis(300)));
-    m.start_download("qwen3.5:9b", None, None, None).unwrap();
-    let st = m.wait("qwen3.5:9b", WAIT).unwrap();
-    assert_eq!(st.state, ModelState::Failed);
-    assert!(st.error.unwrap().contains("Ollama is not reachable"));
-}
-
 // ---------------------------------------------------------------------------------- precheck / onboarding
 
 #[test]
 fn environment_precheck_reports_manual_fallback_and_non_blocking_items() {
     let dir = tempdir().unwrap();
     let state = AppState::new_with_downloader(LocalStore::open(dir.path()).unwrap(), unavailable_worker(), Arc::new(FakeDownloader::new(b"")));
-    state.models.set_ollama_base_url(&unused_port_base());
-    let p = state.environment_precheck(true);
+    let p = state.environment_precheck();
     assert_eq!(p.os, std::env::consts::OS);
     assert_eq!(p.arch, std::env::consts::ARCH);
     assert!(p.models_dir_writable);
@@ -580,12 +505,11 @@ fn environment_precheck_reports_manual_fallback_and_non_blocking_items() {
     assert!(!p.zoom_sdk_available);
     assert!(p.zoom_manual_fallback);
     assert!(!p.worker_available);
-    assert_eq!(p.ollama_reachable, Some(false));
     assert_eq!(p.audio_permission, "unknown");
     assert!(p.installed_models.is_empty());
     assert!(!p.transcription_ready);
     let item = |id: &str| p.items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("missing {}", id)).clone();
-    for id in ["python_worker", "ollama", "zoom_sdk", "asr_model", "audio_permission"] {
+    for id in ["python_worker", "zoom_sdk", "asr_model", "audio_permission"] {
         assert!(!item(id).blocking, "{} must not block recording", id);
     }
     assert!(item("zoom_sdk").detail.contains("manual"));
@@ -593,11 +517,9 @@ fn environment_precheck_reports_manual_fallback_and_non_blocking_items() {
     if p.free_disk_bytes.map(|f| f >= MIN_FREE_FOR_RECORDING).unwrap_or(true) {
         assert!(p.recording_ready);
     }
-    // Skipping Ollama is honored.
-    assert_eq!(state.environment_precheck(false).ollama_reachable, None);
     // SDK readiness is reflected when available.
     state.recorder.lock().unwrap().set_sdk_available(true);
-    let p2 = state.environment_precheck(false);
+    let p2 = state.environment_precheck();
     assert!(p2.zoom_sdk_available && !p2.zoom_manual_fallback);
 }
 
@@ -671,11 +593,9 @@ fn self_test_without_runtime_or_weights_fails_cleanly_and_touches_no_sessions() 
     assert!(state.store.lock().unwrap().list_sessions().unwrap().is_empty());
     assert!(state.run_model_self_test("nope").is_err());
 
-    // LLM self-test with Ollama down: clean failure.
-    state.models.set_ollama_base_url(&unused_port_base());
-    let r = state.run_model_self_test("gemma3:4b").unwrap();
+    // LLM self-test before the model is downloaded: clean failure.
+    let r = state.run_model_self_test("gemma-4-e4b-gguf").unwrap();
     assert!(!r.passed);
-    assert_eq!(r.runtime_available, Some(false));
 }
 
 // ---------------------------------------------------------------------------------- MUST: recording-only
@@ -686,7 +606,6 @@ fn recording_works_offline_when_every_model_download_fails() {
     let mut d = FakeDownloader::new(b"");
     d.fail_open = Some("network unreachable (offline)".into());
     let state = AppState::new_with_downloader(LocalStore::open(dir.path()).unwrap(), unavailable_worker(), Arc::new(d));
-    state.models.set_ollama_base_url(&unused_port_base());
 
     for s in state.list_models() {
         let _ = state.start_model_download(&s.model_id, None, Some("https://example.invalid/w"), None).unwrap();
@@ -695,9 +614,6 @@ fn recording_works_offline_when_every_model_download_fails() {
         let st = state.models.wait(&s.model_id, WAIT).unwrap();
         assert_eq!(st.state, ModelState::Failed, "{}", s.model_id);
     }
-    // Ollama-backed pulls fail too (Ollama down).
-    state.start_model_download("bge-m3", None, None, None).unwrap();
-    assert_eq!(state.models.wait("bge-m3", WAIT).unwrap().state, ModelState::Failed);
     assert!(state.models.installed_ids().is_empty());
 
     // Recording-only mode is fully usable.
@@ -717,7 +633,7 @@ fn recording_works_offline_when_every_model_download_fails() {
     assert_eq!(store.recover_chunks_from_manifest(&session.session_id).unwrap().len(), 3);
     drop(store);
 
-    let p = state.environment_precheck(true);
+    let p = state.environment_precheck();
     assert!(!p.transcription_ready);
     if p.free_disk_bytes.map(|f| f >= MIN_FREE_FOR_RECORDING).unwrap_or(true) {
         assert!(p.recording_ready);
@@ -865,14 +781,13 @@ fn asr_catalog_pins_gguf_files_and_metrics_from_design_doc() {
     assert!(catalog_entry(NANO).unwrap().variant("q4_k").unwrap().source_note.unwrap().contains("CER 0.72%"));
     assert!(catalog_entry("faster-whisper-large-v3").is_none());
 
-    let q9 = catalog_entry("qwen3.5:9b").unwrap();
-    assert_eq!(q9.default_variant().ollama_tag, Some("qwen3.5:9b"));
-    assert_eq!(q9.variant("q8_0").unwrap().ollama_tag, Some("qwen3.5:9b-q8_0"));
-    assert_eq!(q9.variant("q8_0").unwrap().approx_bytes, 10_200_000_000);
+    let q9 = catalog_entry("qwen3.5-9b-gguf").unwrap();
+    assert_eq!(q9.default_variant().primary_file, "Qwen3.5-9B-Q4_K_M.gguf");
+    assert_eq!(q9.variant("q8_0").unwrap().approx_bytes, 9_527_502_048);
     assert_eq!(q9.variant("q8_0").unwrap().wer_percent, None);
-    assert_eq!(catalog_entry("bge-m3").unwrap().quantizations.len(), 1);
-    assert!(catalog_entry("gemma3:4b").unwrap().resolve_variant(Some("q2")).is_err());
-    assert_eq!(catalog_entry("gemma3:4b").unwrap().resolve_variant(Some(" ")).unwrap().id, "q4_K_M");
+    assert!(catalog_entry("qwen3.5:9b").is_none() && catalog_entry("bge-m3").is_none());
+    assert!(catalog_entry("gemma-4-e4b-gguf").unwrap().resolve_variant(Some("q2")).is_err());
+    assert_eq!(catalog_entry("gemma-4-e4b-gguf").unwrap().resolve_variant(Some(" ")).unwrap().id, "q4_k_m");
 
     // The numbers reach the UI through ModelStatus::available_quantizations.
     let dir = tempdir().unwrap();
@@ -1017,39 +932,6 @@ fn hf_endpoint_mock_server_download() {
     assert_eq!(st.state, ModelState::Installed);
     assert_eq!(st.selected_quantization, "q4_k");
     assert!(st.notice.unwrap().contains("HTTP 404"));
-    stop_server(&base, h);
-}
-
-#[test]
-fn ollama_pull_uses_selected_quantization_tag() {
-    let (base, h) = mock_server(|line, body| {
-        if line.starts_with("POST /api/pull") {
-            assert!(body.contains("\"gemma3:4b-q8_0\""), "{}", body);
-            http_ok(b"{\"status\":\"pulling\",\"total\":10,\"completed\":10}\n{\"status\":\"success\"}\n")
-        } else if line.starts_with("GET /api/tags") {
-            http_ok(br#"{"models":[{"name":"gemma3:4b-q8_0"},{"name":"qwen3.5:4b-q8_0"}]}"#)
-        } else {
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
-        }
-    });
-    let dir = tempdir().unwrap();
-    let m = manager(dir.path(), FakeDownloader::new(b""));
-    m.set_ollama_base_url(&base);
-    let started = m.start_download("gemma3:4b", Some("q8_0"), None, None).unwrap();
-    assert_eq!(started.source_url.as_deref(), Some("ollama://gemma3:4b-q8_0"));
-    assert_eq!(started.approx_bytes, 4_900_000_000);
-    let st = m.wait("gemma3:4b", WAIT).unwrap();
-    assert_eq!(st.state, ModelState::Installed, "{:?}", st.error);
-    assert_eq!(st.selected_quantization, "q8_0");
-    assert_eq!(st.ollama_tag.as_deref(), Some("gemma3:4b-q8_0"));
-    let restored = manager(dir.path(), FakeDownloader::new(b"")).status("gemma3:4b").unwrap();
-    assert_eq!((restored.selected_quantization.as_str(), restored.ollama_tag.as_deref()), ("q8_0", Some("gemma3:4b-q8_0")));
-    // A q8_0 pulled outside Lectra is discovered with its variant.
-    let v = m.verify("qwen3.5:4b").unwrap();
-    assert_eq!(v.state, ModelState::Installed);
-    assert_eq!(v.selected_quantization, "q8_0");
-    let del = m.delete("gemma3:4b").unwrap();
-    assert!(del.notice.unwrap().contains("ollama rm gemma3:4b-q8_0"));
     stop_server(&base, h);
 }
 

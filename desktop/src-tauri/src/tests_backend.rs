@@ -723,7 +723,7 @@ fn settings_keep_secrets_out_of_sqlite() {
     assert!(settings::save_app_settings(&store, &bad).is_err());
     bad.theme = "neon".into();
     assert!(settings::save_app_settings(&store, &bad).is_err());
-    settings::set_setting(&store, "ollama_base_url", &serde_json::json!("http://127.0.0.1:11434")).unwrap();
+    settings::set_setting(&store, "llm_base_url", &serde_json::json!("http://127.0.0.1:11434")).unwrap();
 
     drop(store);
     let mut raw = Vec::new();
@@ -1144,7 +1144,7 @@ for line in sys.stdin:
     rid = req["id"]
     for t in ["## 概", "## 概要"]:
         print(json.dumps({"id": rid, "event": "progress", "data": {"stage": "generate", "text": t}}), flush=True)
-    print(json.dumps({"id": rid, "ok": True, "result": {"answer": "ok", "cited": ["C1"], "provider": "ollama", "model_id": "m"}}), flush=True)
+    print(json.dumps({"id": rid, "ok": True, "result": {"answer": "ok", "cited": ["C1"], "provider": "llamacpp", "model_id": "m"}}), flush=True)
 "###;
     let mut w = crate::worker_bridge::WorkerBridge::new(WorkerConfig {
         program: python.into(),
@@ -1156,7 +1156,7 @@ for line in sys.stdin:
     });
     let mut seen: Vec<String> = Vec::new();
     let target = crate::worker_bridge::SummaryTarget {
-        provider: "ollama".into(),
+        provider: "llamacpp".into(),
         model_id: Some("m".into()),
         base_url: Some("http://127.0.0.1:11434".into()),
         api_key: None,

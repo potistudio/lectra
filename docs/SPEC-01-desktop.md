@@ -27,7 +27,7 @@ Zoom講義の参加・退出を検知し、許可された音声を録音、ロ�
 | ネイティブ層 | Rust + Swift/Objective-C（macOS）、Rust/C++（Windows） |
 | 推論 | Pythonワーカーを基本候補。MLX Audio（Mac）、Transformers/CUDA等（Windows）、CPU対応ランタイムは検証後採用 |
 | データ | SQLite（WAL）+ 音声ファイル。日本語全文検索・ローカル埋め込み検索 |
-| LLM | 既定は内蔵 AI：固定版の llama.cpp（`llama-server`）をユーザー操作で取得し、サイズと SHA-256 を検証して導入する（Windows x64 は Vulkan/CPU、macOS Apple Silicon は Metal）。選択した GGUF（Qwen 3.5 9B/4B、Gemma 4 E4B/12B）を初回利用時に読み込み、127.0.0.1 のランダムポートと起動ごとの API キーで非表示の子プロセスとして動かす。10 分使わなければ停止し（文字起こし用に GPU メモリを空ける）、Lectra 終了時にも停止する。Ollama も選択でき、未起動ならインストール済みの `ollama serve` を同様に自動起動する。OpenAI 互換 API 等はアダプタ経由で利用 |
+| LLM | 既定は内蔵 AI：固定版の llama.cpp（`llama-server`）をモデル取得時（モデルだけある場合は初回利用時）に取得し、サイズと SHA-256 を検証して導入する（Windows x64 は Vulkan/CPU、macOS Apple Silicon は Metal）。選択した GGUF（Qwen 3.5 9B/4B、Gemma 4 E4B/12B）を初回利用時に読み込み、127.0.0.1 のランダムポートと起動ごとの API キーで非表示の子プロセスとして動かす。10 分使わなければ停止し（文字起こし用に GPU メモリを空ける）、Lectra 終了時にも停止する。Ollama 連携は v1.2 で廃止し、旧設定は起動時に内蔵 AI へ移行する。OpenAI 互換 API 等はアダプタ経由で利用 |
 | 配布 | macOS署名・公証、Windows署名付きインストーラーを目標。モデルは本体と分離 |
 
 推奨ハードウェアはApple Silicon 16GB以上またはWindows GPU VRAM 8–12GB以上を初期検証対象とする。最低要件ではない。CPU/低メモリ環境ではNano等を提示し、実測で可否を判定する。ASRとLLMを同時にロードしてメモリ不足になる場合は順次実行する。
@@ -101,7 +101,7 @@ UIは録音・推論の各プロセスと分離する。ワーカーのクラッ
 
 ## 5. 要約・検索・AIチャット
 
-- AI Gatewayはプロバイダー独立：ローカル（Ollama、LM Studio、llama.cpp等）とクラウド（OpenAI API、Anthropic API、Gemini API、OpenRouter等）。モデルID、Base URL、認証、タイムアウト、トークン上限、能力を個別設定。
+- AI Gatewayはプロバイダー独立：ローカル（内蔵 llama.cpp）とクラウド（OpenAI API、Anthropic API、Gemini API、OpenRouter等）。モデルID、Base URL、認証、タイムアウト、トークン上限、能力を個別設定。
 - 要約・チャット・情報抽出・埋め込みモデルを別々に指定。埋め込み非対応プロバイダーは選択不可。ChatGPT/Claude等のサブスクをAPI利用権と同一視しない。
 - ローカル要約の初期候補は日本語対応7B〜8B量子化モデル、低メモリ時は小型モデル。具体的モデルは導入時に選択・検証。
 - 長文は発言境界で分割→部分要約→統合。原文セグメントIDを引用させ、最終結果と根拠を照合。課題の期限・試験範囲・固有名詞は不明なら不明、推測しない。

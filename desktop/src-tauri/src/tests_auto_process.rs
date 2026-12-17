@@ -75,7 +75,7 @@ fn fake_asr(state: &AppState, sid: &str) -> Result<TranscribeOutcome, String> {
 #[test]
 fn only_local_summary_engines_run_automatically() {
     assert_eq!(auto_summary_block_reason("extractive"), None);
-    assert_eq!(auto_summary_block_reason("ollama"), None);
+    assert_eq!(auto_summary_block_reason("builtin"), None);
     assert!(auto_summary_block_reason("cloud").is_some());
 }
 
@@ -100,7 +100,7 @@ fn successful_asr_is_followed_by_one_summary_and_reruns_do_not_duplicate() {
     assert_eq!(summary_job.result_ref.as_deref(), Some(summaries[0].summary_id.as_str()));
     assert_eq!(summaries[0].template_id, SUMMARY_TEMPLATE_ID);
     assert_eq!(summaries[0].revision_id, revision_id);
-    // Default engine is Ollama; the worker is unavailable, so the local fallback is saved and
+    // Default engine is the built-in AI with no model installed, so the local fallback is saved and
     // that is stated on the job rather than hidden.
     assert!(summary_job.error.as_deref().unwrap().starts_with("fallback (extractive):"));
     // The unedited ASR revision is untouched.

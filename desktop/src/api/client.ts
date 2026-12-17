@@ -200,7 +200,7 @@ export interface LocalSettingsState {
   aiProfile: AiProfile;
   cloudProvider: string;
   cloudModelId: string;
-  /** Summarizer: local Ollama LLM, a cloud API, or the built-in extractive summary. */
+  /** Summarizer: built-in AI (llama.cpp), a cloud API, or the built-in extractive summary. */
   summaryEngine: SummaryEngine;
   autoRecordZoom: boolean;
   zoomAutoFillTitle: boolean;
@@ -220,17 +220,10 @@ export interface LocalSettingsState {
   rawBackend?: Record<string, unknown>;
 }
 
-export type SummaryEngine = "builtin" | "ollama" | "cloud" | "extractive";
+export type SummaryEngine = "builtin" | "cloud" | "extractive";
 
-/** Default summary LLM per engine: built-in GGUF (llama.cpp) or the Ollama tag. */
-export const defaultLlmFor = (engine: SummaryEngine, light: boolean): string =>
-  engine === "ollama"
-    ? light ? "qwen3.5:4b" : "qwen3.5:9b"
-    : light ? "qwen3.5-4b-gguf" : "qwen3.5-9b-gguf";
-
-/** Models the engine can run: Ollama tags for Ollama, pinned GGUFs for the built-in runtime. */
-export const isLlmForEngine = (m: ModelItem, engine: SummaryEngine): boolean =>
-  m.category === "llm" && (engine === "ollama" ? m.runtime === "Ollama" : m.runtime === "llama.cpp");
+/** Default built-in summary LLM (GGUF run by llama.cpp). */
+export const defaultLlmFor = (light: boolean): string => (light ? "qwen3.5-4b-gguf" : "qwen3.5-9b-gguf");
 export type CloudProvider = "openai" | "anthropic" | "gemini" | "openrouter";
 export const CLOUD_PROVIDERS: CloudProvider[] = ["openai", "anthropic", "gemini", "openrouter"];
 /** Starting model id per provider; the user can type any model the provider offers. */
@@ -240,29 +233,6 @@ export const DEFAULT_CLOUD_MODEL: Record<CloudProvider, string> = {
   gemini: "gemini-2.5-flash",
   openrouter: "openai/gpt-4.1-mini",
 };
-
-export interface OllamaStatus {
-  reachable: boolean;
-  base_url: string;
-  models: string[];
-  error: string | null;
-}
-
-export type OllamaSetupState = "idle" | "downloading" | "installing" | "starting" | "done" | "failed" | "cancelled";
-
-export interface OllamaSetupStatus {
-  state: OllamaSetupState;
-  /** The Ollama app is on disk. */
-  installed: boolean;
-  /** Its local API answers. */
-  running: boolean;
-  /** This OS has an installer Lectra can run. */
-  supported: boolean;
-  version: string;
-  downloaded_bytes: number;
-  total_bytes: number;
-  error: string | null;
-}
 
 export type LlmRuntimeState =
   | "not_installed"
@@ -288,15 +258,12 @@ export interface LlmRuntimeStatus {
 export const isLlmRuntimeActive = (s: LlmRuntimeStatus | null): boolean =>
   !!s && (s.state === "downloading" || s.state === "verifying" || s.state === "extracting");
 
-export const isOllamaSetupActive = (s: OllamaSetupStatus | null): boolean =>
-  !!s && (s.state === "downloading" || s.state === "installing" || s.state === "starting");
-
 export interface CloudKeyStatus {
   provider: CloudProvider;
   configured: boolean;
 }
 
-export type HelpLinkId = "ollama_download" | `${CloudProvider}_keys`;
+export type HelpLinkId = `${CloudProvider}_keys`;
 
 export interface PermissionActionResult {
   status: "granted" | "prompted" | "denied" | "unavailable";
@@ -425,7 +392,7 @@ export interface QuantizationOption {
 export interface ModelItem {
   model_id: string;
   display_name: string;
-  category: "asr" | "llm" | "embedding";
+  category: "asr" | "llm";
   runtime: string;
   recommended_profile: string;
   is_default_recommended: boolean;
@@ -451,7 +418,6 @@ export interface EnvironmentPrecheck {
   audio_permission_ok: boolean;
   zoom_sdk_ready: boolean;
   worker_available: boolean;
-  ollama_reachable: boolean | null;
   recording_ready: boolean;
   transcription_ready: boolean;
 }
@@ -782,90 +748,6 @@ let demoModels: ModelItem[] = [
     ],
     has_default_source: true,
   },
-  {
-    model_id: "qwen3.5:9b",
-    display_name: "Qwen 3.5 9B",
-    category: "llm",
-    runtime: "Ollama",
-    recommended_profile: "RAM 16GB+",
-    is_default_recommended: false,
-    total_bytes: 5_800_000_000,
-    downloaded_bytes: 0,
-    progress: 0,
-    state: "not_installed",
-    selected_quantization: "q4_K_M",
-    available_quantizations: [
-      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 5_800_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
-      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 10_200_000_000, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
-    ],
-    has_default_source: true,
-  },
-  {
-    model_id: "qwen3.5:4b",
-    display_name: "Qwen 3.5 4B",
-    category: "llm",
-    runtime: "Ollama",
-    recommended_profile: "省メモリ / 高速",
-    is_default_recommended: false,
-    total_bytes: 2_700_000_000,
-    downloaded_bytes: 0,
-    progress: 0,
-    state: "not_installed",
-    selected_quantization: "q4_K_M",
-    available_quantizations: [
-      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 2_700_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
-      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_500_000_000, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
-    ],
-    has_default_source: true,
-  },
-  {
-    model_id: "gemma3:4b",
-    display_name: "Gemma 3 4B",
-    category: "llm",
-    runtime: "Ollama",
-    recommended_profile: "省メモリ / 自然な日本語",
-    is_default_recommended: false,
-    total_bytes: 3_300_000_000,
-    downloaded_bytes: 0,
-    progress: 0,
-    state: "not_installed",
-    selected_quantization: "q4_K_M",
-    available_quantizations: [
-      { id: "q4_K_M", label: "Q4_K_M (推奨)", approx_bytes: 3_300_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
-      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_900_000_000, is_default: false, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null },
-    ],
-    has_default_source: true,
-  },
-  {
-    model_id: "qwen3-embedding:0.6b",
-    display_name: "Qwen3 Embedding 0.6B",
-    category: "embedding",
-    runtime: "Ollama",
-    recommended_profile: "全環境推奨",
-    is_default_recommended: true,
-    total_bytes: 640_000_000,
-    downloaded_bytes: 0,
-    progress: 0,
-    state: "not_installed",
-    selected_quantization: "default",
-    available_quantizations: [{ id: "default", label: "標準", approx_bytes: 640_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null }],
-    has_default_source: true,
-  },
-  {
-    model_id: "bge-m3",
-    display_name: "BGE-M3",
-    category: "embedding",
-    runtime: "Ollama",
-    recommended_profile: "",
-    is_default_recommended: false,
-    total_bytes: 1_200_000_000,
-    downloaded_bytes: 0,
-    progress: 0,
-    state: "not_installed",
-    selected_quantization: "default",
-    available_quantizations: [{ id: "default", label: "標準", approx_bytes: 1_200_000_000, is_default: true, peak_memory_bytes: null, wer_percent: null, same_as_reference_percent: null, source_note: null }],
-    has_default_source: true,
-  },
 ];
 
 const activeDownloadTimers = new Map<string, number>();
@@ -879,17 +761,6 @@ let demoLlmRuntime: LlmRuntimeStatus = {
   total_bytes: 38_599_391,
   error: null,
 };
-let demoOllamaSetup: OllamaSetupStatus = {
-  state: "idle",
-  installed: false,
-  running: false,
-  supported: true,
-  version: "demo",
-  downloaded_bytes: 0,
-  total_bytes: 2_027_628_024,
-  error: null,
-};
-
 function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
   return {
     onboardingCompleted: Boolean(raw.onboarding_completed),
@@ -901,7 +772,6 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     summaryEngine:
       raw.summary_engine === "cloud" ||
       raw.summary_engine === "extractive" ||
-      raw.summary_engine === "ollama" ||
       raw.summary_engine === "builtin"
         ? raw.summary_engine
         : raw.ai_profile === "cloud_api"
@@ -1222,11 +1092,6 @@ export const desktopApi = {
     return demoRecordingState;
   },
 
-  async getOllamaStatus(): Promise<OllamaStatus> {
-    if (isTauriRuntime()) return tauriInvoke<OllamaStatus>("get_ollama_status");
-    return { reachable: false, base_url: "http://127.0.0.1:11434", models: [], error: "browser demo" };
-  },
-
   async getLlmRuntimeStatus(): Promise<LlmRuntimeStatus> {
     if (isTauriRuntime()) return tauriInvoke<LlmRuntimeStatus>("get_llm_runtime_status");
     return demoLlmRuntime;
@@ -1242,23 +1107,6 @@ export const desktopApi = {
   async cancelLlmRuntimeInstall(): Promise<LlmRuntimeStatus> {
     if (isTauriRuntime()) return tauriInvoke<LlmRuntimeStatus>("cancel_llm_runtime_install");
     return demoLlmRuntime;
-  },
-
-  async getOllamaSetupStatus(): Promise<OllamaSetupStatus> {
-    if (isTauriRuntime()) return tauriInvoke<OllamaSetupStatus>("get_ollama_setup_status");
-    return demoOllamaSetup;
-  },
-
-  /** Installs Ollama (pinned official installer, hash-checked) when missing, then starts it. */
-  async startOllamaSetup(): Promise<OllamaSetupStatus> {
-    if (isTauriRuntime()) return tauriInvoke<OllamaSetupStatus>("start_ollama_setup");
-    demoOllamaSetup = { ...demoOllamaSetup, state: "done", installed: true, running: true };
-    return demoOllamaSetup;
-  },
-
-  async cancelOllamaSetup(): Promise<OllamaSetupStatus> {
-    if (isTauriRuntime()) return tauriInvoke<OllamaSetupStatus>("cancel_ollama_setup");
-    return demoOllamaSetup;
   },
 
   async listCloudApiKeys(): Promise<CloudKeyStatus[]> {
@@ -1526,7 +1374,7 @@ export const desktopApi = {
 
   /**
    * Ask a question about the recorded lectures (RAG). The question is split into search terms,
-   * relevant utterances are collected and answered by the configured LLM (local Ollama, or the
+   * relevant utterances are collected and answered by the configured LLM (built-in AI, or the
    * cloud API only for sessions that allow it). Without an LLM the passages are returned as an
    * explicit fallback.
    */
@@ -1668,7 +1516,6 @@ export const desktopApi = {
         audio_permission: string;
         zoom_sdk_available: boolean;
         worker_available: boolean;
-        ollama_reachable?: boolean | null;
         recording_ready: boolean;
         transcription_ready: boolean;
       }>("get_environment_precheck");
@@ -1681,7 +1528,6 @@ export const desktopApi = {
         audio_permission_ok: res.audio_permission === "granted",
         zoom_sdk_ready: Boolean(res.zoom_sdk_available),
         worker_available: Boolean(res.worker_available),
-        ollama_reachable: res.ollama_reachable ?? null,
         recording_ready: Boolean(res.recording_ready),
         transcription_ready: Boolean(res.transcription_ready),
       };
@@ -1695,7 +1541,6 @@ export const desktopApi = {
       audio_permission_ok: true,
       zoom_sdk_ready: false,
       worker_available: true,
-      ollama_reachable: null,
       recording_ready: true,
       transcription_ready: false,
     };
@@ -1707,8 +1552,8 @@ export const desktopApi = {
         Array<{
           model_id: string;
           display_name: string;
-          kind: "asr" | "llm" | "embedding";
-          install_method: "direct_download" | "ollama";
+          kind: "asr" | "llm";
+          install_method: "direct_download";
           recommended_ram_gb?: number | null;
           low_memory: boolean;
           approx_bytes: number;
@@ -1728,7 +1573,7 @@ export const desktopApi = {
         model_id: b.model_id,
         display_name: b.display_name,
         category: b.kind,
-        runtime: b.install_method === "ollama" ? "Ollama" : b.kind === "llm" ? "llama.cpp" : "Hugging Face",
+        runtime: b.kind === "llm" ? "llama.cpp" : "Hugging Face",
         recommended_profile: b.low_memory
           ? "省メモリ"
           : b.recommended_ram_gb
@@ -1736,8 +1581,7 @@ export const desktopApi = {
             : "",
         is_default_recommended:
           b.model_id === "cohere-transcribe-2.0" ||
-          b.model_id === "qwen3.5-9b-gguf" ||
-          b.model_id === "qwen3-embedding:0.6b",
+          b.model_id === "qwen3.5-9b-gguf",
         total_bytes: b.total_bytes ?? b.approx_bytes,
         downloaded_bytes: b.downloaded_bytes,
         progress: b.progress,

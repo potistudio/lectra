@@ -11,8 +11,6 @@
 //!   crate: loopback `http://127.0.0.1` / `http://localhost` (tests, local mirrors) uses a tiny
 //!   std-only HTTP/1.0 client, and `https://` goes through the OS-provided `curl` (macOS and
 //!   Windows 10+ ship it). Any other scheme is rejected.
-//! - Ollama-backed models are pulled through the local Ollama API (`/api/pull`); layer digest
-//!   verification is delegated to Ollama.
 //!
 //! MUST (SPEC-01 §1, §4): nothing here is on the recording path. Every failure becomes a model
 //! status value; recording-only mode stays fully usable when models are missing or offline.
@@ -36,7 +34,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 pub const MANIFEST_FILE: &str = "model.json";
-pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434";
 const READ_BUF: usize = 256 * 1024;
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -47,7 +44,6 @@ const GIB: u64 = 1024 * 1024 * 1024;
 pub enum ModelKind {
     Asr,
     Llm,
-    Embedding,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,8 +51,6 @@ pub enum ModelKind {
 pub enum InstallMethod {
     /// A single weights file (GGUF for ASR) fetched over HTTPS into `<models_dir>/<model_dir>/`.
     DirectDownload,
-    /// Pulled into the local Ollama store via `POST /api/pull` (a `source_url` overrides this).
-    Ollama,
 }
 
 /// One downloadable quantization variant of a catalog model.
@@ -64,7 +58,7 @@ pub enum InstallMethod {
 pub struct QuantizationVariant {
     pub id: &'static str,
     pub label: &'static str,
-    /// Download size of this variant (exact for pinned GGUF files, approximate for Ollama).
+    /// Download size of this variant (exact for pinned GGUF files).
     pub approx_bytes: u64,
     /// Approximate peak memory while running (ASR: Metal RSS measured by the publisher).
     pub peak_memory_bytes: Option<u64>,
@@ -79,8 +73,6 @@ pub struct QuantizationVariant {
     /// Weights file verified against `primary_sha256` (the LFS object id pinned per variant).
     pub primary_file: &'static str,
     pub primary_sha256: Option<&'static str>,
-    /// Ollama tag (`Ollama` models).
-    pub ollama_tag: Option<&'static str>,
 }
 
 #[derive(Debug, Clone)]
@@ -154,7 +146,6 @@ const fn gguf(
         repo_id: Some(repo),
         primary_file: file,
         primary_sha256: Some(sha256),
-        ollama_tag: None,
     }
 }
 
@@ -179,23 +170,6 @@ const fn llm_gguf(
         repo_id: Some(repo),
         primary_file: file,
         primary_sha256: Some(sha256),
-        ollama_tag: None,
-    }
-}
-
-const fn ollama(id: &'static str, label: &'static str, approx_bytes: u64, tag: &'static str) -> QuantizationVariant {
-    QuantizationVariant {
-        id,
-        label,
-        approx_bytes,
-        peak_memory_bytes: None,
-        wer_percent: None,
-        same_as_reference_percent: None,
-        source_note: None,
-        repo_id: None,
-        primary_file: "model.gguf",
-        primary_sha256: None,
-        ollama_tag: Some(tag),
     }
 }
 
@@ -310,85 +284,6 @@ pub fn catalog() -> &'static [CatalogEntry] {
             reference_url: Some("https://huggingface.co/google/gemma-4-12b-it"),
             notes: "Higher-quality built-in summarizer (llama.cpp) for long lectures; needs a GPU with 12GB+ VRAM or 16GB+ unified memory. Apache 2.0.",
         },
-        CatalogEntry {
-            model_id: "qwen3.5:9b",
-            display_name: "Qwen 3.5 9B",
-            kind: ModelKind::Llm,
-            family: "qwen3.5",
-            parameters: "9B",
-            recommended_ram_gb: Some(16),
-            low_memory: false,
-            install_method: InstallMethod::Ollama,
-            default_quantization: "q4_K_M",
-            quantizations: &[
-                ollama("q4_K_M", "Q4_K_M (推奨 · 省メモリ)", 5_800 * MB, "qwen3.5:9b"),
-                ollama("q8_0", "Q8_0 (高精度)", 10_200 * MB, "qwen3.5:9b-q8_0"),
-            ],
-            reference_url: Some("https://ollama.com/library/qwen3.5"),
-            notes: "Recommended standard local LLM for Japanese lecture summarization and assignment extraction via Ollama (SPEC-01 §5). Apple Silicon / PC with 16GB RAM.",
-        },
-        CatalogEntry {
-            model_id: "qwen3.5:4b",
-            display_name: "Qwen 3.5 4B",
-            kind: ModelKind::Llm,
-            family: "qwen3.5",
-            parameters: "4B",
-            recommended_ram_gb: Some(8),
-            low_memory: true,
-            install_method: InstallMethod::Ollama,
-            default_quantization: "q4_K_M",
-            quantizations: &[
-                ollama("q4_K_M", "Q4_K_M (推奨 · 省メモリ)", 2_700 * MB, "qwen3.5:4b"),
-                ollama("q8_0", "Q8_0 (高精度)", 4_500 * MB, "qwen3.5:4b-q8_0"),
-            ],
-            reference_url: Some("https://ollama.com/library/qwen3.5"),
-            notes: "Fast lightweight Japanese summarizer via Ollama for low-memory machines (SPEC-01 §5).",
-        },
-        CatalogEntry {
-            model_id: "gemma3:4b",
-            display_name: "Gemma 3 4B",
-            kind: ModelKind::Llm,
-            family: "gemma3",
-            parameters: "4B",
-            recommended_ram_gb: Some(8),
-            low_memory: true,
-            install_method: InstallMethod::Ollama,
-            default_quantization: "q4_K_M",
-            quantizations: &[
-                ollama("q4_K_M", "Q4_K_M (推奨 · 省メモリ)", 3_300 * MB, "gemma3:4b"),
-                ollama("q8_0", "Q8_0 (高精度)", 4_900 * MB, "gemma3:4b-q8_0"),
-            ],
-            reference_url: Some("https://ollama.com/library/gemma3"),
-            notes: "Natural Japanese prose, fast; low-memory alternative via Ollama (SPEC-01 §5).",
-        },
-        CatalogEntry {
-            model_id: "qwen3-embedding:0.6b",
-            display_name: "Qwen3 Embedding 0.6B",
-            kind: ModelKind::Embedding,
-            family: "qwen3-embedding",
-            parameters: "0.6B",
-            recommended_ram_gb: None,
-            low_memory: true,
-            install_method: InstallMethod::Ollama,
-            default_quantization: "default",
-            quantizations: &[ollama("default", "標準", 640 * MB, "qwen3-embedding:0.6b")],
-            reference_url: Some("https://ollama.com/library/qwen3-embedding"),
-            notes: "Lightweight multilingual/Japanese embedding for semantic search via Ollama (SPEC-01 §5). Changing it requires re-indexing.",
-        },
-        CatalogEntry {
-            model_id: "bge-m3",
-            display_name: "BGE-M3",
-            kind: ModelKind::Embedding,
-            family: "bge",
-            parameters: "568M",
-            recommended_ram_gb: None,
-            low_memory: true,
-            install_method: InstallMethod::Ollama,
-            default_quantization: "default",
-            quantizations: &[ollama("default", "標準", 1_200 * MB, "bge-m3")],
-            reference_url: Some("https://ollama.com/library/bge-m3"),
-            notes: "Local multilingual embedding for semantic search via Ollama (SPEC-01 §5). Changing it requires re-indexing.",
-        },
     ];
     CATALOG
 }
@@ -435,8 +330,6 @@ pub enum VerificationStatus {
     Mismatch,
     /// Manifest says installed but the weights file is gone.
     Missing,
-    /// Integrity checked by the runtime (Ollama verifies layer digests).
-    DelegatedToRuntime,
     /// Installed in a format the current runtime no longer uses (e.g. the MLX weights from
     /// before the CrispASR/GGUF switch); a re-download is required.
     Outdated,
@@ -470,7 +363,6 @@ pub struct ModelStatus {
     pub recommended_ram_gb: Option<u32>,
     pub low_memory: bool,
     pub install_method: InstallMethod,
-    pub ollama_tag: Option<String>,
     pub reference_url: Option<String>,
     pub has_default_source: bool,
     pub notes: String,
@@ -516,9 +408,8 @@ impl ModelStatus {
             recommended_ram_gb: entry.recommended_ram_gb,
             low_memory: entry.low_memory,
             install_method: entry.install_method,
-            ollama_tag: variant.ollama_tag.map(Into::into),
             reference_url: entry.reference_url.map(Into::into),
-            has_default_source: variant.repo_id.is_some() || variant.ollama_tag.is_some(),
+            has_default_source: variant.repo_id.is_some(),
             notes: entry.notes.into(),
             selected_quantization: variant.id.into(),
             available_quantizations: entry
@@ -572,7 +463,6 @@ pub struct ModelManifest {
     pub install_method: InstallMethod,
     pub file_name: Option<String>,
     pub source_url: Option<String>,
-    pub ollama_tag: Option<String>,
     pub bytes: u64,
     pub sha256: Option<String>,
     pub expected_sha256: Option<String>,
@@ -685,7 +575,7 @@ pub fn parse_loopback_http(url: &str) -> Option<LoopbackUrl> {
     Some(LoopbackUrl { host: h, port, path: path.to_string() })
 }
 
-/// Only HTTPS, or plain HTTP to loopback (local tests, local mirror, Ollama).
+/// Only HTTPS, or plain HTTP to loopback (local tests, local mirror).
 pub fn validate_source_url(url: &str) -> Result<(), String> {
     let u = url.trim();
     if u.is_empty() {
@@ -1172,7 +1062,6 @@ struct FileJob {
 
 enum Plan {
     Direct { file: FileJob, display: String, repo_id: Option<String> },
-    Ollama { tag: String },
 }
 
 struct Failure {
@@ -1205,7 +1094,6 @@ impl Drop for AbortGuard<'_> {
 pub struct ModelManager {
     models_dir: PathBuf,
     downloader: Arc<dyn ModelDownloader>,
-    ollama_base_url: Mutex<String>,
     /// Space kept free on top of the download size (recording must keep working afterwards).
     disk_reserve_bytes: Mutex<u64>,
     slots: Mutex<HashMap<String, Slot>>,
@@ -1227,9 +1115,6 @@ impl ModelManager {
         Arc::new(Self {
             models_dir,
             downloader,
-            ollama_base_url: Mutex::new(
-                std::env::var("LECTRA_OLLAMA_URL").unwrap_or_else(|_| DEFAULT_OLLAMA_BASE_URL.into()),
-            ),
             disk_reserve_bytes: Mutex::new(512 * 1024 * 1024),
             slots: Mutex::new(slots),
             hf_endpoint: Mutex::new(
@@ -1251,13 +1136,6 @@ impl ModelManager {
         self.models_dir.join(model_dir_name(model_id))
     }
 
-    pub fn set_ollama_base_url(&self, url: &str) {
-        *lock(&self.ollama_base_url) = url.trim_end_matches('/').to_string();
-    }
-
-    pub fn ollama_base_url(&self) -> String {
-        lock(&self.ollama_base_url).clone()
-    }
 
     /// Override the Hugging Face endpoint (https mirror, or loopback for tests).
     pub fn set_hf_endpoint(&self, url: &str) -> Result<(), String> {
@@ -1305,15 +1183,9 @@ impl ModelManager {
             .quantization
             .as_deref()
             .and_then(|q| entry.variant(q))
-            .or_else(|| {
-                manifest.ollama_tag.as_deref().and_then(|t| entry.quantizations.iter().find(|q| q.ollama_tag == Some(t)))
-            })
             .unwrap_or_else(|| entry.default_variant());
         st = ModelStatus::initial_for(entry, variant, models_dir);
         st.repo_id = manifest.repo_id.clone().or(st.repo_id);
-        if manifest.ollama_tag.is_some() {
-            st.ollama_tag = manifest.ollama_tag.clone();
-        }
         st.state = ModelState::Installed;
         st.downloaded_bytes = manifest.bytes;
         st.total_bytes = Some(manifest.bytes);
@@ -1395,14 +1267,13 @@ impl ModelManager {
         if !safe_file_name(variant.primary_file) {
             return Err(format!("catalog file name '{}' is not a plain file name", variant.primary_file));
         }
-        let plan = match (source, entry.install_method, variant.ollama_tag, variant.repo_id) {
-            (Some(url), _, _, _) => Some(Plan::Direct {
+        let plan = match (source, entry.install_method, variant.repo_id) {
+            (Some(url), _, _) => Some(Plan::Direct {
                 display: display_url(&url),
                 file: FileJob { name: variant.primary_file.into(), url },
                 repo_id: None,
             }),
-            (None, InstallMethod::Ollama, Some(tag), _) => Some(Plan::Ollama { tag: tag.into() }),
-            (None, InstallMethod::DirectDownload, _, Some(repo)) => {
+            (None, InstallMethod::DirectDownload, Some(repo)) => {
                 let url = hf_resolve_url(&self.hf_endpoint(), repo, variant.primary_file);
                 Some(Plan::Direct {
                     display: url.clone(),
@@ -1440,13 +1311,9 @@ impl ModelManager {
         }
         slot.status.state = ModelState::Downloading;
         slot.status.expected_sha256 = expected.clone();
-        slot.status.source_url = match &plan {
-            Plan::Direct { display, .. } => Some(display.clone()),
-            Plan::Ollama { tag } => Some(format!("ollama://{}", tag)),
-        };
-        if let Plan::Direct { repo_id, .. } = &plan {
-            slot.status.repo_id = repo_id.clone();
-        }
+        let Plan::Direct { display, repo_id, .. } = &plan;
+        slot.status.source_url = Some(display.clone());
+        slot.status.repo_id = repo_id.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         slot.cancel = cancel.clone();
         let snapshot = slot.status.clone();
@@ -1458,7 +1325,6 @@ impl ModelManager {
                 Plan::Direct { file, display, repo_id } => {
                     me.run_direct(entry, variant, file, display, repo_id.as_deref(), expected.as_deref(), &cancel)
                 }
-                Plan::Ollama { tag } => me.run_ollama(entry, variant, tag, &cancel),
             };
             if let Err(f) = result {
                 me.update(&id, |s| {
@@ -1575,7 +1441,6 @@ impl ModelManager {
             install_method: InstallMethod::DirectDownload,
             file_name: Some(variant.primary_file.into()),
             source_url: Some(display.to_string()),
-            ollama_tag: None,
             bytes,
             sha256: Some(actual.clone()),
             expected_sha256: expected.map(Into::into),
@@ -1691,121 +1556,6 @@ impl ModelManager {
         Ok((hex::encode(hasher.finalize()), written))
     }
 
-    pub(crate) fn ollama_url(&self, path: &str) -> Result<LoopbackUrl, String> {
-        let base = self.ollama_base_url();
-        let mut u = parse_loopback_http(&base)
-            .ok_or_else(|| format!("Ollama URL must be http://127.0.0.1 / localhost (got {})", display_url(&base)))?;
-        u.path = format!("{}{}", u.path.trim_end_matches('/'), path);
-        Ok(u)
-    }
-
-    /// Names of models present in the local Ollama store. `Err` when Ollama is unreachable.
-    pub fn ollama_models(&self, timeout: Duration) -> Result<Vec<String>, String> {
-        let url = self.ollama_url("/api/tags")?;
-        let mut resp = loopback_request("GET", &url, None, timeout, timeout)?;
-        if resp.status != 200 {
-            return Err(format!("Ollama /api/tags returned HTTP {}", resp.status));
-        }
-        let mut body = Vec::new();
-        resp.read_to_end(&mut body).map_err(|e| e.to_string())?;
-        let v: Value = serde_json::from_slice(&body).map_err(|e| format!("Ollama /api/tags: {}", e))?;
-        Ok(v.get("models")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|m| m.get("name").and_then(Value::as_str).map(String::from)).collect())
-            .unwrap_or_default())
-    }
-
-    pub fn ollama_reachable(&self, timeout: Duration) -> bool {
-        self.ollama_models(timeout).is_ok()
-    }
-
-    fn ollama_has(names: &[String], tag: &str) -> bool {
-        names.iter().any(|n| n == tag || (!tag.contains(':') && n == &format!("{}:latest", tag)))
-    }
-
-    fn run_ollama(&self, entry: &CatalogEntry, variant: &QuantizationVariant, tag: &str, cancel: &AtomicBool) -> Result<(), Failure> {
-        let id = entry.model_id;
-        self.check_disk(variant.approx_bytes)?;
-        let url = self.ollama_url("/api/pull").map_err(Failure::failed)?;
-        let body = serde_json::to_vec(&json!({"model": tag, "stream": true})).unwrap_or_default();
-        let resp = loopback_request("POST", &url, Some(&body), Duration::from_secs(3), Duration::from_secs(300))
-            .map_err(|e| Failure::failed(format!("Ollama is not reachable ({}). Install/start Ollama or provide a source_url; recording keeps working.", e)))?;
-        if resp.status != 200 {
-            return Err(Failure::failed(format!("Ollama /api/pull returned HTTP {}", resp.status)));
-        }
-        let mut reader = BufReader::new(resp);
-        let mut line = String::new();
-        let mut success = false;
-        loop {
-            if cancel.load(Ordering::SeqCst) {
-                // Dropping the connection makes Ollama abort the pull.
-                return Err(Failure::cancelled());
-            }
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(e) => return Err(Failure::failed(format!("Ollama pull interrupted: {}", e))),
-            }
-            let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
-            if let Some(err) = v.get("error").and_then(Value::as_str) {
-                return Err(Failure::failed(format!("Ollama: {}", err)));
-            }
-            let total = v.get("total").and_then(Value::as_u64);
-            let completed = v.get("completed").and_then(Value::as_u64);
-            if let (Some(t), Some(c)) = (total, completed) {
-                self.update(id, |s| {
-                    s.total_bytes = Some(t);
-                    s.total_is_estimate = false;
-                    s.downloaded_bytes = c;
-                    s.progress = if t > 0 { (c as f64 / t as f64).min(1.0) } else { 0.0 };
-                });
-            }
-            match v.get("status").and_then(Value::as_str) {
-                Some("success") => {
-                    success = true;
-                    break;
-                }
-                Some(st) if st.starts_with("verifying") => self.update(id, |s| s.state = ModelState::Verifying),
-                _ => {}
-            }
-        }
-        if !success {
-            return Err(Failure::failed("Ollama pull ended without success"));
-        }
-        let dir = self.model_dir(id);
-        fs::create_dir_all(&dir).map_err(|e| Failure::failed(e.to_string()))?;
-        let installed_at = now();
-        let bytes = self.status(id).map(|s| s.downloaded_bytes).unwrap_or(0);
-        let manifest = ModelManifest {
-            schema_version: 1,
-            model_id: id.into(),
-            kind: entry.kind,
-            install_method: InstallMethod::Ollama,
-            file_name: None,
-            source_url: Some(format!("ollama://{}", tag)),
-            ollama_tag: Some(tag.into()),
-            bytes,
-            sha256: None,
-            expected_sha256: None,
-            verification: VerificationStatus::DelegatedToRuntime,
-            installed_at: installed_at.clone(),
-            verified_at: Some(installed_at.clone()),
-            quantization: Some(variant.id.into()),
-            repo_id: None,
-        };
-        write_json_atomic(&dir.join(MANIFEST_FILE), &manifest).map_err(|e| Failure::failed(format!("cannot write manifest: {}", e)))?;
-        self.update(id, |s| {
-            s.state = ModelState::Installed;
-            s.verification = VerificationStatus::DelegatedToRuntime;
-            s.progress = 1.0;
-            s.installed_at = Some(installed_at);
-            s.error = None;
-            s.notice = Some(format!("stored in the local Ollama library as '{}'", tag));
-        });
-        Ok(())
-    }
-
     /// Block until the background job for `model_id` ends (or `timeout` elapses).
     pub fn wait(&self, model_id: &str, timeout: Duration) -> Result<ModelStatus, String> {
         let deadline = Instant::now() + timeout;
@@ -1848,17 +1598,13 @@ impl ModelManager {
         AbortGuard { manager: self, model_id: model_id.to_string() }
     }
 
-    /// Remove local weights and manifest. Ollama-managed weights are left in Ollama (removing
-    /// them affects other apps); the user is told how to remove them there.
+    /// Remove local weights and manifest.
     pub fn delete(&self, model_id: &str) -> Result<ModelStatus, String> {
         let entry = catalog_entry(model_id).ok_or_else(|| format!("unknown model '{}'", model_id))?;
         let before = self.cancel(model_id)?;
         if before.state.is_active() {
             return Err("download is still stopping; try again".into());
         }
-        let manifest: Option<ModelManifest> = fs::read(self.model_dir(model_id).join(MANIFEST_FILE))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok());
         let dir = self.model_dir(model_id);
         if dir.exists() {
             fs::remove_dir_all(&dir).map_err(|e| format!("cannot delete {}: {}", dir.display(), e))?;
@@ -1866,17 +1612,10 @@ impl ModelManager {
         let mut slots = lock(&self.slots);
         let slot = slots.get_mut(model_id).expect("catalog slot");
         slot.status.reset_to_not_installed(entry, &self.models_dir);
-        if let Some(m) = manifest.filter(|m| m.install_method == InstallMethod::Ollama) {
-            let tag = m.ollama_tag.or_else(|| entry.default_variant().ollama_tag.map(String::from));
-            slot.status.notice = Some(format!(
-                "removed from Lectra; the weights remain in Ollama (run `ollama rm {}` to free space)",
-                tag.as_deref().unwrap_or(model_id)
-            ));
-        }
         Ok(slot.status.clone())
     }
 
-    /// Re-hash the installed file against the manifest/expected hash (or ask Ollama).
+    /// Re-hash the installed file against the manifest/expected hash.
     pub fn verify(&self, model_id: &str) -> Result<ModelStatus, String> {
         let entry = catalog_entry(model_id).ok_or_else(|| format!("unknown model '{}'", model_id))?;
         if self.status(model_id)?.state.is_active() {
@@ -1886,54 +1625,12 @@ impl ModelManager {
         let manifest: Option<ModelManifest> =
             fs::read(dir.join(MANIFEST_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
         let Some(mut manifest) = manifest else {
-            // Ollama models may have been pulled outside Lectra.
-            if entry.install_method == InstallMethod::Ollama {
-                if let Ok(names) = self.ollama_models(Duration::from_secs(2)) {
-                    let found = entry
-                        .quantizations
-                        .iter()
-                        .find_map(|q| q.ollama_tag.filter(|t| Self::ollama_has(&names, t)).map(|t| (q, t)));
-                    if let Some((variant, tag)) = found {
-                        self.update(model_id, |s| {
-                            if s.selected_quantization != variant.id {
-                                s.reset_for_variant(entry, variant, &self.models_dir);
-                            }
-                            s.state = ModelState::Installed;
-                            s.verification = VerificationStatus::DelegatedToRuntime;
-                            s.progress = 1.0;
-                            s.error = None;
-                            s.notice = Some(format!("found '{}' in the local Ollama library", tag));
-                        });
-                        return self.status(model_id);
-                    }
-                }
-            }
             self.update(model_id, |s| {
                 s.reset_to_not_installed(entry, &self.models_dir);
                 s.verification = VerificationStatus::Missing;
             });
             return self.status(model_id);
         };
-
-        if manifest.install_method == InstallMethod::Ollama {
-            let tag = manifest.ollama_tag.clone().unwrap_or_default();
-            match self.ollama_models(Duration::from_secs(2)) {
-                Ok(names) if Self::ollama_has(&names, &tag) => self.update(model_id, |s| {
-                    s.state = ModelState::Installed;
-                    s.verification = VerificationStatus::DelegatedToRuntime;
-                    s.error = None;
-                }),
-                Ok(_) => self.update(model_id, |s| {
-                    s.state = ModelState::Failed;
-                    s.verification = VerificationStatus::Missing;
-                    s.error = Some(format!("'{}' is no longer in the Ollama library; re-download", tag));
-                }),
-                Err(e) => self.update(model_id, |s| {
-                    s.notice = Some(format!("Ollama not reachable, could not re-verify: {}", redact(&e)));
-                }),
-            }
-            return self.status(model_id);
-        }
 
         if let Some(reason) = manifest_outdated_reason(entry, &manifest) {
             self.update(model_id, |s| {
@@ -2027,7 +1724,6 @@ pub struct EnvironmentPrecheck {
     pub zoom_sdk_available: bool,
     pub zoom_manual_fallback: bool,
     pub worker_available: bool,
-    pub ollama_reachable: Option<bool>,
     pub installed_models: Vec<String>,
     /// Recording / import / history only need a writable data dir with some free space.
     pub recording_ready: bool,
@@ -2059,7 +1755,6 @@ pub struct PrecheckInputs<'a> {
     pub models: &'a ModelManager,
     pub worker: Result<Value, String>,
     pub zoom_sdk_available: bool,
-    pub check_ollama: bool,
 }
 
 pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck {
@@ -2155,22 +1850,6 @@ pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck 
         },
     });
 
-    let ollama_reachable = inp.check_ollama.then(|| inp.models.ollama_reachable(Duration::from_millis(1500)));
-    items.push(PrecheckItem {
-        id: "ollama".into(),
-        status: match ollama_reachable {
-            None => CheckStatus::Skipped,
-            Some(true) => CheckStatus::Ok,
-            Some(false) => CheckStatus::Warning,
-        },
-        blocking: false,
-        detail: match ollama_reachable {
-            None => "not checked".into(),
-            Some(true) => format!("Ollama reachable at {}", inp.models.ollama_base_url()),
-            Some(false) => "Ollama not reachable (optional): local LLM summaries fall back to the built-in extractive summarizer".into(),
-        },
-    });
-
     let installed = inp.models.installed_ids();
     let asr_installed = inp
         .models
@@ -2215,7 +1894,6 @@ pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck 
         zoom_sdk_available: inp.zoom_sdk_available,
         zoom_manual_fallback: !inp.zoom_sdk_available,
         worker_available,
-        ollama_reachable,
         installed_models: installed,
         recording_ready,
         transcription_ready: recording_ready && asr_runtime_ready && asr_installed,
@@ -2325,7 +2003,6 @@ pub struct SelfTestReport {
 
 /// Exercise the selected model without writing to the session archive.
 pub(crate) fn run_model_self_test(
-    models: &ModelManager,
     status: &ModelStatus,
     data_dir: &Path,
     engine: &CrispAsrEngine,
@@ -2387,27 +2064,11 @@ pub(crate) fn run_model_self_test(
             }
             report.audio = audio.ok();
         }
-        ModelKind::Llm | ModelKind::Embedding => {
+        ModelKind::Llm => {
             if !weights_installed {
                 report.reasons.push(format!("model is {:?}; install it first", status.state).to_ascii_lowercase());
             }
-            match (status.install_method, status.ollama_tag.as_deref()) {
-                (InstallMethod::Ollama, Some(tag)) => match models.ollama_models(Duration::from_secs(2)) {
-                    Ok(names) => {
-                        report.runtime_available = Some(true);
-                        let has = ModelManager::ollama_has(&names, tag);
-                        if !has {
-                            report.reasons.push(format!("'{}' not found in the local Ollama library", tag));
-                        }
-                        report.passed = has && weights_installed;
-                    }
-                    Err(e) => {
-                        report.runtime_available = Some(false);
-                        report.reasons.push(format!("Ollama not reachable: {}", redact(&e)));
-                    }
-                },
-                _ => report.reasons.push("no local runtime binding to exercise for this model yet".into()),
-            }
+            report.reasons.push("no local runtime binding to exercise for this model yet".into());
         }
     }
 

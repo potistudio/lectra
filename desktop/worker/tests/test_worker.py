@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -227,8 +228,9 @@ def test_summary_records_the_model_that_actually_ran(models_dir: Path) -> None:
         [
             {"id": "s0", "method": "summarize", "params": base},
             # Nothing listens on port 9 on loopback: the LLM failure must surface, not be replaced.
-            {"id": "o", "method": "summarize", "params": {**base, "provider": "ollama", "model_id": "qwen3.5:9b", "ollama_url": "http://127.0.0.1:9"}},
-            {"id": "x", "method": "summarize", "params": {**base, "provider": "ollama", "model_id": "m", "ollama_url": "http://example.com"}},
+            {"id": "o", "method": "summarize", "params": {**base, "provider": "llamacpp", "model_id": "qwen3.5-9b-gguf", "base_url": "http://127.0.0.1:9", "api_key": "k"}},
+            {"id": "x", "method": "summarize", "params": {**base, "provider": "llamacpp", "model_id": "m", "base_url": "http://example.com"}},
+            {"id": "gone", "method": "summarize", "params": {**base, "provider": "ollama", "model_id": "m"}},
             {"id": "c", "method": "summarize", "params": {**base, "provider": "openai", "model_id": "m", "api_key": "sk-secret-value"}},
             {"id": "u", "method": "summarize", "params": {**base, "provider": "evilcorp"}},
         ],
@@ -240,28 +242,40 @@ def test_summary_records_the_model_that_actually_ran(models_dir: Path) -> None:
     assert s0["result"]["provider"] == "local-extractive"
     assert s0["meta"]["adapter"]["fallback"] is False
     assert by_id["o"]["error"]["code"] == "LLM_UNAVAILABLE"
-    assert by_id["x"]["error"]["code"] == "LLM_UNAVAILABLE"
+    assert by_id["x"]["error"]["code"] == "INVALID_PARAMS"
+    assert by_id["gone"]["error"]["code"] == "INVALID_PARAMS"
     assert by_id["c"]["error"]["code"] == "POLICY_DENIED"
     assert "sk-secret-value" not in json.dumps(by_id["c"])
     assert by_id["u"]["error"]["code"] == "INVALID_PARAMS"
 
 
+def _patch_local_adapter(monkeypatch: pytest.MonkeyPatch, **adapter_kw: Any) -> None:
+    """Swap the built-in llama.cpp adapter for one with a fake transport (no network)."""
+    original = worker_module.LlamaCppLLMAdapter
+
+    class FakeLocalAdapter(original):  # type: ignore[misc, valid-type]
+        def __init__(self, model_id: str, base_url: str, api_key: str = "") -> None:
+            super().__init__(model_id, base_url=base_url, api_key=api_key, **adapter_kw)
+
+    monkeypatch.setattr(worker_module, "LlamaCppLLMAdapter", FakeLocalAdapter)
+
+
 def test_custom_summary_passes_prompt_to_the_configured_model(models_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original_adapter = worker_module.OllamaLLMAdapter
     requests = []
 
     def transport(url, headers, body, timeout):
         requests.append(body)
-        return {"message": {"content": "- 規制の事例 [S2]"}}
+        return {"choices": [{"message": {"content": "- 規制の事例 [S2]"}}]}
 
-    monkeypatch.setattr(worker_module, "OllamaLLMAdapter", lambda model, base_url: original_adapter(model, base_url=base_url, transport=transport))
+    _patch_local_adapter(monkeypatch, transport=transport)
     session_id = str(uuid4())
     prompt = "規制に関する発話だけを箇条書きにしてください。"
     params = {
         "session_id": session_id,
         "revision": _revision(session_id),
-        "provider": "ollama",
-        "model_id": "qwen3.5:9b",
+        "provider": "llamacpp",
+        "model_id": "qwen3.5-9b-gguf",
+        "base_url": "http://127.0.0.1:5001",
         "template_id": "custom",
         "custom_prompt": prompt,
     }
@@ -276,22 +290,16 @@ def test_custom_summary_passes_prompt_to_the_configured_model(models_dir: Path, 
 
 
 def test_summarize_streams_progress_events_before_the_response(models_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original_adapter = worker_module.OllamaLLMAdapter
-
     def stream(url, headers, body, timeout, on_json):
-        on_json({"message": {"thinking": "構成を考える"}})
-        on_json({"message": {"content": "## 概要\n- 規制の事例 [S2]"}, "done": True})
+        on_json({"choices": [{"delta": {"reasoning_content": "構成を考える"}}]})
+        on_json({"choices": [{"delta": {"content": "## 概要\n- 規制の事例 [S2]"}, "finish_reason": "stop"}]})
 
-    monkeypatch.setattr(
-        worker_module,
-        "OllamaLLMAdapter",
-        lambda model, base_url: original_adapter(model, base_url=base_url, transport=lambda *a: {}, stream_transport=stream),
-    )
+    _patch_local_adapter(monkeypatch, transport=lambda *a: {}, stream_transport=stream)
     session_id = str(uuid4())
     req = {
         "id": "p1",
         "method": "summarize",
-        "params": {"session_id": session_id, "revision": _revision(session_id), "provider": "ollama", "model_id": "m", "template_id": "講義要約"},
+        "params": {"session_id": session_id, "revision": _revision(session_id), "provider": "llamacpp", "model_id": "m", "base_url": "http://127.0.0.1:5001", "template_id": "講義要約"},
     }
     out = io.StringIO()
     serve_stdio(stdin=io.StringIO(json.dumps(req, ensure_ascii=False) + "\n"), stdout=out)
@@ -304,20 +312,16 @@ def test_summarize_streams_progress_events_before_the_response(models_dir: Path,
 
 
 def test_answer_method_returns_cited_refs_and_requires_an_llm(models_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original_adapter = worker_module.OllamaLLMAdapter
-    monkeypatch.setattr(
-        worker_module,
-        "OllamaLLMAdapter",
-        lambda model, base_url: original_adapter(
-            model, base_url=base_url, transport=lambda *a: {"message": {"content": "- 800字のレポート [C1]"}}
-        ),
+    _patch_local_adapter(
+        monkeypatch, transport=lambda *a: {"choices": [{"message": {"content": "- 800字のレポート [C1]"}}]}
     )
     worker = worker_module.LocalInferenceWorker(models_dir)
     params = {
         "question": "課題は？",
         "passages": [{"ref": "C1", "label": "第1回 · 01:00", "text": "課題は800字のレポート"}],
-        "provider": "ollama",
+        "provider": "llamacpp",
         "model_id": "m",
+        "base_url": "http://127.0.0.1:5001",
     }
     ok = worker.handle_request({"id": "a", "method": "answer", "params": params})
     assert ok["ok"], ok

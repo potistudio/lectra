@@ -1,4 +1,4 @@
-"""LLM summarization through the built-in llama.cpp server, a local Ollama server or a cloud API
+"""LLM summarization through the built-in llama.cpp server or a cloud API
 (SPEC-01 §5).
 
 Both adapters share one prompt format: every transcript segment is shown as ``[S<n>]`` (without
@@ -6,11 +6,11 @@ its timestamp, so the model does not copy times into the prose), the model cites
 and the markers are mapped back to verified ``Citation`` objects plus one compact time reference
 at the end of each line. Markers that do not name a real segment are dropped, never invented.
 
-Local (llama.cpp / Ollama) replies are streamed; ``SummaryRequest.on_progress`` receives the current stage and the
+Local (llama.cpp) replies are streamed; ``SummaryRequest.on_progress`` receives the current stage and the
 text/thinking generated so far, so the desktop can show that generation is alive.
 
 Network rules (README "Default Deny"):
-- The built-in llama.cpp server and Ollama are only ever contacted on a loopback address.
+- The built-in llama.cpp server is only ever contacted on a loopback address.
 - Cloud adapters refuse to run unless the session policy allows cloud AI.
 - API keys are only placed in request headers and are scrubbed from every error message.
 """
@@ -46,13 +46,12 @@ from .schema import Citation, Segment, Summary, TranscriptRevision
 Transport = Callable[[str, dict[str, str], dict, float], dict]
 
 CLOUD_PROVIDERS = ("openai", "anthropic", "gemini", "openrouter")
-DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
 # Characters of transcript sent in one request. Longer lectures are summarized part by part and
 # the partial notes are merged in a final request (the [S<n>] markers stay valid throughout).
-OLLAMA_MAX_CHARS = 12_000
+LOCAL_MAX_CHARS = 12_000
 CLOUD_MAX_CHARS = 60_000
-OLLAMA_TIMEOUT_S = 900.0
+LOCAL_TIMEOUT_S = 900.0
 CLOUD_TIMEOUT_S = 300.0
 
 
@@ -270,7 +269,7 @@ def http_post_ndjson(
     url: str, headers: dict[str, str], body: dict, timeout: float, on_json: Callable[[dict], None]
 ) -> None:
     """POST and feed each JSON object of a streamed reply to ``on_json``: newline-delimited JSON
-    (Ollama) or server-sent events (``data: {...}`` lines, OpenAI-compatible servers)."""
+    or server-sent events (``data: {...}`` lines, OpenAI-compatible servers)."""
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
@@ -455,80 +454,13 @@ def is_loopback_url(url: str) -> bool:
     return parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1")
 
 
-class OllamaLLMAdapter(_ChatSummarizer):
-    provider_name = "ollama"
-    is_cloud = False
-    max_chars = OLLAMA_MAX_CHARS
-
-    def __init__(
-        self,
-        model_id: str,
-        base_url: str = DEFAULT_OLLAMA_URL,
-        transport: Transport = http_post_json,
-        stream_transport: StreamTransport | None = None,
-    ) -> None:
-        if not is_loopback_url(base_url):
-            raise LLMProviderError("Ollama の URL は http://127.0.0.1 か localhost のみ使えます")
-        self.model_id = model_id
-        self.base_url = base_url.rstrip("/")
-        self.transport = transport
-        # Stream by default (live progress); an injected one-shot transport (tests) stays one-shot.
-        self.stream_transport = stream_transport or (http_post_ndjson if transport is http_post_json else None)
-
-    def chat(self, system: str, user: str, on_delta: DeltaSink | None = None) -> str:
-        body = {
-            "model": self.model_id,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "stream": False,
-            "think": False,
-            "options": {"temperature": 0.2, "num_ctx": 16384},
-        }
-        url = f"{self.base_url}/api/chat"
-        try:
-            return self._send(url, body, on_delta)
-        except LLMProviderError as exc:
-            # Models without a thinking mode reject the flag on some Ollama versions.
-            if "think" not in str(exc).lower():
-                raise LLMProviderError(f"Ollama: {exc}") from None
-            body.pop("think")
-            return self._send(url, body, on_delta)
-
-    def _send(self, url: str, body: dict, on_delta: DeltaSink | None) -> str:
-        if on_delta is None or self.stream_transport is None:
-            resp = self.transport(url, {}, dict(body, stream=False), OLLAMA_TIMEOUT_S)
-            if resp.get("error"):
-                raise LLMProviderError(f"Ollama: {resp['error']}")
-            return str((resp.get("message") or {}).get("content") or "")
-        thinking: list[str] = []
-        content: list[str] = []
-        error: list[str] = []
-        last = [0.0]
-
-        def on_json(obj: dict) -> None:
-            if obj.get("error"):
-                error.append(str(obj["error"]))
-                return
-            msg = obj.get("message") or {}
-            thinking.append(str(msg.get("thinking") or ""))
-            content.append(str(msg.get("content") or ""))
-            now = time.monotonic()
-            if obj.get("done") or now - last[0] >= 0.2:
-                last[0] = now
-                on_delta("".join(thinking), "".join(content))
-
-        self.stream_transport(url, {}, dict(body, stream=True), OLLAMA_TIMEOUT_S, on_json)
-        if error:
-            raise LLMProviderError(f"Ollama: {error[0]}")
-        return "".join(content)
-
-
 class LlamaCppLLMAdapter(_ChatSummarizer):
     """The built-in llama.cpp ``llama-server`` started by the desktop (OpenAI-compatible API on a
     loopback port, guarded by a per-start API key)."""
 
     provider_name = "llamacpp"
     is_cloud = False
-    max_chars = OLLAMA_MAX_CHARS
+    max_chars = LOCAL_MAX_CHARS
 
     def __init__(
         self,
@@ -557,7 +489,7 @@ class LlamaCppLLMAdapter(_ChatSummarizer):
         url = f"{self.base_url}/v1/chat/completions"
         try:
             if on_delta is None or self.stream_transport is None:
-                resp = self.transport(url, headers, dict(body, stream=False), OLLAMA_TIMEOUT_S)
+                resp = self.transport(url, headers, dict(body, stream=False), LOCAL_TIMEOUT_S)
                 return str(resp["choices"][0]["message"].get("content") or "")
             return self._stream(url, headers, body, on_delta)
         except LLMProviderError as exc:
@@ -585,7 +517,7 @@ class LlamaCppLLMAdapter(_ChatSummarizer):
                 last[0] = now
                 on_delta("".join(thinking), "".join(content))
 
-        self.stream_transport(url, headers, dict(body, stream=True), OLLAMA_TIMEOUT_S, on_json)
+        self.stream_transport(url, headers, dict(body, stream=True), LOCAL_TIMEOUT_S, on_json)
         if error:
             raise LLMProviderError(error[0])
         return "".join(content)

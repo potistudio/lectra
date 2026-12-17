@@ -325,7 +325,7 @@ pub struct AppSettings {
     pub onboarding_completed: bool,
     /// Absolute directory for model weights; `None` = `<data_dir>/models`. Applied at startup.
     pub models_dir_override: Option<String>,
-    /// Local LLM (catalog id; a built-in GGUF or an Ollama model) used for summaries and assignment extraction.
+    /// Local LLM (catalog id of a built-in GGUF) used for summaries and assignment extraction.
     pub llm_model_id: String,
     /// `local_standard` | `local_light` | `cloud_api` | `recording_only` | `custom`.
     pub ai_profile: String,
@@ -333,7 +333,7 @@ pub struct AppSettings {
     /// secure store, never here.
     pub cloud_provider: Option<String>,
     pub cloud_model_id: Option<String>,
-    /// Summarizer: `builtin` (llama.cpp, default) | `ollama` (local LLM) | `cloud` (`cloud_provider`, per-session permission
+    /// Summarizer: `builtin` (llama.cpp, default) | `cloud` (`cloud_provider`, per-session permission
     /// required) | `extractive` (built-in, no LLM).
     pub summary_engine: String,
     /// Fill the session title from the detected Zoom meeting window title.

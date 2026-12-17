@@ -19,7 +19,6 @@ from .llm_providers import (
     CloudLLMAdapter,
     LLMProviderError,
     LlamaCppLLMAdapter,
-    OllamaLLMAdapter,
     resolve_citations,
 )
 from .exporter import BUILTIN_PRESETS, ExportOptions, ExportResult, render_export
@@ -116,6 +115,5 @@ __all__ = [
     "CloudLLMAdapter",
     "LLMProviderError",
     "LlamaCppLLMAdapter",
-    "OllamaLLMAdapter",
     "resolve_citations",
 ]

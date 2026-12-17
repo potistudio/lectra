@@ -5,7 +5,7 @@ import { Locale, getMessages } from "../i18n";
 import { QuantizationSelector, formatDownloadBytes } from "./QuantizationSelector";
 import { StatusBadge, StatusTone, SymIcon, SymbolName } from "./SerendieControls";
 
-export type ModelCategory = "asr" | "llm" | "embedding";
+export type ModelCategory = "asr" | "llm";
 
 interface ModelDownloaderPanelProps {
   locale: Locale;
@@ -78,18 +78,13 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
         <Tabs
           value={activeCategory}
           onValueChange={(details) => {
-            if (
-              details.value === "asr" ||
-              details.value === "llm" ||
-              details.value === "embedding"
-            ) {
+            if (details.value === "asr" || details.value === "llm") {
               setSelectedCategory(details.value);
             }
           }}
         >
           <TabItem title={t.models.catAsr} value="asr" />
           <TabItem title={t.models.catLlm} value="llm" />
-          <TabItem title={t.models.catEmbedding} value="embedding" />
         </Tabs>
       )}
 

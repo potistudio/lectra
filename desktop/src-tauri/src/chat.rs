@@ -6,7 +6,7 @@
 //! lecture), and every term is searched separately. Hits are ranked by how many terms they match,
 //! given one utterance of context, and passed as numbered passages to the configured LLM:
 //!
-//! - `local`: the Ollama model from settings (loopback only).
+//! - `local`: the built-in model from settings (loopback only).
 //! - `cloud`: only passages from sessions that allow cloud AI are sent (Default Deny); nothing is
 //!   sent when none do.
 //!
@@ -298,7 +298,7 @@ impl AppState {
             }
             self.cloud_target(&settings)
         } else {
-            Ok(self.local_llm_target(&settings))
+            Ok(self.builtin_target(&settings))
         };
 
         if passages.is_empty() {

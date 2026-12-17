@@ -135,9 +135,9 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
 
 pub const AI_PROFILES: &[&str] = &["local_standard", "local_light", "cloud_api", "recording_only", "custom"];
 pub const CLOUD_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "openrouter"];
-pub const SUMMARY_ENGINES: &[&str] = &["builtin", "ollama", "cloud", "extractive"];
+pub const SUMMARY_ENGINES: &[&str] = &["builtin", "cloud", "extractive"];
 
-/// Model ids are short identifiers (Ollama tags, provider model names), never secrets.
+/// Model ids are short identifiers (catalog ids, provider model names), never secrets.
 fn validate_model_id(field: &str, value: Option<&String>, optional: bool) -> StorageResult<()> {
     let Some(v) = value else {
         return Ok(());
@@ -190,9 +190,7 @@ pub fn load_app_settings(store: &LocalStore) -> StorageResult<AppSettings> {
     Ok(serde_json::from_value(merged).unwrap_or_default())
 }
 
-const BUILTIN_LLM_MIGRATION_KEY: &str = "migration_builtin_llm";
-
-/// Built-in GGUF that replaces an Ollama tag when settings move to the built-in engine.
+/// Built-in GGUF that replaces an Ollama tag saved by an older version.
 fn builtin_llm_for(ollama_tag: &str, ai_profile: &str) -> &'static str {
     match ollama_tag {
         "qwen3.5:4b" => "qwen3.5-4b-gguf",
@@ -203,29 +201,27 @@ fn builtin_llm_for(ollama_tag: &str, ai_profile: &str) -> &'static str {
     }
 }
 
-/// One-time move of settings saved by versions where Ollama was the default local summarizer
-/// to the built-in engine. Runs once per data directory; choosing Ollama afterwards is kept.
+/// Move settings saved by versions that supported Ollama to the built-in engine: the `ollama`
+/// summary engine and Ollama model tags are no longer valid. Run at startup before anything
+/// saves settings; a no-op once nothing Ollama-specific is left.
 pub fn migrate_to_builtin_llm(store: &LocalStore) -> StorageResult<bool> {
-    if store.get_setting_raw(BUILTIN_LLM_MIGRATION_KEY)?.is_some() {
+    if store.get_setting_raw(APP_SETTINGS_KEY)?.is_none() {
         return Ok(false);
     }
+    let mut s = load_app_settings(store)?;
     let mut changed = false;
-    if store.get_setting_raw(APP_SETTINGS_KEY)?.is_some() {
-        let mut s = load_app_settings(store)?;
-        if s.summary_engine == "ollama" {
-            s.summary_engine = "builtin".into();
-            changed = true;
-        }
-        // Ollama tags contain ':'; the built-in catalog ids never do.
-        if s.summary_engine == "builtin" && s.llm_model_id.contains(':') {
-            s.llm_model_id = builtin_llm_for(&s.llm_model_id, &s.ai_profile).into();
-            changed = true;
-        }
-        if changed {
-            save_app_settings(store, &s)?;
-        }
+    if s.summary_engine == "ollama" {
+        s.summary_engine = "builtin".into();
+        changed = true;
     }
-    store.set_setting_raw(BUILTIN_LLM_MIGRATION_KEY, &serde_json::json!(true))?;
+    // Ollama tags contain ':'; the built-in catalog ids never do.
+    if s.llm_model_id.contains(':') {
+        s.llm_model_id = builtin_llm_for(&s.llm_model_id, &s.ai_profile).into();
+        changed = true;
+    }
+    if changed {
+        save_app_settings(store, &s)?;
+    }
     Ok(changed)
 }
 
@@ -348,41 +344,42 @@ mod tests {
         assert!(!bad(&|x| x.cloud_model_id = Some("openai/gpt-5.1".into())));
     }
 
+    fn save_raw(store: &LocalStore, settings: &AppSettings) {
+        store.set_setting_raw(APP_SETTINGS_KEY, &serde_json::to_value(settings).unwrap()).unwrap();
+    }
+
     #[test]
-    fn ollama_settings_move_to_the_builtin_engine_once() {
+    fn ollama_settings_move_to_the_builtin_engine() {
         let dir = tempdir().unwrap();
         let store = LocalStore::open(dir.path()).unwrap();
         let mut old = AppSettings::default();
         old.summary_engine = "ollama".into();
         old.llm_model_id = "gemma3:4b".into();
-        save_app_settings(&store, &old).unwrap();
+        save_raw(&store, &old);
+        assert!(save_app_settings(&store, &old).is_err(), "ollama is no longer a valid engine");
 
         assert!(migrate_to_builtin_llm(&store).unwrap());
         let s = load_app_settings(&store).unwrap();
         assert_eq!(s.summary_engine, "builtin");
         assert_eq!(s.llm_model_id, "gemma-4-e4b-gguf");
-
-        // Choosing Ollama again afterwards sticks.
-        save_app_settings(&store, &old).unwrap();
-        assert!(!migrate_to_builtin_llm(&store).unwrap());
-        assert_eq!(load_app_settings(&store).unwrap().summary_engine, "ollama");
+        assert!(!migrate_to_builtin_llm(&store).unwrap(), "nothing left to move");
     }
 
     #[test]
-    fn migration_leaves_other_engines_and_fresh_installs_alone() {
+    fn migration_keeps_other_engines_and_skips_fresh_installs() {
         let dir = tempdir().unwrap();
         let store = LocalStore::open(dir.path()).unwrap();
         assert!(!migrate_to_builtin_llm(&store).unwrap());
         assert!(store.get_setting_raw(APP_SETTINGS_KEY).unwrap().is_none());
 
-        let dir = tempdir().unwrap();
-        let store = LocalStore::open(dir.path()).unwrap();
         let mut cloud = AppSettings::default();
         cloud.summary_engine = "cloud".into();
-        cloud.llm_model_id = "qwen3.5:9b".into();
-        save_app_settings(&store, &cloud).unwrap();
-        assert!(!migrate_to_builtin_llm(&store).unwrap());
-        assert_eq!(load_app_settings(&store).unwrap(), cloud);
+        cloud.ai_profile = "local_light".into();
+        cloud.llm_model_id = "qwen3.5:27b".into();
+        save_raw(&store, &cloud);
+        assert!(migrate_to_builtin_llm(&store).unwrap());
+        let s = load_app_settings(&store).unwrap();
+        assert_eq!(s.summary_engine, "cloud");
+        assert_eq!(s.llm_model_id, "qwen3.5-4b-gguf");
     }
-
 }

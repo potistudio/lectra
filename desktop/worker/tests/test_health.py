@@ -10,7 +10,6 @@ def test_health_reports_model_manifests_and_missing_files(tmp_path: Path) -> Non
     for name, method, file_name in [
         ("embed-weights", "direct_download", "model.bin"),
         ("embed-missing", "direct_download", "model.bin"),
-        ("bge-m3", "ollama", None),
     ]:
         directory = tmp_path / name
         directory.mkdir()
@@ -33,7 +32,6 @@ def test_health_reports_model_manifests_and_missing_files(tmp_path: Path) -> Non
     response = LocalInferenceWorker(models_dir=tmp_path).handle_request({"id": "h", "method": "health"})
     assert response["ok"] is True
     ids = {model["model_id"]: model for model in response["result"]["installed_models"]}
-    assert set(ids) == {"embed-weights", "embed-missing", "bge-m3"}
+    assert set(ids) == {"embed-weights", "embed-missing"}
     assert ids["embed-weights"]["file_present"] is True
     assert ids["embed-missing"]["file_present"] is False
-    assert ids["bge-m3"]["file_present"] is None

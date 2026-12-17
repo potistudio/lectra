@@ -121,7 +121,6 @@ export const App: React.FC = () => {
     audio_permission_ok: false,
     zoom_sdk_ready: false,
     worker_available: false,
-    ollama_reachable: null,
     recording_ready: true,
     transcription_ready: false,
   });
@@ -402,7 +401,7 @@ export const App: React.FC = () => {
     const isNano = asrRuntimeDetection.recommended_model_id === "cohere-transcribe-2.0-nano";
     const nextProfile: LocalSettingsState["aiProfile"] = isNano ? "local_light" : "local_standard";
     const nextAsr = isNano ? "cohere-transcribe-2.0-nano" : "cohere-transcribe-2.0";
-    const nextLlm = defaultLlmFor(settings.summaryEngine, isNano);
+    const nextLlm = defaultLlmFor(isNano);
     if (settings.aiProfile === nextProfile && settings.defaultAsrModel === nextAsr) return;
     const next: LocalSettingsState = {
       ...settings,

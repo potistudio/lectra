@@ -145,7 +145,7 @@ pub fn extractive_summary(revision: &TranscriptRevision, template_id: &str) -> S
             }
         }
         TEMPLATE_REVIEW => (
-            Some("復習問題の作成には AI 要約エンジン（Ollama など）が必要です。代わりに復習の手がかりになる発言を抜粋します。"),
+            Some("復習問題の作成には AI 要約エンジン（内蔵 AI など）が必要です。代わりに復習の手がかりになる発言を抜粋します。"),
             general_picks(revision),
         ),
         _ => (None, general_picks(revision)),

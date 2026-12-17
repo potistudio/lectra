@@ -4,7 +4,7 @@
 //! - Runs on its own thread, so the stop/import commands return immediately.
 //! - Local engines only (Default Deny): transcription is the native CrispASR path
 //!   (`AppState::transcribe_session`), the summary runs only when the summary engine is local
-//!   (`extractive` or `ollama`); a cloud engine is never called automatically.
+//!   (`extractive` or `builtin`); a cloud engine is never called automatically.
 //! - The summary starts only after the ASR job succeeded. Every outcome is visible through the
 //!   persistent jobs (`asr` / `summarize`) and the `session-processing-updated` event.
 //! - Original audio and the unedited ASR revision are never modified (only new rows are added).
@@ -37,7 +37,7 @@ pub struct AutoProcessReport {
 /// Why the configured summary engine may not run automatically (None = it may).
 pub fn auto_summary_block_reason(summary_engine: &str) -> Option<String> {
     match summary_engine {
-        "extractive" | "ollama" | "builtin" => None,
+        "extractive" | "builtin" => None,
         other => Some(format!(
             "自動要約はローカルエンジンのみ実行します（{other} は手動で実行してください） / automatic summary runs only with local engines"
         )),

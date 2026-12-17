@@ -342,7 +342,7 @@ impl RuntimeDetection {
     }
 }
 
-pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
     #[cfg(windows)]
@@ -353,15 +353,15 @@ pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 
-pub(crate) struct ProcessOutput {
-    pub success: bool,
-    pub code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
+struct ProcessOutput {
+    success: bool,
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
 }
 
 /// Run to completion with a timeout (killed on timeout). stdin is closed.
-pub(crate) fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<ProcessOutput, String> {
+fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<ProcessOutput, String> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

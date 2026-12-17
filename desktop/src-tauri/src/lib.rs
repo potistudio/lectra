@@ -11,7 +11,6 @@ pub mod local_summary;
 mod live_recording;
 pub mod model_manager;
 pub mod models;
-pub mod ollama_install;
 pub mod permissions;
 pub mod policy;
 pub mod recorder;
@@ -133,9 +132,6 @@ pub fn run() {
             if let Err(e) = settings::migrate_to_builtin_llm(&store) {
                 eprintln!("[lectra] settings migration skipped: {e}");
             }
-            let wants_ollama = settings::load_app_settings(&store)
-                .map(|s| s.summary_engine == "ollama")
-                .unwrap_or(false);
             let state = AppState::with_app_dir(
                 store,
                 data_dir.clone(),
@@ -145,15 +141,6 @@ pub fn run() {
             // Old copies of moved locations are deleted only now, after the new ones opened.
             let recordings_dir = storage_location::recordings_dir(&data_dir);
             storage_location::run_cleanup(&data_dir, &recordings_dir, state.models.models_dir());
-            // Local summaries chosen: bring Ollama up in the background so it is ready when needed.
-            if wants_ollama {
-                let ollama = std::sync::Arc::clone(&state.ollama_setup);
-                std::thread::Builder::new()
-                    .name("lectra-ollama-start".into())
-                    .spawn(move || {
-                        ollama.ensure_running();
-                    })?;
-            }
             app.manage(state);
             let handle = app.handle().clone();
             std::thread::Builder::new()
@@ -206,10 +193,6 @@ pub fn run() {
             commands::get_llm_runtime_status,
             commands::start_llm_runtime_install,
             commands::cancel_llm_runtime_install,
-            commands::get_ollama_status,
-            commands::get_ollama_setup_status,
-            commands::start_ollama_setup,
-            commands::cancel_ollama_setup,
             commands::open_help_link,
             commands::list_cloud_api_keys,
             commands::set_cloud_api_key,
@@ -252,7 +235,6 @@ pub fn run() {
         Ok(app) => app.run(|handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 handle.state::<AppState>().crispasr.shutdown();
-                handle.state::<AppState>().ollama_setup.shutdown();
                 handle.state::<AppState>().llm.shutdown();
             }
         }),

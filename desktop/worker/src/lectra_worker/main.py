@@ -9,8 +9,7 @@ calls or native-library output can never corrupt a response line.
 
 Summaries record the provider and model that actually ran. ``summarize`` params choose the
 summarizer: ``provider`` = ``local-extractive`` (default) | ``llamacpp`` (built-in server:
-``model_id``, loopback ``base_url``, ``api_key``) | ``ollama`` (``model_id``, loopback
-``ollama_url``) | ``openai`` / ``anthropic`` / ``gemini`` / ``openrouter`` (``model_id``,
+``model_id``, loopback ``base_url``, ``api_key``) | ``openai`` / ``anthropic`` / ``gemini`` / ``openrouter`` (``model_id``,
 ``api_key``; refused unless ``policy.cloud_ai_allowed``). An LLM failure is reported as
 ``LLM_UNAVAILABLE``; the worker never silently substitutes another summarizer.
 
@@ -46,7 +45,6 @@ from lectra_core import (
     LocalHashEmbeddingAdapter,
     PolicyAction,
     LlamaCppLLMAdapter,
-    OllamaLLMAdapter,
     PolicyViolationError,
     SessionPolicy,
     SummaryRequest,
@@ -54,7 +52,6 @@ from lectra_core import (
     assert_policy_allowed,
     validate_citations,
 )
-from lectra_core.llm_providers import DEFAULT_OLLAMA_URL
 
 PROTOCOL_VERSION = "jsonl-v1"
 WORKER_VERSION = "0.3.0"
@@ -128,9 +125,7 @@ class LocalInferenceWorker:
                     "verification": m.get("verification"),
                     "quantization": m.get("quantization"),
                     "dir": d.name,
-                    "file_present": bool(file_name) and (d / str(file_name)).is_file()
-                    if m.get("install_method") != "ollama"
-                    else None,
+                    "file_present": bool(file_name) and (d / str(file_name)).is_file(),
                 }
             )
         return out
@@ -162,8 +157,6 @@ class LocalInferenceWorker:
         model_id = str(params.get("model_id") or "")
         if provider in ("local", LocalExtractiveLLMAdapter.provider_name):
             return self.llm
-        if provider == "ollama":
-            return OllamaLLMAdapter(model_id, base_url=str(params.get("ollama_url") or DEFAULT_OLLAMA_URL))
         if provider == LlamaCppLLMAdapter.provider_name:
             try:
                 return LlamaCppLLMAdapter(

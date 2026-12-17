@@ -48,7 +48,7 @@ lectra/                      pnpm workspace（shared/schema, desktop, server/web
 - **バンドル**: `tauri.conf.json` の `resources` でワーカーと `shared/python` の `lectra_core` を同梱。
   ワーカーや lectra-core のファイル構成を変える場合はここも更新する。
 - **データディレクトリ**: `LECTRA_DATA_DIR` → app_data_dir → `~/.lectra` の順。CWD 相対パスは使わない。
-  上書き用の環境変数: `LECTRA_DATA_DIR`, `LECTRA_WORKER_DIR`, `LECTRA_WORKER_PROGRAM`, `LECTRA_WORKER_ARGS`, `LECTRA_UV`, `LECTRA_MODELS_DIR`, `LECTRA_OLLAMA_URL`。
+  上書き用の環境変数: `LECTRA_DATA_DIR`, `LECTRA_WORKER_DIR`, `LECTRA_WORKER_PROGRAM`, `LECTRA_WORKER_ARGS`, `LECTRA_UV`, `LECTRA_MODELS_DIR`。
 - **i18n**: UI 文字列は `i18n.ts` の `ja` / `en` 両方に追加する（ハードコードしない）。
 - **OS 差分**: macOS/Windows 両対応。OS 固有処理は `#[cfg(target_os = ...)]` で分岐し、もう一方の OS でもビルドが通ること。
 

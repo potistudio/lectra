@@ -63,7 +63,6 @@ pub struct AppState {
     pub models: Arc<ModelManager>,
     /// CrispASR executable install / self-test (DESIGN-crispasr §2). Own lock, like `models`.
     pub asr_runtime: Arc<AsrRuntimeManager>,
-    pub ollama_setup: Arc<crate::ollama_install::OllamaInstaller>,
     /// Built-in LLM runtime (llama.cpp `llama-server`). Own locks.
     pub llm: Arc<crate::llm_runtime::LlmRuntime>,
     pub(crate) crispasr: CrispAsrEngine,
@@ -109,15 +108,6 @@ pub struct SummaryOutcome {
     /// True when the worker/LLM was unavailable and the local extractive fallback was used.
     pub used_fallback: bool,
     pub fallback_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OllamaStatus {
-    pub reachable: bool,
-    pub base_url: String,
-    /// Model tags in the local Ollama store.
-    pub models: Vec<String>,
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -209,13 +199,6 @@ impl AppState {
         }
         let crispasr = CrispAsrEngine::new(&data_dir);
         let models = ModelManager::new(models_dir, downloader.clone());
-        let probe = Arc::clone(&models);
-        let ollama_setup = crate::ollama_install::OllamaInstaller::new(
-            app_dir.join("tmp"),
-            downloader.clone(),
-            Arc::new(move || probe.ollama_reachable(std::time::Duration::from_millis(800))),
-            &models.ollama_base_url(),
-        );
         Self {
             store: Arc::new(Mutex::new(store)),
             recorder: Mutex::new(recorder),
@@ -223,7 +206,6 @@ impl AppState {
             models,
             llm: crate::llm_runtime::LlmRuntime::new(data_dir.clone(), downloader.clone()),
             asr_runtime: AsrRuntimeManager::new(data_dir, downloader),
-            ollama_setup,
             crispasr,
             app_dir,
             capture: Mutex::new(None),
@@ -743,19 +725,8 @@ impl AppState {
                 })?;
                 self.cloud_target(settings)
             }
-            "ollama" => Ok(self.ollama_target(settings)),
             "builtin" => Ok(self.builtin_target(settings)),
             _ => Ok(SummaryTarget::extractive()),
-        }
-    }
-
-    /// The local LLM for chat / live questions: Ollama when it is the chosen engine, otherwise
-    /// the built-in runtime.
-    pub(crate) fn local_llm_target(&self, settings: &AppSettings) -> SummaryTarget {
-        if settings.summary_engine == "ollama" {
-            self.ollama_target(settings)
-        } else {
-            self.builtin_target(settings)
         }
     }
 
@@ -769,7 +740,7 @@ impl AppState {
         }
     }
 
-    /// Make a local target reachable right before it is used: start Ollama, or start the
+    /// Make a local target reachable right before it is used: start the
     /// built-in `llama-server` with the selected GGUF (filling in its URL and key). The lease
     /// keeps the built-in server alive until the request finishes.
     pub(crate) fn prepare_target(
@@ -777,10 +748,6 @@ impl AppState {
         target: SummaryTarget,
     ) -> Result<(SummaryTarget, Option<crate::llm_runtime::LlmLease>), String> {
         match target.provider.as_str() {
-            "ollama" => {
-                self.ollama_setup.ensure_running();
-                Ok((target, None))
-            }
             SummaryTarget::BUILTIN => {
                 let model_id = target.model_id.clone().unwrap_or_default();
                 let status = self.models.status(&model_id)?;
@@ -796,23 +763,6 @@ impl AppState {
                 Ok((target, Some(lease)))
             }
             _ => Ok((target, None)),
-        }
-    }
-
-    /// The configured local Ollama model (loopback only).
-    pub(crate) fn ollama_target(&self, settings: &AppSettings) -> SummaryTarget {
-        let tag = self
-            .models
-            .list()
-            .into_iter()
-            .find(|m| m.model_id == settings.llm_model_id)
-            .and_then(|m| m.ollama_tag)
-            .unwrap_or_else(|| settings.llm_model_id.clone());
-        SummaryTarget {
-            provider: "ollama".into(),
-            model_id: Some(tag),
-            base_url: Some(self.models.ollama_base_url()),
-            api_key: None,
         }
     }
 
@@ -833,7 +783,7 @@ impl AppState {
         Ok(SummaryTarget { provider, model_id: Some(model), base_url: None, api_key: Some(key) })
     }
 
-    /// Summarize the current revision with the engine chosen in settings. When the LLM (Ollama /
+    /// Summarize the current revision with the engine chosen in settings. When the LLM (built-in /
     /// cloud) fails, the built-in extractive summary is saved instead and reported as a fallback,
     /// so offline use never ends with nothing. A session without cloud permission is an error.
     pub fn create_local_summary(&self, session_id: &str, template_id: &str, use_worker: bool) -> Result<SummaryOutcome, String> {
@@ -866,7 +816,7 @@ impl AppState {
         template_id: &str,
     ) -> Result<SummaryOutcome, String> {
         let settings = self.get_app_settings()?;
-        if !matches!(settings.summary_engine.as_str(), "extractive" | "ollama" | "builtin") {
+        if !matches!(settings.summary_engine.as_str(), "extractive" | "builtin") {
             return Err("automatic summary requires a local summary engine".into());
         }
         let (revision, policy) = self.summary_input(session_id, Some(revision_id))?;
@@ -939,17 +889,6 @@ impl AppState {
         store.verify_summary_citations(&summary).map_err(err)?;
         store.save_summary(&summary).map_err(err)?;
         Ok(SummaryOutcome { summary, used_fallback, fallback_reason: if used_fallback { fallback_reason } else { None } })
-    }
-
-    // ------------------------------------------------------------------ summary engines
-
-    pub fn ollama_status(&self) -> OllamaStatus {
-        self.ollama_setup.ensure_running();
-        let base_url = self.models.ollama_base_url();
-        match self.models.ollama_models(std::time::Duration::from_secs(2)) {
-            Ok(models) => OllamaStatus { reachable: true, base_url, models, error: None },
-            Err(e) => OllamaStatus { reachable: false, base_url, models: Vec::new(), error: Some(err(e)) },
-        }
     }
 
     // ------------------------------------------------------------------ export
@@ -1032,7 +971,7 @@ impl AppState {
         self.app_dir.clone()
     }
 
-    pub fn environment_precheck(&self, check_ollama: bool) -> EnvironmentPrecheck {
+    pub fn environment_precheck(&self) -> EnvironmentPrecheck {
         let zoom_sdk_available = lock(&self.recorder).sdk_available();
         let data_dir = self.data_dir();
         let worker = {
@@ -1044,7 +983,6 @@ impl AppState {
             models: &self.models,
             worker,
             zoom_sdk_available,
-            check_ollama,
         })
     }
 
@@ -1053,7 +991,7 @@ impl AppState {
     }
 
     /// `quantization` = variant id from `ModelStatus::available_quantizations` (`None` = catalog
-    /// default). Without `source_url` the pinned Hugging Face / Ollama source is used.
+    /// default). Without `source_url` the pinned Hugging Face source is used.
     pub fn start_model_download(
         &self,
         model_id: &str,
@@ -1090,7 +1028,7 @@ impl AppState {
     /// Short synthetic-audio self-test in `<data_dir>/tmp`; never creates or modifies sessions.
     pub fn run_model_self_test(&self, model_id: &str) -> Result<SelfTestReport, String> {
         let status = self.models.status(model_id)?;
-        let mut report = model_manager::run_model_self_test(&self.models, &status, &self.data_dir(), &self.crispasr);
+        let mut report = model_manager::run_model_self_test(&status, &self.data_dir(), &self.crispasr);
         // Built-in LLM: load the GGUF in llama.cpp and generate a few tokens.
         if status.kind == model_manager::ModelKind::Llm
             && status.install_method == model_manager::InstallMethod::DirectDownload
@@ -1490,7 +1428,6 @@ pub async fn create_local_summary(
 /// be used to open arbitrary URLs.
 pub(crate) fn help_link_url(id: &str) -> Option<&'static str> {
     Some(match id {
-        "ollama_download" => "https://ollama.com/download",
         "openai_keys" => "https://platform.openai.com/api-keys",
         "anthropic_keys" => "https://console.anthropic.com/settings/keys",
         "gemini_keys" => "https://aistudio.google.com/apikey",
@@ -1513,22 +1450,6 @@ pub fn open_help_link(id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn get_ollama_setup_status(app: AppHandle) -> Result<crate::ollama_install::OllamaSetupStatus, String> {
-    blocking(app, |s| Ok(s.ollama_setup.status())).await
-}
-
-/// Download, verify and run the pinned Ollama installer when Ollama is missing, then start it.
-#[tauri::command]
-pub async fn start_ollama_setup(app: AppHandle) -> Result<crate::ollama_install::OllamaSetupStatus, String> {
-    blocking(app, |s| s.ollama_setup.start()).await
-}
-
-#[tauri::command]
-pub async fn cancel_ollama_setup(app: AppHandle) -> Result<crate::ollama_install::OllamaSetupStatus, String> {
-    blocking(app, |s| Ok(s.ollama_setup.cancel())).await
-}
-
-#[tauri::command]
 pub async fn get_llm_runtime_status(app: AppHandle) -> Result<crate::llm_runtime::LlmRuntimeStatus, String> {
     blocking(app, |s| Ok(s.llm.status())).await
 }
@@ -1542,11 +1463,6 @@ pub async fn start_llm_runtime_install(app: AppHandle) -> Result<crate::llm_runt
 #[tauri::command]
 pub async fn cancel_llm_runtime_install(app: AppHandle) -> Result<crate::llm_runtime::LlmRuntimeStatus, String> {
     blocking(app, |s| Ok(s.llm.cancel())).await
-}
-
-#[tauri::command]
-pub async fn get_ollama_status(app: AppHandle) -> Result<OllamaStatus, String> {
-    blocking(app, |s| Ok(s.ollama_status())).await
 }
 
 #[tauri::command]
@@ -1651,7 +1567,7 @@ pub async fn worker_reset(app: AppHandle) -> Result<WorkerStatus, String> {
 
 #[tauri::command]
 pub async fn get_environment_precheck(app: AppHandle) -> Result<EnvironmentPrecheck, String> {
-    blocking(app, |s| Ok(s.environment_precheck(true))).await
+    blocking(app, |s| Ok(s.environment_precheck())).await
 }
 
 #[tauri::command]
