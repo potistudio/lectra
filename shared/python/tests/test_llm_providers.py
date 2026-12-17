@@ -363,3 +363,38 @@ def test_openai_and_anthropic_cloud_streaming():
     s2 = CloudLLMAdapter("anthropic", "claude-sonnet-5-5", "K", transport=FakeTransport([]), stream_transport=anthropic_stream).summarize(req)
     assert "- Claude [00:00]" in s2.markdown
     assert any(e.get("thinking") == "t" for e in events)
+
+
+def test_http_post_ndjson_retries_on_503_before_succeeding(monkeypatch):
+    import io
+    import urllib.error
+
+    attempts = [0]
+    sleeps: list[float] = []
+
+    class Resp:
+        def __enter__(self):
+            return iter([b'data: {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}\n'])
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout):
+        attempts[0] += 1
+        if attempts[0] <= 2:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                503,
+                "Service Unavailable",
+                hdrs={},
+                fp=io.BytesIO(b'{"error":{"message":"high demand"}}'),
+            )
+        return Resp()
+
+    monkeypatch.setattr(llm_providers.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(llm_providers.time, "sleep", sleeps.append)
+    seen: list[dict] = []
+    llm_providers.http_post_ndjson("https://generativelanguage.googleapis.com/x", {}, {}, 10.0, seen.append)
+    assert attempts[0] == 3
+    assert sleeps == [2.0, 5.0]
+    assert len(seen) == 1

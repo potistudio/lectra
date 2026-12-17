@@ -240,67 +240,110 @@ def _scrub(message: str, secret: str | None) -> str:
     return message[:500]
 
 
-def http_post_json(url: str, headers: dict[str, str], body: dict, timeout: float) -> dict:
+_RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RETRY_BACKOFF_S = (2.0, 5.0, 10.0)
+
+
+def _format_http_error(exc: urllib.error.HTTPError) -> str:
+    detail = exc.read().decode("utf-8", "replace")
+    try:
+        parsed = json.loads(detail)
+        err = parsed.get("error")
+        detail = (err.get("message") if isinstance(err, dict) else err) or detail
+    except ValueError:
+        pass
+    return f"HTTP {exc.code}: {str(detail)[:300]}"
+
+
+def _retry_delay(attempt: int, retry_after: str | None = None) -> float:
+    if retry_after:
+        try:
+            return min(max(float(retry_after.strip()), 0.5), 15.0)
+        except ValueError:
+            pass
+    return _RETRY_BACKOFF_S[min(attempt, len(_RETRY_BACKOFF_S) - 1)]
+
+
+def _is_timeout_error(exc: BaseException) -> bool:
+    return isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
+
+
+def _build_post_request(url: str, headers: dict[str, str], body: dict) -> urllib.request.Request:
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
     for k, v in headers.items():
         req.add_header(k, v)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")
+    return req
+
+
+def http_post_json(url: str, headers: dict[str, str], body: dict, timeout: float) -> dict:
+    loopback = is_loopback_url(url)
+    for attempt in range(len(_RETRY_BACKOFF_S) + 1):
+        req = _build_post_request(url, headers, body)
         try:
-            parsed = json.loads(detail)
-            err = parsed.get("error")
-            detail = (err.get("message") if isinstance(err, dict) else err) or detail
-        except ValueError:
-            pass
-        raise LLMProviderError(f"HTTP {exc.code}: {str(detail)[:300]}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        reason = getattr(exc, "reason", exc)
-        raise LLMProviderError(f"接続できません: {reason}") from None
-    except ValueError as exc:
-        raise LLMProviderError(f"応答を読めません: {exc}") from None
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code in _RETRYABLE_HTTP_STATUSES and attempt < len(_RETRY_BACKOFF_S):
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                exc.close()
+                time.sleep(_retry_delay(attempt, retry_after))
+                continue
+            raise LLMProviderError(_format_http_error(exc)) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if not loopback and _is_timeout_error(exc) and attempt < len(_RETRY_BACKOFF_S):
+                time.sleep(_retry_delay(attempt))
+                continue
+            reason = getattr(exc, "reason", exc)
+            raise LLMProviderError(f"接続できません: {reason}") from None
+        except ValueError as exc:
+            raise LLMProviderError(f"応答を読めません: {exc}") from None
+    raise LLMProviderError("接続できません: リトライ上限に達しました")
 
 
 def http_post_ndjson(
     url: str, headers: dict[str, str], body: dict, timeout: float, on_json: Callable[[dict], None]
 ) -> None:
     """POST and feed each JSON object of a streamed reply to ``on_json``: newline-delimited JSON
-    or server-sent events (``data: {...}`` lines, OpenAI-compatible servers)."""
-    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method="POST")
-    req.add_header("Content-Type", "application/json")
-    for k, v in headers.items():
-        req.add_header(k, v)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            for raw in resp:
-                line = raw.decode("utf-8", "replace").strip()
-                if line.startswith("data:"):
-                    line = line[5:].strip()
-                if not line or line == "[DONE]":
-                    continue
-                try:
-                    obj = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(obj, dict):
-                    on_json(obj)
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")
+    or server-sent events (``data: {...}`` lines, OpenAI-compatible servers).
+
+    Retries transient HTTP errors (429/5xx) and pre-stream timeouts with exponential backoff
+    as long as no chunks have been emitted yet.
+    """
+    loopback = is_loopback_url(url)
+    for attempt in range(len(_RETRY_BACKOFF_S) + 1):
+        req = _build_post_request(url, headers, body)
+        received_any = False
         try:
-            parsed = json.loads(detail)
-            err = parsed.get("error")
-            detail = (err.get("message") if isinstance(err, dict) else err) or detail
-        except ValueError:
-            pass
-        raise LLMProviderError(f"HTTP {exc.code}: {str(detail)[:300]}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        reason = getattr(exc, "reason", exc)
-        raise LLMProviderError(f"接続できません: {reason}") from None
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if line.startswith("data:"):
+                        line = line[5:].strip()
+                    if not line or line == "[DONE]":
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(obj, dict):
+                        received_any = True
+                        on_json(obj)
+            return
+        except urllib.error.HTTPError as exc:
+            if not received_any and exc.code in _RETRYABLE_HTTP_STATUSES and attempt < len(_RETRY_BACKOFF_S):
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                exc.close()
+                time.sleep(_retry_delay(attempt, retry_after))
+                continue
+            raise LLMProviderError(_format_http_error(exc)) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if not received_any and not loopback and _is_timeout_error(exc) and attempt < len(_RETRY_BACKOFF_S):
+                time.sleep(_retry_delay(attempt))
+                continue
+            reason = getattr(exc, "reason", exc)
+            raise LLMProviderError(f"接続できません: {reason}") from None
 
 
 PROGRESS_TAIL_CHARS = 4000
