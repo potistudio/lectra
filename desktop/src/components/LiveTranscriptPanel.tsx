@@ -27,8 +27,8 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
   const [answerError, setAnswerError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const segments = snapshot?.segments ?? [];
-  const pending = snapshot?.pending ?? null;
-  const hasAnyText = segments.length > 0 || pending !== null;
+  const active = snapshot?.active ?? null;
+  const hasAnyText = segments.length > 0 || active !== null;
   const downloading = startingDownload || model?.state === "downloading" || model?.state === "verifying";
   const status = !isTauriRuntime() ? live.desktopOnly : paused && snapshot?.status === "listening"
     ? live.paused : live[snapshot?.status ?? "listening"];
@@ -86,10 +86,17 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
               <span>{segment.text}</span>
             </li>
           ))}
-          {pending && (
-            <li className="live-transcript-line is-pending" key={`pending-${pending.start_ms}`}>
-              <span className="muted mono tabular-nums">{formatMsShort(pending.start_ms)}</span>
-              <span>{pending.text}</span>
+          {active && (
+            <li className="live-transcript-line" key={`active-${active.start_ms}`}>
+              <span className="muted mono tabular-nums">{formatMsShort(active.start_ms)}</span>
+              <span>
+                {active.confirmed && (
+                  <span className="live-text-confirmed">{active.confirmed}</span>
+                )}
+                {active.tentative && (
+                  <span className="live-text-tentative">{active.tentative}</span>
+                )}
+              </span>
             </li>
           )}
         </ol>

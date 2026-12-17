@@ -20,10 +20,19 @@ use tauri::AppHandle;
 const MAX_SEGMENTS: usize = 120;
 const MAX_CONTEXT_BYTES: usize = 10_000;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Debug, PartialEq, Eq)]
 struct LiveSegment {
     start_ms: i64,
     text: String,
+}
+
+/// Active in-progress utterance: `confirmed` has stabilized across consecutive inferences
+/// (rendered in primary text color), while `tentative` is still updating live (rendered muted).
+#[derive(Clone, Serialize, Debug, PartialEq, Eq)]
+struct LiveActiveSegment {
+    start_ms: i64,
+    confirmed: String,
+    tentative: String,
 }
 
 #[derive(Default)]
@@ -32,7 +41,10 @@ pub(crate) struct LiveTranscript {
     next_frame: u64,
     preview_end_frame: u64,
     segments: Vec<LiveSegment>,
-    pending: Option<LiveSegment>,
+    active_start_ms: Option<i64>,
+    confirmed_prefix: String,
+    tentative_suffix: String,
+    last_hypothesis: String,
     skipped_audio: bool,
 }
 
@@ -41,26 +53,158 @@ pub(crate) struct LiveSnapshot {
     session_id: String,
     status: &'static str,
     segments: Vec<LiveSegment>,
-    pending: Option<LiveSegment>,
+    active: Option<LiveActiveSegment>,
     skipped_audio: bool,
 }
 
+/// Longest common prefix of two hypotheses, backed up to a word boundary when splitting an
+/// ASCII alphanumeric word mid-token (CJK characters can commit per character).
+fn stable_common_prefix<'a>(prev: &str, curr: &'a str) -> &'a str {
+    let mut lcp = 0;
+    for (a, b) in prev.chars().zip(curr.chars()) {
+        if a != b {
+            break;
+        }
+        lcp += b.len_utf8();
+    }
+    if lcp == 0 {
+        return "";
+    }
+    // Avoid splitting an English/ASCII word in the middle when more characters follow.
+    let ends_mid_ascii_word = curr[..lcp]
+        .chars()
+        .last()
+        .is_some_and(|c| c.is_ascii_alphanumeric())
+        && curr[lcp..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+    if ends_mid_ascii_word {
+        let mut cut = lcp;
+        for (idx, ch) in curr[..lcp].char_indices().rev() {
+            if !ch.is_ascii_alphanumeric() {
+                cut = idx + ch.len_utf8();
+                break;
+            }
+            cut = 0;
+        }
+        lcp = cut;
+    }
+    &curr[..lcp]
+}
+
 impl LiveTranscript {
+    fn active_segment(&self) -> Option<LiveActiveSegment> {
+        if self.confirmed_prefix.is_empty() && self.tentative_suffix.is_empty() {
+            return None;
+        }
+        Some(LiveActiveSegment {
+            start_ms: self.active_start_ms.unwrap_or(0),
+            confirmed: self.confirmed_prefix.clone(),
+            tentative: self.tentative_suffix.clone(),
+        })
+    }
+
     fn snapshot(&self, status: &'static str) -> LiveSnapshot {
         LiveSnapshot {
             session_id: self.session_id.clone(),
             status,
             segments: self.segments.clone(),
-            pending: self.pending.clone(),
+            active: self.active_segment(),
             skipped_audio: self.skipped_audio,
         }
+    }
+
+    /// Update the active utterance with a new non-committed hypothesis (LocalAgreement-2):
+    /// the prefix agreed upon with the previous hypothesis promotes into `confirmed_prefix`,
+    /// while the trailing tail stays in `tentative_suffix`.
+    fn apply_preview(&mut self, start_ms: i64, new_text: &str) {
+        let trimmed: String = new_text.trim().chars().take(1000).collect();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.active_start_ms.is_none() {
+            self.active_start_ms = Some(start_ms);
+        }
+        if !self.last_hypothesis.is_empty() {
+            let agreed = stable_common_prefix(&self.last_hypothesis, &trimmed);
+            if agreed.len() > self.confirmed_prefix.len()
+                && agreed.starts_with(&self.confirmed_prefix)
+            {
+                self.confirmed_prefix = agreed.to_owned();
+            }
+        }
+        if let Some(rest) = trimmed.strip_prefix(&self.confirmed_prefix) {
+            self.tentative_suffix = rest.to_owned();
+        } else {
+            // Keep already-confirmed text stable; show any extra tail beyond its character length.
+            let confirmed_chars = self.confirmed_prefix.chars().count();
+            self.tentative_suffix = trimmed.chars().skip(confirmed_chars).collect();
+        }
+        self.last_hypothesis = trimmed;
+    }
+
+    /// Finalize the current utterance window into committed `segments` and reset active state.
+    fn apply_commit(&mut self, fallback_start_ms: i64, parsed: Vec<LiveSegment>) {
+        let start_ms = self
+            .active_start_ms
+            .or_else(|| parsed.first().map(|s| s.start_ms))
+            .unwrap_or(fallback_start_ms);
+        let combined: String = parsed
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let combined: String = combined.trim().chars().take(1000).collect();
+
+        if self.confirmed_prefix.is_empty() {
+            if !parsed.is_empty() {
+                self.segments.extend(parsed);
+            } else if !self.tentative_suffix.is_empty() {
+                self.segments.push(LiveSegment {
+                    start_ms,
+                    text: std::mem::take(&mut self.tentative_suffix),
+                });
+            }
+        } else {
+            // Preserve the already-shown white prefix so committed text never jumps backward.
+            let final_text = if combined.starts_with(&self.confirmed_prefix) {
+                combined
+            } else if !combined.is_empty() {
+                let confirmed_chars = self.confirmed_prefix.chars().count();
+                let tail: String = combined.chars().skip(confirmed_chars).collect();
+                format!("{}{}", self.confirmed_prefix, tail)
+            } else {
+                format!("{}{}", self.confirmed_prefix, self.tentative_suffix)
+            };
+            if !final_text.trim().is_empty() {
+                self.segments.push(LiveSegment {
+                    start_ms,
+                    text: final_text,
+                });
+            }
+        }
+
+        self.active_start_ms = None;
+        self.confirmed_prefix.clear();
+        self.tentative_suffix.clear();
+        self.last_hypothesis.clear();
+        let excess = self.segments.len().saturating_sub(MAX_SEGMENTS);
+        self.segments.drain(..excess);
     }
 
     fn context(&self) -> String {
         let mut lines = Vec::new();
         let mut bytes = 0;
-        let iter = self.segments.iter().chain(self.pending.iter());
-        let all: Vec<&LiveSegment> = iter.collect();
+        let active_seg = self.active_segment().map(|a| LiveSegment {
+            start_ms: a.start_ms,
+            text: format!("{}{}", a.confirmed, a.tentative),
+        });
+        let all: Vec<&LiveSegment> = self
+            .segments
+            .iter()
+            .chain(active_seg.iter())
+            .collect();
         for piece in all.into_iter().rev() {
             let secs = piece.start_ms / 1000;
             let line = format!("[{:02}:{:02}] {}", secs / 60, secs % 60, piece.text);
@@ -171,10 +315,7 @@ impl AppState {
             live.skipped_audio |= window.start_frame > live.next_frame;
             live.next_frame = window.end_frame;
             live.preview_end_frame = window.end_frame;
-            live.pending = None;
-            live.segments.extend(parsed);
-            let excess = live.segments.len().saturating_sub(MAX_SEGMENTS);
-            live.segments.drain(..excess);
+            live.apply_commit(frame_to_ms(window.start_frame), parsed);
         } else {
             live.preview_end_frame = window.end_frame;
             let combined: String = parsed
@@ -182,14 +323,11 @@ impl AppState {
                 .map(|s| s.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let combined: String = combined.trim().chars().take(1000).collect();
-            live.pending = (!combined.is_empty()).then_some(LiveSegment {
-                start_ms: parsed
-                    .first()
-                    .map(|s| s.start_ms)
-                    .unwrap_or_else(|| frame_to_ms(window.start_frame)),
-                text: combined,
-            });
+            let start_ms = parsed
+                .first()
+                .map(|s| s.start_ms)
+                .unwrap_or_else(|| frame_to_ms(window.start_frame));
+            live.apply_preview(start_ms, &combined);
         }
         Ok(Some(live.snapshot("listening")))
     }
@@ -341,13 +479,50 @@ mod tests {
             text: "来週まで".into(),
         });
         assert_eq!(live.context(), "[02:03] 次の課題\n[02:10] 来週まで");
-        live.pending = Some(LiveSegment {
-            start_ms: 135_000,
-            text: "提出方法は".into(),
-        });
+        live.apply_preview(135_000, "提出方法は");
         assert_eq!(
             live.context(),
             "[02:03] 次の課題\n[02:10] 来週まで\n[02:15] 提出方法は"
         );
+    }
+
+    #[test]
+    fn local_agreement_promotes_stable_prefix_and_keeps_tail_tentative() {
+        let mut live = LiveTranscript::default();
+        // 1st preview: everything is tentative (gray).
+        live.apply_preview(10_000, "今日の講義は");
+        let a1 = live.active_segment().unwrap();
+        assert_eq!(a1.confirmed, "");
+        assert_eq!(a1.tentative, "今日の講義は");
+
+        // 2nd preview agrees on "今日の講義" -> promotes to confirmed (white), new tail stays tentative.
+        live.apply_preview(10_000, "今日の講義ではAI倫理について");
+        let a2 = live.active_segment().unwrap();
+        assert_eq!(a2.confirmed, "今日の講義");
+        assert_eq!(a2.tentative, "ではAI倫理について");
+
+        // 3rd preview agrees up to "今日の講義ではAI倫理について" -> advances confirmed smoothly.
+        live.apply_preview(10_000, "今日の講義ではAI倫理について説明します");
+        let a3 = live.active_segment().unwrap();
+        assert_eq!(a3.confirmed, "今日の講義ではAI倫理について");
+        assert_eq!(a3.tentative, "説明します");
+
+        // Commit flushes the full utterance into segments and clears active state.
+        live.apply_commit(
+            10_000,
+            vec![LiveSegment {
+                start_ms: 10_000,
+                text: "今日の講義ではAI倫理について説明します。".into(),
+            }],
+        );
+        assert!(live.active_segment().is_none());
+        assert_eq!(live.segments.len(), 1);
+        assert_eq!(live.segments[0].text, "今日の講義ではAI倫理について説明します。");
+    }
+
+    #[test]
+    fn english_prefix_never_splits_mid_word() {
+        assert_eq!(stable_common_prefix("hello wor", "hello world"), "hello ");
+        assert_eq!(stable_common_prefix("hello world", "hello world today"), "hello world");
     }
 }

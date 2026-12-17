@@ -1451,8 +1451,13 @@
     gap: var(--spacing-sd-system-dimension-spacing-small);
   }
 
-  .live-transcript-line.is-pending > span:last-child {
+  .live-text-confirmed {
+    color: var(--colors-sd-system-color-component-on-surface);
+  }
+
+  .live-text-tentative {
     color: var(--colors-sd-system-color-component-on-surface-variant);
+    opacity: 0.62;
   }
 
   .live-transcript-line > span:last-child,

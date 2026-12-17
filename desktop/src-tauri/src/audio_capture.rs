@@ -36,12 +36,12 @@ const CHANNEL_CAPACITY: usize = 512;
 /// Window used for one RMS level reading (80 ms at 16 kHz -> ~10.2 s across 128 bars).
 /// Larger windows keep the live waveform calm instead of scrolling past in ~1 s.
 const LEVEL_WINDOW: usize = (TARGET_SAMPLE_RATE as usize * 80) / 1000;
-const LIVE_WINDOW: usize = TARGET_SAMPLE_RATE as usize * 6;
+const LIVE_WINDOW: usize = TARGET_SAMPLE_RATE as usize * 8;
 const LIVE_BUFFER: usize = LIVE_WINDOW * 4;
-/// Minimum buffered audio before emitting an interim (non-committed) live preview (~1.2 s).
-const LIVE_PREVIEW_MIN: usize = (TARGET_SAMPLE_RATE as usize * 12) / 10;
-/// Minimum new audio since the previous preview before re-transcribing the growing window (~0.6 s).
-const LIVE_PREVIEW_STEP: usize = (TARGET_SAMPLE_RATE as usize * 6) / 10;
+/// Minimum buffered audio before emitting an interim (non-committed) live preview (~0.6 s).
+const LIVE_PREVIEW_MIN: usize = (TARGET_SAMPLE_RATE as usize * 6) / 10;
+/// Minimum new audio since the previous preview before re-transcribing the growing window (~0.35 s).
+const LIVE_PREVIEW_STEP: usize = (TARGET_SAMPLE_RATE as usize * 35) / 100;
 /// Minimum buffered audio before committing early on a speech pause (~2.0 s).
 const LIVE_VAD_MIN_COMMIT: usize = TARGET_SAMPLE_RATE as usize * 2;
 /// Trailing silence duration treated as an utterance boundary (~0.45 s).

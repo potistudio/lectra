@@ -30,7 +30,7 @@ export interface LiveTranscriptSnapshot {
   session_id: string;
   status: "listening" | "missing_model" | "missing_runtime" | "busy" | "no_capture";
   segments: { start_ms: number; text: string }[];
-  pending?: { start_ms: number; text: string } | null;
+  active?: { start_ms: number; confirmed: string; tentative: string } | null;
   skipped_audio: boolean;
 }
 
