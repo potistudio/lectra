@@ -2026,6 +2026,27 @@
     box-shadow: var(--shadows-sd-system-elevation-shadow-level2);
   }
 
+  .library-card-recording,
+  .card-interactive.is-recording-disabled {
+    padding: var(--spacing-sd-system-dimension-spacing-medium) var(--spacing-sd-system-dimension-spacing-large);
+    background-color: var(--colors-sd-system-color-component-surface-container-dim);
+    border-color: var(--colors-sd-system-color-component-outline-dim);
+    opacity: 0.6;
+    cursor: not-allowed;
+    box-shadow: none;
+  }
+
+  .library-card-recording:hover,
+  .card-interactive.is-recording-disabled:hover {
+    border-color: var(--colors-sd-system-color-component-outline-dim);
+    box-shadow: none;
+  }
+
+  .library-card-recording .library-title-btn {
+    cursor: not-allowed;
+    color: var(--colors-sd-system-color-component-on-surface-variant);
+  }
+
   .library-title-btn {
     border: none;
     background: transparent;

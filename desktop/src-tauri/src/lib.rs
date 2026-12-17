@@ -166,6 +166,7 @@ pub fn run() {
             commands::append_recording_chunk,
             commands::stop_recording,
             commands::get_recording_state,
+            commands::get_active_recording_session_id,
             commands::get_audio_level,
             commands::get_audio_level_report,
             live_recording::poll_live_transcript,

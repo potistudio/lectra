@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Course, SessionMetadata, formatMsShort } from "@lectra/schema";
+import { Course, RecordingState, SessionMetadata, formatMsShort } from "@lectra/schema";
 import { Button, Divider, IconButton, TextField } from "@serendie/ui";
 import { Locale, getMessages } from "../i18n";
 import { HighlightText } from "../components/HighlightText";
@@ -17,6 +17,8 @@ interface LibraryPageProps {
   locale: Locale;
   courses: Course[];
   sessions: SessionMetadata[];
+  recordingState: RecordingState;
+  recordingSessionId: string | null;
   onOpenSession: (sessionId: string) => void;
   onExportSession: (sessionId: string) => void;
   onRenameSession: (sessionId: string, title: string) => void;
@@ -28,6 +30,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   locale,
   courses,
   sessions,
+  recordingState,
+  recordingSessionId,
   onOpenSession,
   onExportSession,
   onRenameSession,
@@ -247,13 +251,23 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       <div className="stack-xs">
         {filtered.map((session) => {
           const course = courses.find((c) => c.course_id === session.course_id);
-          const isRenaming = renamingSessionId === session.session_id;
+          const isRecordingSession =
+            recordingSessionId === session.session_id &&
+            (recordingState === "recording" || recordingState === "paused");
+          const isRenaming = !isRecordingSession && renamingSessionId === session.session_id;
           return (
             <article
               key={session.session_id}
-              className={`card stack-xs library-session-card${isRenaming ? "" : " library-card-clickable"}`}
+              className={`card stack-xs library-session-card${
+                isRecordingSession
+                  ? " library-card-recording"
+                  : isRenaming
+                    ? ""
+                    : " library-card-clickable"
+              }`}
+              aria-disabled={isRecordingSession || undefined}
               onClick={() => {
-                if (!isRenaming) onOpenSession(session.session_id);
+                if (!isRenaming && !isRecordingSession) onOpenSession(session.session_id);
               }}
             >
               <div className="row-between">
@@ -299,9 +313,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   <button
                     type="button"
                     className="library-title-btn"
+                    disabled={isRecordingSession}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onOpenSession(session.session_id);
+                      if (!isRecordingSession) onOpenSession(session.session_id);
                     }}
                   >
                     <HighlightText text={session.title} query={query} />
@@ -315,6 +330,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   <Button
                     styleType="outlined"
                     size="small"
+                    disabled={isRecordingSession}
                     leftIcon={<SymIcon name="download" size="xs" />}
                     onClick={() => onExportSession(session.session_id)}
                   >
@@ -324,6 +340,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     shape="rectangle"
                     styleType="ghost"
                     size="small"
+                    disabled={isRecordingSession}
                     icon={<SymIcon name="edit" size="xs" />}
                     onClick={() => {
                       setRenamingSessionId(session.session_id);
@@ -336,6 +353,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     shape="rectangle"
                     styleType="ghost"
                     size="small"
+                    disabled={isRecordingSession}
                     className="sd-btn-ghost-danger"
                     icon={<SymIcon name="trash" size="xs" />}
                     onClick={() => setPendingDelete(session)}
@@ -351,14 +369,24 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     {course.name}
                   </StatusBadge>
                 )}
-                <StatusBadge
-                  tone={session.current_revision_id ? "positive" : "neutral"}
-                  size="small"
-                >
-                  {session.current_revision_id
-                    ? t.library.transcribedBadge
-                    : t.library.untranscribedBadge}
-                </StatusBadge>
+                {isRecordingSession ? (
+                  <StatusBadge
+                    tone={recordingState === "recording" ? "negative" : "notice"}
+                    size="small"
+                    pulse={recordingState === "recording"}
+                  >
+                    {recordingState === "recording" ? t.status.recording : t.status.paused}
+                  </StatusBadge>
+                ) : (
+                  <StatusBadge
+                    tone={session.current_revision_id ? "positive" : "neutral"}
+                    size="small"
+                  >
+                    {session.current_revision_id
+                      ? t.library.transcribedBadge
+                      : t.library.untranscribedBadge}
+                  </StatusBadge>
+                )}
                 {session.tags.map((tg) => (
                   <StatusBadge key={tg} tone="neutral" size="small">
                     #{tg}

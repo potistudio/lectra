@@ -1215,7 +1215,12 @@ pub async fn get_recording_state(app: AppHandle) -> Result<RecordingState, Strin
     blocking(app, |s| Ok(s.recording_state())).await
 }
 
-/// Live input level history for the meter (oldest first, dB-scaled RMS of 10 ms windows).
+#[tauri::command]
+pub async fn get_active_recording_session_id(app: AppHandle) -> Result<Option<String>, String> {
+    blocking(app, |s| Ok(s.active_session_id())).await
+}
+
+/// Live input level history for the meter (oldest first, dB-scaled RMS of 80 ms windows).
 #[tauri::command]
 pub async fn get_audio_level(app: AppHandle) -> Result<Vec<f32>, String> {
     blocking(app, |s| Ok(s.audio_level().history)).await

@@ -102,6 +102,7 @@ export const App: React.FC = () => {
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
+  const [recordingSessionId, setRecordingSessionId] = useState<string | null>(null);
   const liveActive = recordingState === "recording" || recordingState === "paused";
   const liveTranscript = useLiveTranscript(liveActive);
   const [zoomReconnectPending, setZoomReconnectPending] = useState(false);
@@ -322,17 +323,19 @@ export const App: React.FC = () => {
 
   const refreshCore = useCallback(async () => {
     try {
-      const [c, s, j, r, m] = await Promise.all([
+      const [c, s, j, r, activeId, m] = await Promise.all([
         desktopApi.listCourses(),
         desktopApi.listSessions(),
         desktopApi.listJobs(),
         desktopApi.getRecordingState(),
+        desktopApi.getActiveRecordingSessionId(),
         desktopApi.listModels(),
       ]);
       setCourses(c);
       setSessions(s);
       setJobs(j);
       setRecordingState(r);
+      setRecordingSessionId(r === "idle" ? null : activeId);
       setModels(m);
       setSelectedSessionId((prev) =>
         prev && s.some((x) => x.session_id === prev) ? prev : s[0]?.session_id ?? null
@@ -847,6 +850,9 @@ export const App: React.FC = () => {
 
   // 3. Main 7-screen workspace
   const selectedSession = sessions.find((s) => s.session_id === selectedSessionId) ?? null;
+  const recordingSession = recordingSessionId
+    ? sessions.find((s) => s.session_id === recordingSessionId) ?? null
+    : null;
   const activeRevision =
     revisions.find((r) => r.revision_id === selectedSession?.current_revision_id) ??
     revisions[revisions.length - 1] ??
@@ -912,11 +918,6 @@ export const App: React.FC = () => {
           <header className="topbar">
             <div className="topbar-title">
               <span>{topbarLabel}</span>
-              {recordingState === "recording" && (
-                <StatusBadge tone="negative" size="medium" pulse>
-                  {t.status.recording}
-                </StatusBadge>
-              )}
             </div>
             <div className="topbar-actions">
               <button
@@ -967,8 +968,10 @@ export const App: React.FC = () => {
                 <span className="mini-recorder-time mono tabular-nums">
                   {formatMsShort(elapsedMs)}
                 </span>
-                {selectedSession && (
-                  <span className="muted mini-recorder-title">{selectedSession.title}</span>
+                {(recordingSession ?? selectedSession) && (
+                  <span className="muted mini-recorder-title">
+                    {(recordingSession ?? selectedSession)!.title}
+                  </span>
                 )}
               </div>
               <div className="row">
@@ -1046,6 +1049,7 @@ export const App: React.FC = () => {
               sessions={sessions}
               jobs={jobs}
               recordingState={recordingState}
+              recordingSessionId={recordingSessionId}
               waitingForZoom={waitingForZoom}
               elapsedMs={elapsedMs}
               meterLevels={recordingState === "idle" ? EMPTY_METER_LEVELS : meterLevels}
@@ -1117,6 +1121,8 @@ export const App: React.FC = () => {
               locale={locale}
               courses={courses}
               sessions={sessions}
+              recordingState={recordingState}
+              recordingSessionId={recordingSessionId}
               onOpenSession={(id) => handleOpenSession(id)}
               onExportSession={(id) => handleOpenExport(id, "library")}
               onRenameSession={(id, title) => void handleRenameSession(id, title)}

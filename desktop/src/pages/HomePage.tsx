@@ -26,6 +26,7 @@ interface HomePageProps {
   sessions: SessionMetadata[];
   jobs: Job[];
   recordingState: RecordingState;
+  recordingSessionId: string | null;
   waitingForZoom: boolean;
   elapsedMs: number;
   meterLevels: number[];
@@ -53,6 +54,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   sessions,
   jobs,
   recordingState,
+  recordingSessionId,
   waitingForZoom,
   elapsedMs,
   meterLevels,
@@ -468,12 +470,17 @@ export const HomePage: React.FC<HomePageProps> = ({
             <div className="stack-xs">
               {sessions.slice(0, 6).map((session) => {
                 const course = courses.find((c) => c.course_id === session.course_id);
+                const isRecordingSession =
+                  recordingSessionId === session.session_id && isActive;
                 return (
                   <button
                     key={session.session_id}
                     type="button"
-                    className="card-interactive stack-xs"
-                    onClick={() => onOpenSession(session.session_id)}
+                    className={`card-interactive stack-xs${isRecordingSession ? " is-recording-disabled" : ""}`}
+                    disabled={isRecordingSession}
+                    onClick={() => {
+                      if (!isRecordingSession) onOpenSession(session.session_id);
+                    }}
                   >
                     <div className="row-between">
                       <span className="section-label">{session.title}</span>
@@ -491,10 +498,20 @@ export const HomePage: React.FC<HomePageProps> = ({
                       <StatusBadge tone="neutral" size="small">
                         {t.common.sources[session.source] ?? session.source}
                       </StatusBadge>
-                      {session.current_revision_id && (
-                        <StatusBadge tone="positive" size="small">
-                          {t.library.transcribedBadge}
+                      {isRecordingSession ? (
+                        <StatusBadge
+                          tone={isRecording ? "negative" : "notice"}
+                          size="small"
+                          pulse={isRecording}
+                        >
+                          {isRecording ? t.status.recording : t.status.paused}
                         </StatusBadge>
+                      ) : (
+                        session.current_revision_id && (
+                          <StatusBadge tone="positive" size="small">
+                            {t.library.transcribedBadge}
+                          </StatusBadge>
+                        )
                       )}
                       <span className="muted mono tabular-nums ml-auto">
                         {session.started_at.slice(0, 10)}

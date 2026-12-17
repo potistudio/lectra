@@ -1005,6 +1005,17 @@ export const desktopApi = {
     return demoRecordingState;
   },
 
+  async getActiveRecordingSessionId(): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<string | null>("get_active_recording_session_id");
+    }
+    if (demoRecordingState === "idle") return null;
+    const active = demoSessions.find(
+      (s) => s.recording_state === "recording" || s.recording_state === "paused"
+    );
+    return active?.session_id ?? null;
+  },
+
   async pollLiveTranscript(): Promise<LiveTranscriptSnapshot | null> {
     if (!isTauriRuntime()) return null;
     return tauriInvoke("poll_live_transcript");
