@@ -527,7 +527,14 @@ class CloudLLMAdapter(_ChatSummarizer):
     is_cloud = True
     max_chars = CLOUD_MAX_CHARS
 
-    def __init__(self, provider: str, model_id: str, api_key: str, transport: Transport = http_post_json) -> None:
+    def __init__(
+        self,
+        provider: str,
+        model_id: str,
+        api_key: str,
+        transport: Transport = http_post_json,
+        stream_transport: StreamTransport | None = None,
+    ) -> None:
         if provider not in CLOUD_PROVIDERS:
             raise LLMProviderError(f"未対応のプロバイダです: {provider}")
         if not api_key:
@@ -538,17 +545,17 @@ class CloudLLMAdapter(_ChatSummarizer):
         self.model_id = model_id
         self._key = api_key
         self.transport = transport
+        self.stream_transport = stream_transport or (http_post_ndjson if transport is http_post_json else None)
 
     def chat(self, system: str, user: str, on_delta: DeltaSink | None = None) -> str:
-        # Cloud replies are not streamed; progress shows the current stage only.
         try:
-            return self._chat(system, user)
+            return self._chat(system, user, on_delta)
         except LLMProviderError as exc:
             raise LLMProviderError(_scrub(f"{self.provider_name}: {exc}", self._key)) from None
         except (KeyError, IndexError, TypeError, AttributeError):
             raise LLMProviderError(f"{self.provider_name}: 応答の形式が想定と違います") from None
 
-    def _chat(self, system: str, user: str) -> str:
+    def _chat(self, system: str, user: str, on_delta: DeltaSink | None = None) -> str:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         p = self.provider_name
         if p in ("openai", "openrouter"):
@@ -557,26 +564,131 @@ class CloudLLMAdapter(_ChatSummarizer):
                 if p == "openai"
                 else "https://openrouter.ai/api/v1/chat/completions"
             )
-            resp = self.transport(
-                url, {"Authorization": f"Bearer {self._key}"}, {"model": self.model_id, "messages": messages}, CLOUD_TIMEOUT_S
-            )
+            headers = {"Authorization": f"Bearer {self._key}"}
+            body = {"model": self.model_id, "messages": messages}
+            if self.stream_transport is not None:
+                return self._stream_openai(url, headers, body, on_delta)
+            resp = self.transport(url, headers, body, CLOUD_TIMEOUT_S)
             return str(resp["choices"][0]["message"]["content"] or "")
         if p == "anthropic":
-            resp = self.transport(
-                "https://api.anthropic.com/v1/messages",
-                {"x-api-key": self._key, "anthropic-version": "2023-06-01"},
-                {"model": self.model_id, "max_tokens": 8192, "system": system, "messages": messages[1:]},
-                CLOUD_TIMEOUT_S,
-            )
+            url = "https://api.anthropic.com/v1/messages"
+            headers = {"x-api-key": self._key, "anthropic-version": "2023-06-01"}
+            body = {"model": self.model_id, "max_tokens": 8192, "system": system, "messages": messages[1:]}
+            if self.stream_transport is not None:
+                return self._stream_anthropic(url, headers, body, on_delta)
+            resp = self.transport(url, headers, body, CLOUD_TIMEOUT_S)
             return "".join(b.get("text", "") for b in resp["content"] if b.get("type") == "text")
         # gemini
+        headers = {"x-goog-api-key": self._key}
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+        }
+        if self.stream_transport is not None:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{quote(self.model_id, safe='')}:streamGenerateContent?alt=sse"
+            return self._stream_gemini(url, headers, body, on_delta)
         resp = self.transport(
             f"https://generativelanguage.googleapis.com/v1beta/models/{quote(self.model_id, safe='')}:generateContent",
-            {"x-goog-api-key": self._key},
-            {
-                "systemInstruction": {"parts": [{"text": system}]},
-                "contents": [{"role": "user", "parts": [{"text": user}]}],
-            },
+            headers,
+            body,
             CLOUD_TIMEOUT_S,
         )
-        return "".join(part.get("text", "") for part in resp["candidates"][0]["content"]["parts"])
+        parts = resp["candidates"][0]["content"]["parts"]
+        return "".join(part.get("text", "") for part in parts if not part.get("thought"))
+
+    def _stream_openai(self, url: str, headers: dict[str, str], body: dict, on_delta: DeltaSink | None) -> str:
+        thinking: list[str] = []
+        content: list[str] = []
+        error: list[str] = []
+        last = [0.0]
+
+        def on_json(obj: dict) -> None:
+            if obj.get("error"):
+                err = obj["error"]
+                error.append(str(err.get("message") if isinstance(err, dict) else err))
+                return
+            choice = (obj.get("choices") or [{}])[0]
+            delta = choice.get("delta") or {}
+            thinking.append(str(delta.get("reasoning_content") or delta.get("reasoning") or ""))
+            content.append(str(delta.get("content") or ""))
+            if on_delta is not None:
+                now = time.monotonic()
+                if choice.get("finish_reason") or now - last[0] >= 0.2:
+                    last[0] = now
+                    on_delta("".join(thinking), "".join(content))
+
+        assert self.stream_transport is not None
+        self.stream_transport(url, headers, dict(body, stream=True), CLOUD_TIMEOUT_S, on_json)
+        if error:
+            raise LLMProviderError(error[0])
+        return "".join(content)
+
+    def _stream_anthropic(self, url: str, headers: dict[str, str], body: dict, on_delta: DeltaSink | None) -> str:
+        thinking: list[str] = []
+        content: list[str] = []
+        error: list[str] = []
+        last = [0.0]
+
+        def on_json(obj: dict) -> None:
+            if obj.get("type") == "error" or obj.get("error"):
+                err = obj.get("error") or obj
+                error.append(str(err.get("message") if isinstance(err, dict) else err))
+                return
+            if obj.get("type") == "content_block_delta":
+                delta = obj.get("delta") or {}
+                dtype = delta.get("type")
+                if dtype == "thinking_delta":
+                    thinking.append(str(delta.get("thinking") or ""))
+                elif dtype == "text_delta":
+                    content.append(str(delta.get("text") or ""))
+                if on_delta is not None:
+                    now = time.monotonic()
+                    if now - last[0] >= 0.2:
+                        last[0] = now
+                        on_delta("".join(thinking), "".join(content))
+            elif obj.get("type") == "message_stop" and on_delta is not None:
+                on_delta("".join(thinking), "".join(content))
+
+        assert self.stream_transport is not None
+        self.stream_transport(url, headers, dict(body, stream=True), CLOUD_TIMEOUT_S, on_json)
+        if error:
+            raise LLMProviderError(error[0])
+        return "".join(content)
+
+    def _stream_gemini(self, url: str, headers: dict[str, str], body: dict, on_delta: DeltaSink | None) -> str:
+        thinking: list[str] = []
+        content: list[str] = []
+        error: list[str] = []
+        last = [0.0]
+
+        def on_json(obj: dict) -> None:
+            if obj.get("error"):
+                err = obj["error"]
+                error.append(str(err.get("message") if isinstance(err, dict) else err))
+                return
+            candidates = obj.get("candidates") or []
+            if not candidates:
+                return
+            cand = candidates[0] or {}
+            parts = (cand.get("content") or {}).get("parts") or []
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                txt = str(part.get("text") or "")
+                if not txt:
+                    continue
+                if part.get("thought"):
+                    thinking.append(txt)
+                else:
+                    content.append(txt)
+            if on_delta is not None:
+                now = time.monotonic()
+                if cand.get("finishReason") or now - last[0] >= 0.2:
+                    last[0] = now
+                    on_delta("".join(thinking), "".join(content))
+
+        assert self.stream_transport is not None
+        self.stream_transport(url, headers, body, CLOUD_TIMEOUT_S, on_json)
+        if error:
+            raise LLMProviderError(error[0])
+        return "".join(content)

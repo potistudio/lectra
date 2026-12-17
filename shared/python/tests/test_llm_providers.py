@@ -299,3 +299,67 @@ def test_stream_reader_accepts_sse_lines(monkeypatch):
     seen: list[dict] = []
     llm_providers.http_post_ndjson("http://127.0.0.1:1/x", {}, {}, 1.0, seen.append)
     assert seen == [{"choices": [{"delta": {"content": "a"}}]}]
+
+
+def test_gemini_streams_sse_and_separates_thought_parts():
+    rev = _revision(2)
+    events: list[dict] = []
+    seen_url: list[str] = []
+
+    def stream(url, headers, body, timeout, on_json):
+        seen_url.append(url)
+        assert headers == {"x-goog-api-key": "KEY123"}
+        on_json({"candidates": [{"content": {"parts": [{"text": "思考中...", "thought": True}]}}]})
+        on_json({"candidates": [{"content": {"parts": [{"text": "## 概要\n"}]}}]})
+        on_json({"candidates": [{"content": {"parts": [{"text": "- 要点 [S1]"}]}, "finishReason": "STOP"}]})
+
+    adapter = CloudLLMAdapter("gemini", "gemini-2.5-flash", "KEY123", transport=FakeTransport([]), stream_transport=stream)
+    req = SummaryRequest(
+        session_id=rev.session_id,
+        revision=rev,
+        template_id="講義要約",
+        policy=SessionPolicy(cloud_ai_allowed=True),
+        on_progress=events.append,
+    )
+    summary = adapter.summarize(req)
+    assert seen_url == [
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+    ]
+    assert "思考中" not in summary.markdown
+    assert "- 要点 [00:00]" in summary.markdown
+    assert any(e.get("thinking") == "思考中..." for e in events)
+    assert any("- 要点 [S1]" in e.get("text", "") for e in events)
+    assert events[-1] == {"stage": "done"}
+
+
+def test_openai_and_anthropic_cloud_streaming():
+    rev = _revision(1)
+
+    def openai_stream(url, headers, body, timeout, on_json):
+        assert url == "https://api.openai.com/v1/chat/completions"
+        assert body["stream"] is True
+        on_json({"choices": [{"delta": {"content": "- OpenAI [S1]"}, "finish_reason": "stop"}]})
+
+    s1 = CloudLLMAdapter("openai", "gpt-4.1-mini", "K", transport=FakeTransport([]), stream_transport=openai_stream).summarize(
+        _request(rev, cloud_allowed=True)
+    )
+    assert "- OpenAI [00:00]" in s1.markdown
+
+    def anthropic_stream(url, headers, body, timeout, on_json):
+        assert url == "https://api.anthropic.com/v1/messages"
+        assert body["stream"] is True
+        on_json({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "t"}})
+        on_json({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "- Claude [S1]"}})
+        on_json({"type": "message_stop"})
+
+    events: list[dict] = []
+    req = SummaryRequest(
+        session_id=rev.session_id,
+        revision=rev,
+        template_id="講義要約",
+        policy=SessionPolicy(cloud_ai_allowed=True),
+        on_progress=events.append,
+    )
+    s2 = CloudLLMAdapter("anthropic", "claude-sonnet-5-5", "K", transport=FakeTransport([]), stream_transport=anthropic_stream).summarize(req)
+    assert "- Claude [00:00]" in s2.markdown
+    assert any(e.get("thinking") == "t" for e in events)
