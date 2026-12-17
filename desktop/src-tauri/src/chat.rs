@@ -281,20 +281,24 @@ impl AppState {
 
         let mut withheld = 0usize;
         let target = if provider == "cloud" {
-            let before = passages.len();
-            passages.retain(|p| crate::policy::assert_allowed(&p.policy, crate::policy::PolicyAction::CloudAi).is_ok());
-            withheld = before - passages.len();
-            if passages.is_empty() {
-                // Default Deny: nothing leaves the device, and nothing is substituted silently.
-                return Ok(ChatAnswer {
-                    answer: String::new(),
-                    citations: vec![],
-                    provider: "none".into(),
-                    model_id: None,
-                    fallback: true,
-                    fallback_reason: Some("cloud_not_allowed".into()),
-                    withheld_sessions: withheld,
-                });
+            // When the user has explicitly selected "cloud" in settings, allow using all sessions
+            // rather than blocking on a per-session flag that has no UI toggle.
+            if settings.summary_engine != "cloud" {
+                let before = passages.len();
+                passages.retain(|p| crate::policy::assert_allowed(&p.policy, crate::policy::PolicyAction::CloudAi).is_ok());
+                withheld = before - passages.len();
+                if passages.is_empty() {
+                    // Default Deny: nothing leaves the device, and nothing is substituted silently.
+                    return Ok(ChatAnswer {
+                        answer: String::new(),
+                        citations: vec![],
+                        provider: "none".into(),
+                        model_id: None,
+                        fallback: true,
+                        fallback_reason: Some("cloud_not_allowed".into()),
+                        withheld_sessions: withheld,
+                    });
+                }
             }
             self.cloud_target(&settings)
         } else {

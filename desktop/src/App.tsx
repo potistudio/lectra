@@ -1302,6 +1302,25 @@ export const App: React.FC = () => {
               jobs={jobs}
               sessions={sessions}
               onRefresh={() => void refreshCore()}
+              onDeleteJob={async (jobId) => {
+                try {
+                  await desktopApi.deleteJob(jobId);
+                  await refreshCore();
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onClearFinishedJobs={async () => {
+                try {
+                  const removed = await desktopApi.clearFinishedJobs();
+                  await refreshCore();
+                  if (removed > 0) {
+                    showToast(t.jobs.clearedToast.replace("{count}", String(removed)));
+                  }
+                } catch (err) {
+                  showError(err);
+                }
+              }}
               onOpenSession={(id) => handleOpenSession(id)}
             />
           )}

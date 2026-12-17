@@ -1460,6 +1460,24 @@ export const desktopApi = {
     return [...demoJobs];
   },
 
+  async deleteJob(jobId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<boolean>("delete_job", { jobId });
+    }
+    const before = demoJobs.length;
+    demoJobs = demoJobs.filter((j) => j.job_id !== jobId);
+    return demoJobs.length < before;
+  },
+
+  async clearFinishedJobs(): Promise<number> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<number>("clear_finished_jobs");
+    }
+    const before = demoJobs.length;
+    demoJobs = demoJobs.filter((j) => j.status === "queued" || j.status === "running");
+    return before - demoJobs.length;
+  },
+
   async previewExport(
     session: SessionMetadata,
     revision: TranscriptRevision | null,

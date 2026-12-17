@@ -35,11 +35,12 @@ pub struct AutoProcessReport {
 }
 
 /// Why the configured summary engine may not run automatically (None = it may).
+/// Respects the engine the user explicitly configured in settings (including `cloud`).
 pub fn auto_summary_block_reason(summary_engine: &str) -> Option<String> {
     match summary_engine {
-        "extractive" | "builtin" => None,
+        "extractive" | "builtin" | "cloud" => None,
         other => Some(format!(
-            "自動要約はローカルエンジンのみ実行します（{other} は手動で実行してください） / automatic summary runs only with local engines"
+            "未対応の要約エンジンです（{other}） / unsupported summary engine: {other}"
         )),
     }
 }
@@ -156,7 +157,8 @@ fn summarize(
             }
         };
         // A Running job here is a leftover from an interrupted run (this run holds the session guard).
-        if job.status == JobStatus::Succeeded {
+        // Skip if already succeeded or if a fallback summary was already persisted for this revision.
+        if job.status == JobStatus::Succeeded || job.result_ref.is_some() {
             return Some(job);
         }
         let block = auto_summary_block_reason(&engine);
@@ -177,13 +179,23 @@ fn summarize(
     let result = state.create_automatic_summary(session_id, revision_id, SUMMARY_TEMPLATE_ID);
     let store = lock(&state.store);
     let finished = match result {
-        // A local fallback summary is still a result, but the reason stays visible on the job.
-        Ok(o) => store.update_job_status(
-            &job.job_id,
-            JobStatus::Succeeded,
-            Some(&o.summary.summary_id),
-            o.fallback_reason.map(|r| format!("fallback (extractive): {r}")).as_deref(),
-        ),
+        // If the configured LLM failed and fell back to extractive, mark the job as Failed so an
+        // errored job is never reported as "Done".
+        Ok(o) => {
+            let status = if o.used_fallback || o.fallback_reason.is_some() {
+                JobStatus::Failed
+            } else {
+                JobStatus::Succeeded
+            };
+            store.update_job_status(
+                &job.job_id,
+                status,
+                Some(&o.summary.summary_id),
+                o.fallback_reason
+                    .map(|r| format!("fallback (extractive): {r}"))
+                    .as_deref(),
+            )
+        }
         Err(e) => store.update_job_status(&job.job_id, JobStatus::Failed, None, Some(&e)),
     };
     drop(store);

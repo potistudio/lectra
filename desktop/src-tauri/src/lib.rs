@@ -202,6 +202,8 @@ pub fn run() {
             commands::search_fulltext,
             chat::ask_lectures,
             commands::list_jobs,
+            commands::delete_job,
+            commands::clear_finished_jobs,
             commands::enqueue_local_job,
             commands::preview_export,
             commands::write_export_file,

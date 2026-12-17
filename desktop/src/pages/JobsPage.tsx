@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Job, SessionMetadata } from "@lectra/schema";
-import { Banner, Button, ProgressIndicator } from "@serendie/ui";
+import { Banner, Button, IconButton, ProgressIndicator } from "@serendie/ui";
 import { Locale, getMessages } from "../i18n";
 import { EmptyState, StatusBadge, SymIcon } from "../components/SerendieControls";
 
@@ -11,6 +11,8 @@ interface JobsPageProps {
   jobs: Job[];
   sessions: SessionMetadata[];
   onRefresh: () => void;
+  onDeleteJob: (jobId: string) => void;
+  onClearFinishedJobs: () => void;
   onOpenSession: (sessionId: string) => void;
 }
 
@@ -19,17 +21,30 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   jobs,
   sessions,
   onRefresh,
+  onDeleteJob,
+  onClearFinishedJobs,
   onOpenSession,
 }) => {
   const t = getMessages(locale);
   const [filter, setFilter] = useState<JobFilter>("all");
 
+  // Treat any job carrying an error (including legacy fallback-errored rows) as failed.
+  const effectiveStatus = (job: Job): Job["status"] =>
+    job.status === "succeeded" && job.error ? "failed" : job.status;
+
   const counts = useMemo(
     () => ({
       all: jobs.length,
-      active: jobs.filter((j) => j.status === "queued" || j.status === "running").length,
-      succeeded: jobs.filter((j) => j.status === "succeeded").length,
-      failed: jobs.filter((j) => j.status === "failed").length,
+      active: jobs.filter((j) => {
+        const st = effectiveStatus(j);
+        return st === "queued" || st === "running";
+      }).length,
+      succeeded: jobs.filter((j) => effectiveStatus(j) === "succeeded").length,
+      failed: jobs.filter((j) => effectiveStatus(j) === "failed").length,
+      finished: jobs.filter((j) => {
+        const st = effectiveStatus(j);
+        return st === "succeeded" || st === "failed" || st === "cancelled";
+      }).length,
     }),
     [jobs]
   );
@@ -46,11 +61,14 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   const filtered = useMemo(() => {
     switch (filter) {
       case "active":
-        return jobs.filter((j) => j.status === "queued" || j.status === "running");
+        return jobs.filter((j) => {
+          const st = effectiveStatus(j);
+          return st === "queued" || st === "running";
+        });
       case "succeeded":
-        return jobs.filter((j) => j.status === "succeeded");
+        return jobs.filter((j) => effectiveStatus(j) === "succeeded");
       case "failed":
-        return jobs.filter((j) => j.status === "failed");
+        return jobs.filter((j) => effectiveStatus(j) === "failed");
       case "all":
       default:
         return jobs;
@@ -71,14 +89,26 @@ export const JobsPage: React.FC<JobsPageProps> = ({
           <SymIcon name="activity" size="sm" className="sd-icon-primary" />
           {t.jobs.title}
         </h2>
-        <Button
-          styleType="outlined"
-          size="small"
-          leftIcon={<SymIcon name="refresh" size="xs" />}
-          onClick={onRefresh}
-        >
-          {t.jobs.refresh}
-        </Button>
+        <div className="row">
+          {counts.finished > 0 && (
+            <Button
+              styleType="ghost"
+              size="small"
+              leftIcon={<SymIcon name="trash" size="xs" />}
+              onClick={onClearFinishedJobs}
+            >
+              {t.jobs.clearFinished}
+            </Button>
+          )}
+          <Button
+            styleType="outlined"
+            size="small"
+            leftIcon={<SymIcon name="refresh" size="xs" />}
+            onClick={onRefresh}
+          >
+            {t.jobs.refresh}
+          </Button>
+        </div>
       </div>
 
       {jobs.length > 0 && (
@@ -103,11 +133,12 @@ export const JobsPage: React.FC<JobsPageProps> = ({
       ) : (
         <div className="stack-xs">
           {filtered.map((job) => {
+            const status = effectiveStatus(job);
             const pct = Math.min(100, Math.max(0, Math.round((job.progress ?? 0) * 100)));
             const tone =
-              job.status === "succeeded"
+              status === "succeeded"
                 ? "positive"
-                : job.status === "failed"
+                : status === "failed"
                   ? "negative"
                   : "notice";
             const targetSession = sessions.find((s) => s.session_id === job.session_id);
@@ -117,7 +148,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                   <div className="row">
                     <strong className="section-label">{t.jobs.kinds[job.kind] ?? job.kind}</strong>
                     <StatusBadge tone={tone} size="small">
-                      {t.jobs.statuses[job.status] ?? job.status}
+                      {t.jobs.statuses[status] ?? status}
                     </StatusBadge>
                     {job.execution_target && job.execution_target !== "local" && (
                       <StatusBadge tone="neutral" size="small">
@@ -137,6 +168,16 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                         {t.jobs.openSession}
                       </Button>
                     )}
+                    <IconButton
+                      shape="rectangle"
+                      styleType="ghost"
+                      size="small"
+                      className="sd-btn-ghost-danger"
+                      icon={<SymIcon name="trash" size="xs" />}
+                      onClick={() => onDeleteJob(job.job_id)}
+                      title={t.jobs.deleteJob}
+                      aria-label={t.jobs.deleteJob}
+                    />
                   </div>
                 </div>
 

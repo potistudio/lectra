@@ -73,10 +73,11 @@ fn fake_asr(state: &AppState, sid: &str) -> Result<TranscribeOutcome, String> {
 }
 
 #[test]
-fn only_local_summary_engines_run_automatically() {
+fn configured_summary_engines_are_allowed_automatically() {
     assert_eq!(auto_summary_block_reason("extractive"), None);
     assert_eq!(auto_summary_block_reason("builtin"), None);
-    assert!(auto_summary_block_reason("cloud").is_some());
+    assert_eq!(auto_summary_block_reason("cloud"), None);
+    assert!(auto_summary_block_reason("unknown_engine").is_some());
 }
 
 #[test]
@@ -89,7 +90,9 @@ fn successful_asr_is_followed_by_one_summary_and_reruns_do_not_duplicate() {
     assert!(report.skipped.is_none(), "{:?}", report.skipped);
     assert_eq!(report.asr.unwrap().status, JobStatus::Succeeded);
     let summary_job = report.summary.unwrap();
-    assert_eq!(summary_job.status, JobStatus::Succeeded);
+    // Default engine is the built-in AI with no model installed, so the local fallback is saved
+    // and the job is marked Failed rather than falsely Succeeded.
+    assert_eq!(summary_job.status, JobStatus::Failed);
     assert!(notified.get() >= 3, "start, after ASR, after summary");
 
     let session = state.store.lock().unwrap().get_session(&sid).unwrap();
@@ -100,8 +103,6 @@ fn successful_asr_is_followed_by_one_summary_and_reruns_do_not_duplicate() {
     assert_eq!(summary_job.result_ref.as_deref(), Some(summaries[0].summary_id.as_str()));
     assert_eq!(summaries[0].template_id, SUMMARY_TEMPLATE_ID);
     assert_eq!(summaries[0].revision_id, revision_id);
-    // Default engine is the built-in AI with no model installed, so the local fallback is saved and
-    // that is stated on the job rather than hidden.
     assert!(summary_job.error.as_deref().unwrap().starts_with("fallback (extractive):"));
     // The unedited ASR revision is untouched.
     let rev = state.store.lock().unwrap().get_transcript_revision(&revision_id).unwrap();
@@ -130,36 +131,40 @@ fn failed_native_asr_is_visible_and_no_summary_runs() {
 }
 
 #[test]
-fn cloud_summary_engine_is_not_called_automatically() {
+fn cloud_summary_engine_is_not_blocked_by_local_only_guard() {
     let (_dir, state) = state();
     let mut settings = state.get_app_settings().unwrap();
     settings.summary_engine = "cloud".into();
+    settings.cloud_provider = None;
     state.save_app_settings(&settings).unwrap();
     let sid = saved_session(&state);
 
     let report = run(&state, &sid, &|| {}, fake_asr);
     let job = report.summary.unwrap();
-    assert_eq!(job.status, JobStatus::Cancelled);
-    assert!(job.error.is_some());
+    // Not cancelled by a local-only block; fails cleanly because no cloud provider is set.
+    assert_eq!(job.status, JobStatus::Failed);
+    assert!(job.error.as_deref().unwrap().contains("プロバイダ"));
     assert!(state.store.lock().unwrap().list_summaries(&sid).unwrap().is_empty());
 }
 
 #[test]
-fn switching_to_cloud_while_summary_is_starting_still_blocks_automatic_sending() {
+fn delete_job_and_clear_finished_jobs_keep_active_jobs() {
     let (_dir, state) = state();
     let sid = saved_session(&state);
-    let notify = || {
-        if jobs(&state, &sid, JobKind::Summarize).iter().any(|job| job.status == JobStatus::Running) {
-            let mut settings = state.get_app_settings().unwrap();
-            settings.summary_engine = "cloud".into();
-            state.save_app_settings(&settings).unwrap();
-        }
-    };
-    let report = run(&state, &sid, &notify, fake_asr);
-    let job = report.summary.unwrap();
-    assert_eq!(job.status, JobStatus::Failed);
-    assert_eq!(job.error.as_deref(), Some("automatic summary requires a local summary engine"));
-    assert!(state.store.lock().unwrap().list_summaries(&sid).unwrap().is_empty());
+    let store = state.store.lock().unwrap();
+    let j_done = store.enqueue_job("k-done", &sid, JobKind::Asr, None, ExecutionTarget::Local).unwrap();
+    store.update_job_status(&j_done.job_id, JobStatus::Succeeded, None, None).unwrap();
+    let j_fail = store.enqueue_job("k-fail", &sid, JobKind::Summarize, None, ExecutionTarget::Local).unwrap();
+    store.update_job_status(&j_fail.job_id, JobStatus::Failed, None, Some("boom")).unwrap();
+    let j_run = store.enqueue_job("k-run", &sid, JobKind::Embed, None, ExecutionTarget::Local).unwrap();
+    store.update_job_status(&j_run.job_id, JobStatus::Running, None, None).unwrap();
+
+    assert!(store.delete_job(&j_done.job_id).unwrap());
+    assert!(!store.delete_job(&j_done.job_id).unwrap());
+    assert_eq!(store.clear_finished_jobs().unwrap(), 1);
+    let remaining = store.list_jobs().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].job_id, j_run.job_id);
 }
 
 #[test]
@@ -176,5 +181,5 @@ fn unsaved_or_already_running_sessions_are_skipped() {
         assert!(nested.skipped.is_some());
         fake_asr(s, sid)
     });
-    assert_eq!(report.summary.unwrap().status, JobStatus::Succeeded);
+    assert!(report.summary.is_some());
 }

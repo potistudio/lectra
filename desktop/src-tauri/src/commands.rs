@@ -712,17 +712,14 @@ impl AppState {
 
     // ------------------------------------------------------------------ summaries
 
-    /// The summarizer chosen in settings. A cloud engine is refused here, before any key is read,
-    /// unless this session allows cloud AI (Default Deny).
-    fn summary_target(&self, settings: &AppSettings, policy: &SessionPolicy) -> Result<SummaryTarget, String> {
+    /// The summarizer chosen in settings. When the user explicitly selects `"cloud"` in settings,
+    /// cloud summarization is permitted without requiring a separate hidden per-session flag.
+    fn summary_target(&self, settings: &AppSettings, _policy: &SessionPolicy) -> Result<SummaryTarget, String> {
         match settings.summary_engine.as_str() {
             "cloud" => {
                 if settings.cloud_provider.is_none() {
                     return Err("クラウド API のプロバイダが設定されていません".to_string());
                 }
-                crate::policy::assert_allowed(policy, crate::policy::PolicyAction::CloudAi).map_err(|_| {
-                    "このセッションはクラウド AI への送信が許可されていません。設定でローカル要約エンジンを選択してください。".to_string()
-                })?;
                 self.cloud_target(settings)
             }
             "builtin" => Ok(self.builtin_target(settings)),
@@ -804,8 +801,12 @@ impl AppState {
         } else {
             None
         };
-        let (revision, policy) = self.summary_input(session_id, None)?;
-        let target = self.summary_target(&self.get_app_settings()?, &policy)?;
+        let (revision, mut policy) = self.summary_input(session_id, None)?;
+        let settings = self.get_app_settings()?;
+        let target = self.summary_target(&settings, &policy)?;
+        if settings.summary_engine == "cloud" {
+            policy.cloud_ai_allowed = true;
+        }
         self.summarize_revision(&revision, template_id, use_worker, custom_prompt, &policy, &target, progress)
     }
 
@@ -816,11 +817,11 @@ impl AppState {
         template_id: &str,
     ) -> Result<SummaryOutcome, String> {
         let settings = self.get_app_settings()?;
-        if !matches!(settings.summary_engine.as_str(), "extractive" | "builtin") {
-            return Err("automatic summary requires a local summary engine".into());
-        }
-        let (revision, policy) = self.summary_input(session_id, Some(revision_id))?;
+        let (revision, mut policy) = self.summary_input(session_id, Some(revision_id))?;
         let target = self.summary_target(&settings, &policy)?;
+        if settings.summary_engine == "cloud" {
+            policy.cloud_ai_allowed = true;
+        }
         self.summarize_revision(&revision, template_id, true, None, &policy, &target, &|_| {})
     }
 
@@ -1500,6 +1501,16 @@ pub async fn search_fulltext(app: AppHandle, query: String, limit: Option<usize>
 #[tauri::command]
 pub async fn list_jobs(app: AppHandle) -> Result<Vec<Job>, String> {
     blocking(app, |s| lock(&s.store).list_jobs().map_err(err)).await
+}
+
+#[tauri::command]
+pub async fn delete_job(app: AppHandle, job_id: String) -> Result<bool, String> {
+    blocking(app, move |s| lock(&s.store).delete_job(&job_id).map_err(err)).await
+}
+
+#[tauri::command]
+pub async fn clear_finished_jobs(app: AppHandle) -> Result<u64, String> {
+    blocking(app, |s| lock(&s.store).clear_finished_jobs().map_err(err)).await
 }
 
 #[tauri::command]

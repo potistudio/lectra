@@ -1426,6 +1426,21 @@ impl LocalStore {
         Ok(())
     }
 
+    pub fn delete_job(&self, job_id: &str) -> StorageResult<bool> {
+        let deleted = self
+            .conn
+            .execute("DELETE FROM jobs WHERE job_id = ?1", params![job_id])?;
+        Ok(deleted > 0)
+    }
+
+    pub fn clear_finished_jobs(&self) -> StorageResult<u64> {
+        let deleted = self.conn.execute(
+            "DELETE FROM jobs WHERE status IN ('succeeded', 'failed', 'cancelled')",
+            [],
+        )?;
+        Ok(deleted as u64)
+    }
+
     // ---------------------------------------------------------------- settings (key-value)
 
     pub fn get_setting_raw(&self, key: &str) -> StorageResult<Option<serde_json::Value>> {
