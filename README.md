@@ -1,3 +1,5 @@
+<p align="center"><img src="desktop/src-tauri/icons/icon.svg" alt="Lectra" width="128" height="128"></p>
+
 # Lectra
 
 **Lectra** は、Zoom講義の録音からローカルASR文字起こし、要約、全文/意味検索、編集、エクスポート、そして任意の自宅サーバー同期・MCP連携までを一貫して行うローカルファーストな音声アーカイブシステムです。
