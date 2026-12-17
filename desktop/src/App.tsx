@@ -151,6 +151,8 @@ export const App: React.FC = () => {
   const audioReqId = useRef(0);
   const runtimePollTimer = useRef<number | null>(null);
   const autoSelectedOnboardingProfile = useRef(false);
+  const elapsedBaseMsRef = useRef(0);
+  const recordingSegmentStartRef = useRef<number | null>(null);
   const t = getMessages(locale);
   const waitingForZoom = zoomReconnectPending && settings.zoomAutoStart && recordingState === "paused";
   const showingSession = page === "detail" || page === "export";
@@ -370,6 +372,8 @@ export const App: React.FC = () => {
         const tpl = isTimetable ? ttMsgs.autoError : msgs.error;
         setErrorMsg(tpl.replace("{message}", e.message ?? ""));
       } else if (e.kind === "started") {
+        elapsedBaseMsRef.current = 0;
+        recordingSegmentStartRef.current = null;
         setElapsedMs(0);
         if (e.session_id) setSelectedSessionId(e.session_id);
         const tpl = isTimetable ? ttMsgs.autoStarted : msgs.started;
@@ -377,7 +381,11 @@ export const App: React.FC = () => {
       } else if (e.kind === "waiting_for_reconnect") {
         setNoticeMsg(null);
       } else {
-        if (e.kind === "stopped") setElapsedMs(0);
+        if (e.kind === "stopped") {
+          elapsedBaseMsRef.current = 0;
+          recordingSegmentStartRef.current = null;
+          setElapsedMs(0);
+        }
         if (isTimetable && e.kind === "stopped") {
           setNoticeMsg(ttMsgs.autoStopped);
         } else {
@@ -541,11 +549,29 @@ export const App: React.FC = () => {
   }, [selectedSessionId, loadSessionDetail, showingSession]);
 
   useEffect(() => {
+    if (recordingState === "idle") {
+      elapsedBaseMsRef.current = 0;
+      recordingSegmentStartRef.current = null;
+      setElapsedMs(0);
+      return;
+    }
     if (recordingState !== "recording") return;
-    const timer = window.setInterval(() => {
-      setElapsedMs((ms) => ms + 250);
-    }, 250);
-    return () => window.clearInterval(timer);
+    // Measure against wall-clock Date.now() so WebView timer throttling when minimized never drifts.
+    const startedAt = Date.now();
+    recordingSegmentStartRef.current = startedAt;
+    const sync = () => {
+      setElapsedMs(elapsedBaseMsRef.current + Math.max(0, Date.now() - startedAt));
+    };
+    sync();
+    const timer = window.setInterval(sync, 250);
+    return () => {
+      window.clearInterval(timer);
+      if (recordingSegmentStartRef.current !== null) {
+        elapsedBaseMsRef.current += Math.max(0, Date.now() - recordingSegmentStartRef.current);
+        recordingSegmentStartRef.current = null;
+        setElapsedMs(elapsedBaseMsRef.current);
+      }
+    };
   }, [recordingState]);
 
   useEffect(() => {
@@ -740,6 +766,8 @@ export const App: React.FC = () => {
     try {
       await desktopApi.stopRecording(elapsedMs);
       setZoomReconnectPending(false);
+      elapsedBaseMsRef.current = 0;
+      recordingSegmentStartRef.current = null;
       setElapsedMs(0);
       await refreshCore();
       showToast(t.home.recordingSaved, "success");
@@ -1101,6 +1129,8 @@ export const App: React.FC = () => {
               onStartRecording={async (title, courseId, audioSource) => {
                 setErrorMsg(null);
                 try {
+                  elapsedBaseMsRef.current = 0;
+                  recordingSegmentStartRef.current = null;
                   setElapsedMs(0);
                   const created = await desktopApi.startManualRecording(title, courseId, audioSource);
                   setMeterLevels(EMPTY_METER_LEVELS);
