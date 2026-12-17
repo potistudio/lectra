@@ -183,3 +183,32 @@ fn unsaved_or_already_running_sessions_are_skipped() {
     });
     assert!(report.summary.is_some());
 }
+
+#[test]
+fn empty_transcript_fails_cleanly_without_fallback_summary() {
+    let (_dir, state) = state();
+    let sid = saved_session(&state);
+    let report = run(&state, &sid, &|| {}, |s, sid| {
+        let store = s.store.lock().unwrap();
+        let job = store.enqueue_job(&format!("asr-empty:{sid}"), sid, JobKind::Asr, None, ExecutionTarget::Local).unwrap();
+        store.update_job_status(&job.job_id, JobStatus::Running, None, None).unwrap();
+        let rev = TranscriptRevision {
+            revision_id: Uuid::new_v4().to_string(),
+            session_id: sid.to_string(),
+            parent_revision_id: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            origin: TranscriptOrigin::Asr,
+            model_id: Some("test-asr".into()),
+            model_revision: Some("simulated".into()),
+            runtime: Some("test".into()),
+            transcript_mode: TranscriptMode::Verbatim,
+            segments: vec![],
+        };
+        let job = store.finish_asr_job(&job.job_id, &rev, true).unwrap();
+        Ok(TranscribeOutcome { job, revision: Some(rev), set_as_current: true, adapter: serde_json::Value::Null })
+    });
+    let summary_job = report.summary.unwrap();
+    assert_eq!(summary_job.status, JobStatus::Failed);
+    assert!(summary_job.error.as_deref().unwrap().contains("要約できる発話がありません"));
+    assert!(state.store.lock().unwrap().list_summaries(&sid).unwrap().is_empty());
+}

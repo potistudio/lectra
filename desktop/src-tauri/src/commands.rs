@@ -854,6 +854,19 @@ impl AppState {
         if custom_prompt.is_some() && (target.provider == SummaryTarget::EXTRACTIVE || !use_worker) {
             return Err("カスタム要約には指示に対応した AI 要約エンジンが必要です。".into());
         }
+        // Reject empty transcripts upfront so we never spin up an LLM or save a confusing
+        // fallback error for silent recordings.
+        let has_utterance = revision.segments.iter().any(|seg| {
+            let text = seg
+                .edited
+                .as_deref()
+                .or(seg.clean.as_deref())
+                .unwrap_or(seg.verbatim.as_str());
+            !text.trim().is_empty()
+        });
+        if !has_utterance {
+            return Err("要約できる発話がありません / No speech available to summarize".into());
+        }
         let mut fallback_reason = None;
         let mut summary = None;
         if target.provider == SummaryTarget::EXTRACTIVE {

@@ -20,17 +20,19 @@ interface ChatMessage {
 interface ChatPageProps {
   locale: Locale;
   courses: Course[];
+  defaultProvider?: "local" | "cloud";
   onOpenSession: (sessionId: string, seekMs?: number) => void;
 }
 
 export const ChatPage: React.FC<ChatPageProps> = ({
   locale,
   courses,
+  defaultProvider = "local",
   onOpenSession,
 }) => {
   const t = getMessages(locale);
   const [courseFilter, setCourseFilter] = useState("all");
-  const [provider, setProvider] = useState<"local" | "cloud">("local");
+  const [provider, setProvider] = useState<"local" | "cloud">(defaultProvider);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);

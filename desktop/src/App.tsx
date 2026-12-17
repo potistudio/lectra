@@ -1334,6 +1334,7 @@ export const App: React.FC = () => {
             <ChatPage
               locale={locale}
               courses={courses}
+              defaultProvider={settings.summaryEngine === "cloud" ? "cloud" : "local"}
               onOpenSession={handleOpenSession}
             />
           )}
