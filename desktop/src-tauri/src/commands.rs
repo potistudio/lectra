@@ -1753,7 +1753,115 @@ pub async fn detect_zoom_meeting(app: AppHandle) -> Result<crate::zoom_window::Z
     blocking(app, |s| {
         // Course lookup failure must not break detection; match against nothing instead.
         let courses = lock(&s.store).list_courses().unwrap_or_default();
-        Ok(crate::zoom_window::detect_zoom_meeting(&courses))
+        let mut status = crate::zoom_window::detect_zoom_meeting(&courses);
+        if status.in_meeting {
+            if let Ok(Some(tt_match)) = s.current_timetable_match(crate::timetable::DEFAULT_LEAD_MINUTES) {
+                status.suggested_title = Some(tt_match.suggested_title.clone());
+                if let Some(course) = courses.iter().find(|c| c.name == tt_match.course_title) {
+                    status.matched_course_id = Some(course.course_id.clone());
+                    status.matched_course_name = Some(course.name.clone());
+                } else if status.matched_course_name.is_none() {
+                    status.matched_course_name = Some(tt_match.course_title);
+                }
+            }
+        }
+        Ok(status)
     })
     .await
+}
+
+// ====================================================================== timetable
+
+impl AppState {
+    pub fn timetable_summary(&self) -> Result<crate::timetable::TimetableSummary, String> {
+        let store = lock(&self.store);
+        Ok(match crate::timetable::load_timetable(&store)? {
+            Some(data) => data.summary_now(),
+            None => crate::timetable::TimetableSummary::default(),
+        })
+    }
+
+    pub fn current_timetable_match(
+        &self,
+        lead_minutes: i64,
+    ) -> Result<Option<crate::timetable::TimetableMatch>, String> {
+        let store = lock(&self.store);
+        Ok(crate::timetable::load_timetable(&store)?
+            .and_then(|data| data.resolve_now(lead_minutes)))
+    }
+
+    pub fn import_timetable_json_str(
+        &self,
+        json_str: &str,
+    ) -> Result<crate::timetable::TimetableSummary, String> {
+        let data = crate::timetable::parse_timetable_json(json_str)?;
+        let store = lock(&self.store);
+        crate::timetable::save_timetable(&store, &data)?;
+        Ok(data.summary_now())
+    }
+
+    pub fn clear_timetable(&self) -> Result<(), String> {
+        let store = lock(&self.store);
+        crate::timetable::clear_timetable(&store)
+    }
+
+    /// Find an existing course with the exact name, or create one so auto-recorded lectures are
+    /// neatly grouped under their course.
+    pub fn find_or_create_course_by_name(&self, name: &str) -> Result<String, String> {
+        let trimmed = name.trim();
+        let store = lock(&self.store);
+        if let Some(existing) = store
+            .list_courses()
+            .map_err(err)?
+            .into_iter()
+            .find(|c| c.name == trimmed)
+        {
+            return Ok(existing.course_id);
+        }
+        let created = store
+            .create_course(trimmed, None, vec![])
+            .map_err(err)?;
+        Ok(created.course_id)
+    }
+}
+
+#[tauri::command]
+pub async fn get_timetable_summary(
+    app: AppHandle,
+) -> Result<crate::timetable::TimetableSummary, String> {
+    blocking(app, |s| s.timetable_summary()).await
+}
+
+#[tauri::command]
+pub async fn import_timetable_json(
+    app: AppHandle,
+    json: String,
+) -> Result<crate::timetable::TimetableSummary, String> {
+    blocking(app, move |s| s.import_timetable_json_str(&json)).await
+}
+
+#[tauri::command]
+pub async fn pick_and_import_timetable(
+    app: AppHandle,
+) -> Result<Option<crate::timetable::TimetableSummary>, String> {
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("時間割 JSON を選択 / Choose timetable JSON")
+        .add_filter("JSON", &["json"])
+        .pick_file()
+        .await;
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = file.path().to_path_buf();
+    blocking(app, move |s| {
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Failed to read timetable file: {e}"))?;
+        s.import_timetable_json_str(&raw).map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn clear_timetable(app: AppHandle) -> Result<(), String> {
+    blocking(app, |s| s.clear_timetable()).await
 }

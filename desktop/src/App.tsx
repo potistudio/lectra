@@ -22,6 +22,7 @@ import {
   PermissionActionResult,
   SelfTestResult,
   SessionAudio,
+  TimetableSummary,
   ZoomWindowStatus,
   defaultLlmFor,
   desktopApi,
@@ -64,6 +65,7 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
+  timetableAutoStart: false,
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
@@ -127,6 +129,7 @@ export const App: React.FC = () => {
   });
   const [permissionResult, setPermissionResult] = useState<PermissionActionResult | null>(null);
   const [zoomStatus, setZoomStatus] = useState<ZoomWindowStatus | null>(null);
+  const [timetableSummary, setTimetableSummary] = useState<TimetableSummary | null>(null);
   const [selfTestByModel, setSelfTestByModel] = useState<Record<string, SelfTestResult | undefined>>({});
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
 
@@ -321,6 +324,14 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const refreshTimetable = useCallback(async () => {
+    try {
+      setTimetableSummary(await desktopApi.getTimetableSummary());
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   const refreshCore = useCallback(async () => {
     try {
       const [c, s, j, r, activeId, m] = await Promise.all([
@@ -393,8 +404,9 @@ export const App: React.FC = () => {
       void refreshPrecheck();
       void refreshAsrRuntime();
       void refreshZoom();
+      void refreshTimetable();
     })();
-  }, [refreshAsrRuntime, refreshCore, refreshPrecheck, refreshZoom, showError]);
+  }, [refreshAsrRuntime, refreshCore, refreshPrecheck, refreshTimetable, refreshZoom, showError]);
 
   // Pre-select recommended ASR model during initial onboarding (GPU -> 2B, CPU -> Nano).
   useEffect(() => {
@@ -416,14 +428,15 @@ export const App: React.FC = () => {
     void desktopApi.saveSettings(next).then(setSettings).catch(() => {});
   }, [asrRuntimeDetection, settings, settingsReady]);
 
-  // Periodically check Zoom window title while idle on Home
+  // Periodically check Zoom window title and timetable schedule while idle on Home
   useEffect(() => {
     if (!settings.onboardingCompleted || page !== "home" || recordingState !== "idle") return;
     const timer = window.setInterval(() => {
       void refreshZoom();
+      void refreshTimetable();
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [settings.onboardingCompleted, page, recordingState, refreshZoom]);
+  }, [settings.onboardingCompleted, page, recordingState, refreshTimetable, refreshZoom]);
 
   const loadSessionDetail = useCallback(
     async (sessionId: string | null, opts?: { preservePlayback?: boolean }) => {
@@ -1070,6 +1083,7 @@ export const App: React.FC = () => {
               searchHits={searchHits}
               zoomStatus={zoomStatus}
               zoomAutoFillTitle={settings.zoomAutoFillTitle}
+              timetableMatch={timetableSummary?.current_match ?? null}
               onRefreshZoom={() => void refreshZoom()}
               onSearchChange={(q) => void handleSearch(q)}
               onStartRecording={async (title, courseId, audioSource) => {
@@ -1339,6 +1353,41 @@ export const App: React.FC = () => {
               onRequestMicPermission={() => void handleRequestMicPermission()}
               onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}
               onOpenOnboarding={() => setReopenedOnboarding(true)}
+              timetableSummary={timetableSummary}
+              onImportTimetableFile={async () => {
+                setErrorMsg(null);
+                try {
+                  const res = await desktopApi.pickAndImportTimetable();
+                  if (!res) return;
+                  setTimetableSummary(res);
+                  void refreshZoom();
+                  showToast(t.timetable.importedToast.replace("{count}", String(res.course_count)));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onImportTimetableJson={async (json) => {
+                setErrorMsg(null);
+                try {
+                  const res = await desktopApi.importTimetableJson(json);
+                  setTimetableSummary(res);
+                  void refreshZoom();
+                  showToast(t.timetable.importedToast.replace("{count}", String(res.course_count)));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onClearTimetable={async () => {
+                setErrorMsg(null);
+                try {
+                  await desktopApi.clearTimetable();
+                  await refreshTimetable();
+                  void refreshZoom();
+                  showToast(t.timetable.clearedToast);
+                } catch (err) {
+                  showError(err);
+                }
+              }}
             />
           )}
           </div>

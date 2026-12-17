@@ -206,6 +206,7 @@ export interface LocalSettingsState {
   autoRecordZoom: boolean;
   zoomAutoFillTitle: boolean;
   zoomAutoStart: boolean;
+  timetableAutoStart: boolean;
   zoomGraceSeconds: number;
   captureMic: boolean;
   defaultAsrModel: string;
@@ -282,6 +283,31 @@ export interface ZoomWindowStatus {
   note: string | null;
   /** True where Lectra can record the Zoom audio itself (Windows process loopback). */
   audio_capture_supported: boolean;
+}
+
+export interface TimetableMatch {
+  occurrence_key: string;
+  course_title: string;
+  session_number: number;
+  suggested_title: string;
+  term_name: string;
+  period_start: number;
+  period_end: number;
+  start_time: string;
+  end_time: string;
+  room: string | null;
+  is_online: boolean;
+}
+
+export interface TimetableSummary {
+  loaded: boolean;
+  source_app: string | null;
+  timetable_name: string | null;
+  year: number | null;
+  course_count: number;
+  active_term: string | null;
+  current_match: TimetableMatch | null;
+  next_match: TimetableMatch | null;
 }
 
 /** `mic`: default input device. `zoom`: only the Zoom client's audio (Windows). */
@@ -622,6 +648,7 @@ let demoSettings: LocalSettingsState = {
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
+  timetableAutoStart: false,
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
@@ -781,6 +808,7 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     autoRecordZoom: Boolean(raw.auto_record_enabled),
     zoomAutoFillTitle: raw.zoom_auto_fill_title !== undefined ? Boolean(raw.zoom_auto_fill_title) : true,
     zoomAutoStart: Boolean(raw.zoom_auto_start ?? false),
+    timetableAutoStart: Boolean(raw.timetable_auto_start ?? false),
     zoomGraceSeconds: Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000),
     captureMic: Boolean(raw.microphone_enabled ?? false),
     defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
@@ -809,6 +837,7 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     auto_record_enabled: s.autoRecordZoom,
     zoom_auto_fill_title: s.zoomAutoFillTitle,
     zoom_auto_start: s.zoomAutoStart,
+    timetable_auto_start: s.timetableAutoStart,
     reconnect_grace_ms: s.zoomGraceSeconds * 1000,
     asr_model_id: s.defaultAsrModel,
     live_asr_model_id: s.liveAsrModel,
@@ -1882,4 +1911,60 @@ export const desktopApi = {
       audio_capture_supported: true,
     };
   },
+
+  async getTimetableSummary(): Promise<TimetableSummary> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<TimetableSummary>("get_timetable_summary");
+    }
+    return { ...demoTimetableSummary };
+  },
+
+  async pickAndImportTimetable(): Promise<TimetableSummary | null> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<TimetableSummary | null>("pick_and_import_timetable");
+    }
+    return null;
+  },
+
+  async importTimetableJson(json: string): Promise<TimetableSummary> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<TimetableSummary>("import_timetable_json", { json });
+    }
+    const parsed = JSON.parse(json) as {
+      app?: string;
+      timetables?: { year?: number; name?: string; courses?: unknown[] }[];
+    };
+    const first = parsed.timetables?.[0];
+    demoTimetableSummary = {
+      loaded: Boolean(first),
+      source_app: parsed.app ?? null,
+      timetable_name: first?.name ?? null,
+      year: first?.year ?? null,
+      course_count: first?.courses?.length ?? 0,
+      active_term: null,
+      current_match: null,
+      next_match: null,
+    };
+    return { ...demoTimetableSummary };
+  },
+
+  async clearTimetable(): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("clear_timetable");
+      return;
+    }
+    demoTimetableSummary = { ...EMPTY_TIMETABLE_SUMMARY };
+  },
 };
+
+const EMPTY_TIMETABLE_SUMMARY: TimetableSummary = {
+  loaded: false,
+  source_app: null,
+  timetable_name: null,
+  year: null,
+  course_count: 0,
+  active_term: null,
+  current_match: null,
+  next_match: null,
+};
+let demoTimetableSummary: TimetableSummary = { ...EMPTY_TIMETABLE_SUMMARY };

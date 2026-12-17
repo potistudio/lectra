@@ -29,10 +29,11 @@ pub struct AutoEvent {
     pub message: Option<String>,
 }
 
-/// Poll Zoom meeting windows and drive automatic recordings. Runs on its own thread for the
-/// lifetime of the app; does nothing (and never probes windows) while the setting is off.
+/// Poll Zoom meeting windows and timetable schedule, driving automatic recordings.
+/// Runs on its own thread for the lifetime of the app; does nothing while both settings are off.
 pub fn run_loop(app: AppHandle) {
     let mut auto = ZoomAutoRecorder::default();
+    let mut timetable_auto = TimetableAutoRecorder::default();
     let epoch = Instant::now();
     loop {
         std::thread::sleep(POLL);
@@ -55,18 +56,32 @@ pub fn run_loop(app: AppHandle) {
             now_ms: epoch.elapsed().as_millis() as i64,
             grace_ms: settings.reconnect_grace_ms,
         });
-        let event = match action {
-            AutoAction::None => continue,
+        let zoom_event = match action {
+            AutoAction::None => None,
             AutoAction::Start => {
                 let status = status.unwrap_or_default();
-                let title = status
-                    .suggested_title
-                    .filter(|t| settings.zoom_auto_fill_title && !crate::zoom_window::is_generic_meeting_title(t))
-                    .unwrap_or_else(|| format!("Zoom 会議 {}", chrono::Local::now().format("%Y-%m-%d %H:%M")));
+                let tt_match = state
+                    .current_timetable_match(crate::timetable::DEFAULT_LEAD_MINUTES)
+                    .ok()
+                    .flatten();
+                let (title, course_id, mut tags) = if let Some(m) = tt_match {
+                    let cid = state
+                        .find_or_create_course_by_name(&m.course_title)
+                        .ok()
+                        .or(status.matched_course_id.clone());
+                    (m.suggested_title, cid, vec!["zoom".into(), "timetable".into(), "auto".into()])
+                } else {
+                    let title = status
+                        .suggested_title
+                        .filter(|t| settings.zoom_auto_fill_title && !crate::zoom_window::is_generic_meeting_title(t))
+                        .unwrap_or_else(|| format!("Zoom 会議 {}", chrono::Local::now().format("%Y-%m-%d %H:%M")));
+                    (title, status.matched_course_id.clone(), vec!["zoom".into(), "auto".into()])
+                };
+                tags.dedup();
                 let started = crate::commands::zoom_capture_source().and_then(|source| {
-                    state.start_recording(&title, status.matched_course_id.clone(), vec!["zoom".into(), "auto".into()], Some(source))
+                    state.start_recording(&title, course_id, tags, Some(source))
                 });
-                match started {
+                Some(match started {
                     Ok(session) => {
                         auto.started(session.session_id.clone());
                         AutoEvent { kind: "started", session_id: Some(session.session_id), message: Some(title) }
@@ -75,29 +90,108 @@ pub fn run_loop(app: AppHandle) {
                         auto.start_failed();
                         AutoEvent { kind: "error", session_id: None, message: Some(e) }
                     }
-                }
+                })
             }
             AutoAction::WaitForReconnect { pause } => {
                 let result = if pause { state.pause_recording().map(|_| ()) } else { Ok(()) };
-                outcome(result, "waiting_for_reconnect", active)
+                Some(outcome(result, "waiting_for_reconnect", active.clone()))
             }
             AutoAction::Reconnected { resume } => {
                 let result = if resume { state.resume_recording().map(|_| ()) } else { Ok(()) };
-                outcome(result, if resume { "resumed" } else { "reconnected" }, active)
+                Some(outcome(result, if resume { "resumed" } else { "reconnected" }, active.clone()))
             }
             AutoAction::Stop => {
-                let Some(session_id) = active else { continue };
-                let result = match state.stop_recording_for(&session_id) {
-                    Ok(false) => continue, // Already saved or replaced by a manual recording.
-                    Ok(true) => Ok(()),
-                    Err(error) => Err(error),
-                };
-                // Saved by the automatic stop (after the reconnect grace, if any): process it.
-                crate::auto_process::spawn(app.clone(), session_id.clone());
-                outcome(result, "stopped", Some(session_id))
+                if let Some(session_id) = active.clone() {
+                    let result = match state.stop_recording_for(&session_id) {
+                        Ok(false) => None, // Already saved or replaced by a manual recording.
+                        Ok(true) => Some(Ok(())),
+                        Err(error) => Some(Err(error)),
+                    };
+                    if let Some(result) = result {
+                        // Saved by the automatic stop (after the reconnect grace, if any): process it.
+                        crate::auto_process::spawn(app.clone(), session_id.clone());
+                        Some(outcome(result, "stopped", Some(session_id)))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
             }
         };
-        let _ = app.emit(EVENT, event);
+        if let Some(event) = zoom_event {
+            let _ = app.emit(EVENT, event);
+            continue;
+        }
+
+        // Schedule-driven automatic recording from the imported timetable (off by default).
+        let tt_now = if settings.timetable_auto_start {
+            // Lead 0 min so recording begins right at class start and stops at class end.
+            state.current_timetable_match(0).ok().flatten()
+        } else {
+            None
+        };
+        let rec_state = state.recording_state();
+        let active = state.active_session_id();
+        let tt_action = timetable_auto.step(TimetableInput {
+            enabled: settings.timetable_auto_start,
+            occurrence_key: tt_now.as_ref().map(|m| m.occurrence_key.as_str()),
+            state: &rec_state,
+            active_session_id: active.as_deref(),
+        });
+        let tt_event = match tt_action {
+            TimetableAction::None => None,
+            TimetableAction::Start => {
+                let Some(m) = tt_now else { continue };
+                let course_id = state.find_or_create_course_by_name(&m.course_title).ok();
+                let (source, tags) = if cfg!(windows) && m.is_online {
+                    match crate::commands::zoom_capture_source() {
+                        Ok(src) => (src, vec!["zoom".into(), "timetable".into(), "auto".into()]),
+                        Err(_) => (
+                            crate::audio_capture::CaptureSource::DefaultInput,
+                            vec!["timetable".into(), "auto".into()],
+                        ),
+                    }
+                } else {
+                    (
+                        crate::audio_capture::CaptureSource::DefaultInput,
+                        vec!["timetable".into(), "auto".into()],
+                    )
+                };
+                Some(match state.start_recording(&m.suggested_title, course_id, tags, Some(source)) {
+                    Ok(session) => {
+                        timetable_auto.started(session.session_id.clone(), m.occurrence_key);
+                        AutoEvent {
+                            kind: "started",
+                            session_id: Some(session.session_id),
+                            message: Some(m.suggested_title),
+                        }
+                    }
+                    Err(e) => {
+                        timetable_auto.start_failed(m.occurrence_key);
+                        AutoEvent { kind: "error", session_id: None, message: Some(e) }
+                    }
+                })
+            }
+            TimetableAction::Stop => {
+                let Some(session_id) = active else { continue };
+                match state.stop_recording_for(&session_id) {
+                    Ok(false) => None,
+                    Ok(true) => {
+                        crate::auto_process::spawn(app.clone(), session_id.clone());
+                        Some(AutoEvent { kind: "stopped", session_id: Some(session_id), message: None })
+                    }
+                    Err(error) => Some(AutoEvent {
+                        kind: "error",
+                        session_id: Some(session_id),
+                        message: Some(error),
+                    }),
+                }
+            }
+        };
+        if let Some(event) = tt_event {
+            let _ = app.emit(EVENT, event);
+        }
     }
 }
 
@@ -208,6 +302,72 @@ impl ZoomAutoRecorder {
         self.auto_session = None;
         self.missing_since_ms = None;
         self.paused_by_auto = false;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimetableAction {
+    None,
+    Start,
+    Stop,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TimetableInput<'a> {
+    pub enabled: bool,
+    pub occurrence_key: Option<&'a str>,
+    pub state: &'a RecordingState,
+    pub active_session_id: Option<&'a str>,
+}
+
+/// Pure state machine for timetable-driven automatic recording.
+#[derive(Debug, Default)]
+pub struct TimetableAutoRecorder {
+    auto_session: Option<String>,
+    active_key: Option<String>,
+    suppressed_key: Option<String>,
+}
+
+impl TimetableAutoRecorder {
+    pub fn step(&mut self, i: TimetableInput<'_>) -> TimetableAction {
+        if let Some(own) = &self.auto_session {
+            if i.active_session_id != Some(own.as_str()) {
+                // User stopped or replaced our recording: suppress re-starting this occurrence.
+                self.suppressed_key = self.active_key.take();
+                self.auto_session = None;
+            }
+        }
+        if self.suppressed_key.as_deref() != i.occurrence_key {
+            if i.occurrence_key.is_none() || self.auto_session.is_none() {
+                self.suppressed_key = None;
+            }
+        }
+        if !i.enabled {
+            return TimetableAction::None;
+        }
+        if self.auto_session.is_some() {
+            if self.active_key.as_deref() != i.occurrence_key {
+                self.auto_session = None;
+                self.active_key = None;
+                return TimetableAction::Stop;
+            }
+            return TimetableAction::None;
+        }
+        if let Some(key) = i.occurrence_key {
+            if *i.state == RecordingState::Idle && self.suppressed_key.as_deref() != Some(key) {
+                return TimetableAction::Start;
+            }
+        }
+        TimetableAction::None
+    }
+
+    pub fn started(&mut self, session_id: String, occurrence_key: String) {
+        self.auto_session = Some(session_id);
+        self.active_key = Some(occurrence_key);
+    }
+
+    pub fn start_failed(&mut self, occurrence_key: String) {
+        self.suppressed_key = Some(occurrence_key);
     }
 }
 
@@ -368,5 +528,72 @@ mod tests {
         assert_eq!(s.tick(true, true, 3_000), AutoAction::None);
         s.tick(true, false, 6_000);
         assert_eq!(s.tick(true, true, 9_000), AutoAction::Start);
+    }
+
+    #[test]
+    fn timetable_auto_starts_stops_and_respects_user_stop() {
+        let mut tt = TimetableAutoRecorder::default();
+        // Disabled -> never starts
+        assert_eq!(
+            tt.step(TimetableInput {
+                enabled: false,
+                occurrence_key: Some("2026-12-17:4:Law"),
+                state: &RecordingState::Idle,
+                active_session_id: None,
+            }),
+            TimetableAction::None
+        );
+        // Enabled + active class -> Start
+        assert_eq!(
+            tt.step(TimetableInput {
+                enabled: true,
+                occurrence_key: Some("2026-12-17:4:Law"),
+                state: &RecordingState::Idle,
+                active_session_id: None,
+            }),
+            TimetableAction::Start
+        );
+        tt.started("s1".into(), "2026-12-17:4:Law".into());
+        // Same class continues -> None
+        assert_eq!(
+            tt.step(TimetableInput {
+                enabled: true,
+                occurrence_key: Some("2026-12-17:4:Law"),
+                state: &RecordingState::Recording,
+                active_session_id: Some("s1"),
+            }),
+            TimetableAction::None
+        );
+        // User stops manually -> suppressed for same class
+        assert_eq!(
+            tt.step(TimetableInput {
+                enabled: true,
+                occurrence_key: Some("2026-12-17:4:Law"),
+                state: &RecordingState::Idle,
+                active_session_id: None,
+            }),
+            TimetableAction::None
+        );
+        // Next class starts -> Start
+        assert_eq!(
+            tt.step(TimetableInput {
+                enabled: true,
+                occurrence_key: Some("2026-12-17:5:Ethics"),
+                state: &RecordingState::Idle,
+                active_session_id: None,
+            }),
+            TimetableAction::Start
+        );
+        tt.started("s2".into(), "2026-12-17:5:Ethics".into());
+        // Class ends -> Stop
+        assert_eq!(
+            tt.step(TimetableInput {
+                enabled: true,
+                occurrence_key: None,
+                state: &RecordingState::Recording,
+                active_session_id: Some("s2"),
+            }),
+            TimetableAction::Stop
+        );
     }
 }

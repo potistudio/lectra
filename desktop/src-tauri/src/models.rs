@@ -340,6 +340,8 @@ pub struct AppSettings {
     pub zoom_auto_fill_title: bool,
     /// Start recording automatically when a Zoom meeting is detected (off by default).
     pub zoom_auto_start: bool,
+    /// Start/stop recording automatically on imported timetable class hours (off by default).
+    pub timetable_auto_start: bool,
     /// Retention period in days (0 = unlimited, SPEC-01 §11). Stored only; not yet enforced.
     pub retention_days: i64,
 }
@@ -369,6 +371,7 @@ impl Default for AppSettings {
             summary_engine: "builtin".into(),
             zoom_auto_fill_title: true,
             zoom_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF
+            timetable_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF
             retention_days: 365,
         }
     }

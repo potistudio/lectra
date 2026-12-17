@@ -21,6 +21,7 @@ pub mod sync_outbox;
 pub mod worker_bridge;
 pub mod secrets;
 pub mod storage_location;
+pub mod timetable;
 pub mod zoom_auto;
 pub mod zoom_window;
 
@@ -230,6 +231,10 @@ pub fn run() {
             commands::request_microphone_permission,
             commands::open_privacy_settings,
             commands::detect_zoom_meeting,
+            commands::get_timetable_summary,
+            commands::pick_and_import_timetable,
+            commands::import_timetable_json,
+            commands::clear_timetable,
         ])
         .build(tauri::generate_context!());
     match result {

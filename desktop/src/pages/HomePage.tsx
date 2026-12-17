@@ -8,7 +8,7 @@ import {
   formatMsShort,
 } from "@lectra/schema";
 import { Button, IconButton, TextField } from "@serendie/ui";
-import { RecordingAudioSource, ZoomWindowStatus, isTauriRuntime } from "../api/client";
+import { RecordingAudioSource, TimetableMatch, ZoomWindowStatus, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { HighlightText } from "../components/HighlightText";
 import {
@@ -35,6 +35,7 @@ interface HomePageProps {
   searchHits: SearchHit[];
   zoomStatus: ZoomWindowStatus | null;
   zoomAutoFillTitle: boolean;
+  timetableMatch: TimetableMatch | null;
   onRefreshZoom: () => void;
   onSearchChange: (q: string) => void;
   onStartRecording: (title: string, courseId: string | null, audioSource: RecordingAudioSource) => void;
@@ -63,6 +64,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   searchHits,
   zoomStatus,
   zoomAutoFillTitle,
+  timetableMatch,
   onRefreshZoom,
   onSearchChange,
   onStartRecording,
@@ -112,16 +114,25 @@ export const HomePage: React.FC<HomePageProps> = ({
     [zoomCaptureSupported, t.home.sourceMic, t.home.sourceZoom, t.home.sourceZoomUnsupported]
   );
 
-  // Auto-fill title & matched course when Zoom meeting window is detected
+  // Auto-fill title & matched course when Zoom meeting window or timetable class is detected
   useEffect(() => {
-    if (!zoomAutoFillTitle || isActive || !zoomStatus?.in_meeting || !zoomStatus.suggested_title) {
+    if (isActive) return;
+    if (timetableMatch) {
+      setTitle((prev) => (prev.trim() === "" ? timetableMatch.suggested_title : prev));
+      const matchedCourse = courses.find((c) => c.name === timetableMatch.course_title);
+      if (matchedCourse) {
+        setCourseId((prev) => (prev === "" ? matchedCourse.course_id : prev));
+      }
+      return;
+    }
+    if (!zoomAutoFillTitle || !zoomStatus?.in_meeting || !zoomStatus.suggested_title) {
       return;
     }
     setTitle((prev) => (prev.trim() === "" ? zoomStatus.suggested_title ?? prev : prev));
     if (zoomStatus.matched_course_id) {
       setCourseId((prev) => (prev === "" ? zoomStatus.matched_course_id ?? prev : prev));
     }
-  }, [zoomStatus, zoomAutoFillTitle, isActive]);
+  }, [zoomStatus, zoomAutoFillTitle, timetableMatch, courses, isActive]);
 
   // Switch to Zoom audio once a meeting is detected, unless the user picked a source themselves.
   useEffect(() => {
@@ -197,6 +208,53 @@ export const HomePage: React.FC<HomePageProps> = ({
               }
             >
               {t.home.recordMeeting}
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {/* Timetable Current Lecture Bar (shown when not already covered by the Zoom meeting bar) */}
+      {!zoomStatus?.in_meeting && timetableMatch && !isActive && (
+        <section className="card-accent row-between">
+          <div className="row-md">
+            <SymIcon name="clock" size="md" className="sd-icon-primary" />
+            <div>
+              <div className="section-label">
+                {t.timetable.homeDetected}{" "}
+                <span>{timetableMatch.suggested_title}</span>
+              </div>
+              <div className="muted mono tabular-nums">
+                {timetableMatch.start_time}–{timetableMatch.end_time}
+                {timetableMatch.room ? ` · ${timetableMatch.room}` : ""}
+              </div>
+            </div>
+          </div>
+          <div className="row">
+            <Button
+              styleType="outlined"
+              size="small"
+              onClick={() => {
+                setTitle(timetableMatch.suggested_title);
+                const matchedCourse = courses.find((c) => c.name === timetableMatch.course_title);
+                if (matchedCourse) setCourseId(matchedCourse.course_id);
+              }}
+            >
+              {t.timetable.useTitle}
+            </Button>
+            <Button
+              styleType="filled"
+              size="medium"
+              leftIcon={<SymIcon name="mic" size="sm" />}
+              onClick={() => {
+                const matchedCourse = courses.find((c) => c.name === timetableMatch.course_title);
+                onStartRecording(
+                  timetableMatch.suggested_title,
+                  matchedCourse?.course_id ?? (courseId || null),
+                  audioSource
+                );
+              }}
+            >
+              {t.timetable.recordClass}
             </Button>
           </div>
         </section>

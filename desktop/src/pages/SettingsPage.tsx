@@ -7,6 +7,8 @@ import {
   LocalSettingsState,
   ModelItem,
   SelfTestResult,
+  TimetableSummary,
+  isTauriRuntime,
 } from "../api/client";
 import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { AppUpdateCard } from "../components/AppUpdateCard";
@@ -53,6 +55,10 @@ interface SettingsPageProps {
   onRequestMicPermission: () => void;
   onOpenPrivacySettings: (kind: "microphone" | "audio_capture" | "screen_recording") => void;
   onOpenOnboarding: () => void;
+  timetableSummary: TimetableSummary | null;
+  onImportTimetableFile: () => void;
+  onImportTimetableJson: (json: string) => void;
+  onClearTimetable: () => void;
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
@@ -83,6 +89,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onRequestMicPermission,
   onOpenPrivacySettings,
   onOpenOnboarding,
+  timetableSummary,
+  onImportTimetableFile,
+  onImportTimetableJson,
+  onClearTimetable,
 }) => {
   const [tab, setTab] = useState<SettingsTab>("general");
   const [customRetentionMode, setCustomRetentionMode] = useState(false);
@@ -283,6 +293,102 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   }}
                 />
               </div>
+            </div>
+          </section>
+
+          <section className="card stack">
+            <h2 className="card-title">
+              <SymIcon name="clock" size="sm" className="sd-icon-primary" />
+              {t.timetable.title}
+            </h2>
+            <p className="muted">{t.timetable.description}</p>
+
+            {timetableSummary?.loaded ? (
+              <div className="card-subtle stack-xs">
+                <div className="row-between">
+                  <strong>
+                    {t.timetable.summaryLine
+                      .replace("{name}", timetableSummary.timetable_name ?? "")
+                      .replace("{count}", String(timetableSummary.course_count))}
+                  </strong>
+                  {timetableSummary.active_term && (
+                    <StatusBadge tone="primary" size="small">
+                      {t.timetable.activeTerm.replace("{term}", timetableSummary.active_term)}
+                    </StatusBadge>
+                  )}
+                </div>
+                {timetableSummary.current_match && (
+                  <div className="muted tabular-nums">
+                    {t.timetable.currentClass
+                      .replace("{title}", timetableSummary.current_match.suggested_title)
+                      .replace("{start}", timetableSummary.current_match.start_time)
+                      .replace("{end}", timetableSummary.current_match.end_time)}
+                  </div>
+                )}
+                {timetableSummary.next_match && (
+                  <div className="muted tabular-nums">
+                    {t.timetable.nextClass
+                      .replace("{title}", timetableSummary.next_match.suggested_title)
+                      .replace("{start}", timetableSummary.next_match.start_time)
+                      .replace("{end}", timetableSummary.next_match.end_time)}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="muted">{t.timetable.notLoaded}</p>
+            )}
+
+            <div className="row">
+              {isTauriRuntime() ? (
+                <Button
+                  styleType="outlined"
+                  size="small"
+                  leftIcon={<SymIcon name="file-upload" size="xs" />}
+                  onClick={onImportTimetableFile}
+                >
+                  {t.timetable.importBtn}
+                </Button>
+              ) : (
+                <label className="sd-file-label sd-file-label-sm">
+                  <SymIcon name="file-upload" size="xs" />
+                  <span>{t.timetable.importBtn}</span>
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    className="sd-sr-input"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      void file.text().then((txt) => onImportTimetableJson(txt));
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              )}
+              {timetableSummary?.loaded && (
+                <Button
+                  styleType="ghost"
+                  size="small"
+                  leftIcon={<SymIcon name="trash" size="xs" />}
+                  onClick={onClearTimetable}
+                >
+                  {t.timetable.clearBtn}
+                </Button>
+              )}
+            </div>
+
+            <Divider color="light" />
+
+            <div className="switch-row">
+              <Switch
+                label={t.timetable.autoStartLabel}
+                helperText={t.timetable.autoStartHint}
+                disabled={!timetableSummary?.loaded}
+                checked={settings.timetableAutoStart}
+                onCheckedChange={(details) =>
+                  onUpdateSettings({ timetableAutoStart: details.checked })
+                }
+              />
             </div>
           </section>
 
