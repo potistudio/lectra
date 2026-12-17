@@ -19,6 +19,27 @@ use tauri::AppHandle;
 
 const MAX_SEGMENTS: usize = 120;
 const MAX_CONTEXT_BYTES: usize = 10_000;
+/// Sub-frame size (50 ms at 16 kHz) for speech-energy detection so a brief utterance inside a
+/// mostly silent window is never skipped, while steady room floor noise is ignored.
+const SPEECH_FRAME_SAMPLES: usize = (TARGET_SAMPLE_RATE as usize * 50) / 1000;
+/// RMS threshold (i16 scale, ~-44 dBFS) aligned with `LIVE_VAD_SILENCE_RMS`.
+const SPEECH_FRAME_RMS_THRESHOLD: f64 = 200.0;
+
+fn has_speech_energy(samples: &[i16]) -> bool {
+    if samples.is_empty() {
+        return false;
+    }
+    samples.chunks(SPEECH_FRAME_SAMPLES).any(|chunk| {
+        let sum_sq: f64 = chunk
+            .iter()
+            .map(|&s| {
+                let v = f64::from(s);
+                v * v
+            })
+            .sum();
+        (sum_sq / chunk.len() as f64).sqrt() >= SPEECH_FRAME_RMS_THRESHOLD
+    })
+}
 
 #[derive(Clone, Serialize, Debug, PartialEq, Eq)]
 struct LiveSegment {
@@ -273,12 +294,8 @@ impl AppState {
             return Ok(Some(snapshot));
         };
         let mut segments = Vec::new();
-        // Skip digital silence/very low-level noise without spinning up the model.
-        if window
-            .samples
-            .iter()
-            .any(|sample| sample.unsigned_abs() > 32)
-        {
+        // Skip silence and low room-floor noise without spinning up the model.
+        if has_speech_energy(&window.samples) {
             let model = AsrModel::installed(&model_status)?;
             let wav = encode_wav_pcm16(&window.samples, TARGET_SAMPLE_RATE, 1);
             let audio = AudioInput {
@@ -524,5 +541,19 @@ mod tests {
     fn english_prefix_never_splits_mid_word() {
         assert_eq!(stable_common_prefix("hello wor", "hello world"), "hello ");
         assert_eq!(stable_common_prefix("hello world", "hello world today"), "hello world");
+    }
+
+    #[test]
+    fn speech_energy_skips_floor_noise_and_detects_short_utterances() {
+        assert!(!has_speech_energy(&[]));
+        assert!(!has_speech_energy(&vec![0; 16_000]));
+        // Low ambient floor noise (~-52 dBFS) should not trigger inference.
+        assert!(!has_speech_energy(&vec![80; 16_000]));
+        // A brief 100 ms speech burst inside 2 s of silence must trigger inference.
+        let mut mixed = vec![50; 32_000];
+        for s in &mut mixed[8_000..9_600] {
+            *s = 1200;
+        }
+        assert!(has_speech_energy(&mixed));
     }
 }
