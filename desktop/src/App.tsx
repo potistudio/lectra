@@ -533,7 +533,7 @@ export const App: React.FC = () => {
         const levels = await desktopApi.getAudioLevels();
         if (cancelled) return;
         setMeterLevels(levels);
-        const waitMs = Math.max(0, 33 - (performance.now() - startedAt));
+        const waitMs = Math.max(0, 80 - (performance.now() - startedAt));
         timer = window.setTimeout(poll, waitMs);
       } catch (err) {
         if (!cancelled) showError(err);

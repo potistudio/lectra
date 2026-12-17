@@ -33,8 +33,9 @@ pub const CHUNK_MS: i64 = 30_000;
 pub const LEVEL_HISTORY: usize = 128;
 const CHUNK_SAMPLES: usize = (TARGET_SAMPLE_RATE as i64 * CHUNK_MS / 1000) as usize;
 const CHANNEL_CAPACITY: usize = 512;
-/// Window used for one RMS level reading (10 ms at 16 kHz).
-const LEVEL_WINDOW: usize = (TARGET_SAMPLE_RATE / 100) as usize;
+/// Window used for one RMS level reading (80 ms at 16 kHz -> ~10.2 s across 128 bars).
+/// Larger windows keep the live waveform calm instead of scrolling past in ~1 s.
+const LEVEL_WINDOW: usize = (TARGET_SAMPLE_RATE as usize * 80) / 1000;
 const LIVE_WINDOW: usize = TARGET_SAMPLE_RATE as usize * 6;
 const LIVE_BUFFER: usize = LIVE_WINDOW * 4;
 
@@ -936,8 +937,12 @@ mod tests {
         cap.pause().unwrap();
         let lvl = cap.level();
         assert_eq!(lvl.history.len(), 128);
-        assert!(lvl.history[..78].iter().all(|&level| level == 0.0));
-        assert!(lvl.history[78..127].iter().all(|&level| level > 0.5));
+        // 500 ms at 16 kHz = 8000 samples (resampler emits 7999 -> 6 full 80 ms windows),
+        // followed by the zero appended on pause.
+        let expected_bars = (500 * TARGET_SAMPLE_RATE as usize / 1000 - 1) / LEVEL_WINDOW;
+        let first_bar = LEVEL_HISTORY - 1 - expected_bars;
+        assert!(lvl.history[..first_bar].iter().all(|&level| level == 0.0));
+        assert!(lvl.history[first_bar..LEVEL_HISTORY - 1].iter().all(|&level| level > 0.5));
         assert_eq!(lvl.level, 0.0); // Pausing appends a zero reading.
         assert!(lvl.paused);
         cap.stop().unwrap();
