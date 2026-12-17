@@ -24,11 +24,14 @@ export function useLlmRuntime() {
   }, [refresh]);
 
   const active = isLlmRuntimeActive(status);
+  const installedNow = status?.state === "installed";
   useEffect(() => {
-    if (!active) return;
-    const id = window.setInterval(() => void refresh(), 500);
+    if (installedNow) return;
+    // Fast while installing; slowly otherwise, since a model download or a summary can start
+    // the install from the backend.
+    const id = window.setInterval(() => void refresh(), active ? 500 : 3000);
     return () => window.clearInterval(id);
-  }, [active, refresh]);
+  }, [active, installedNow, refresh]);
 
   const start = useCallback(async () => {
     setError(null);
@@ -51,6 +54,5 @@ export function useLlmRuntime() {
     }
   }, []);
 
-  const installed = status?.state === "installed";
-  return { status, error, active: active || starting, installed, start, cancel, refresh };
+  return { status, error, active: active || starting, installed: installedNow, start, cancel, refresh };
 }

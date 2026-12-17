@@ -39,6 +39,7 @@ const READ_BUF: usize = 256 * 1024;
 pub const CONTEXT_TOKENS: u32 = 16384;
 const LOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LlamaVariant {
@@ -304,6 +305,22 @@ impl LlmRuntime {
         Ok(self.status())
     }
 
+    /// The installed `llama-server`, installing the runtime first when a built-in model is
+    /// already on disk but the engine is not (e.g. the model was fetched from the model list).
+    fn ensure_installed(self: &Arc<Self>, timeout: Duration) -> Result<PathBuf, String> {
+        if let Some(exe) = installed_exe(&self.data_dir) {
+            return Ok(exe);
+        }
+        self.start_install()?;
+        let st = self.wait(timeout);
+        installed_exe(&self.data_dir).ok_or_else(|| {
+            format!(
+                "built-in AI engine (llama.cpp) is not installed: {}",
+                st.error.unwrap_or_else(|| format!("install {:?}", st.state))
+            )
+        })
+    }
+
     pub fn cancel(&self) -> LlmRuntimeStatus {
         lock(&self.inner).cancel.store(true, Ordering::SeqCst);
         if let Some(abort) = lock(&self.abort).as_ref() {
@@ -435,8 +452,7 @@ impl LlmRuntime {
     /// Start (or reuse) `llama-server` for `model` and wait until it answers. The lease keeps
     /// the server from being stopped as idle until it is dropped.
     pub fn ensure_server(self: &Arc<Self>, model: &Path) -> Result<(LlmEndpoint, LlmLease), String> {
-        let exe = installed_exe(&self.data_dir)
-            .ok_or("内蔵 AI のランタイムが未インストールです（設定 → 要約） / built-in LLM runtime is not installed")?;
+        let exe = self.ensure_installed(INSTALL_TIMEOUT)?;
         if !model.is_file() {
             return Err(format!("model file {} is missing; download the model again", model.display()));
         }
@@ -555,11 +571,12 @@ mod tests {
     }
 
     #[test]
-    fn server_needs_an_installed_runtime() {
+    fn server_installs_the_runtime_first_and_reports_a_failed_install() {
         let dir = tempfile::tempdir().unwrap();
         let rt = LlmRuntime::new(dir.path(), Arc::new(Fixed(vec![])));
         let err = rt.ensure_server(&dir.path().join("m.gguf")).err().unwrap();
-        assert!(err.contains("runtime"));
+        assert!(err.contains("not installed"), "{err}");
+        assert_eq!(rt.status().state, RuntimeInstallState::Failed, "an install was attempted");
         assert_eq!(rt.in_use.load(Ordering::SeqCst), 0);
     }
 

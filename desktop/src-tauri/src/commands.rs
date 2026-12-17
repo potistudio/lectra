@@ -1061,7 +1061,14 @@ impl AppState {
         source_url: Option<&str>,
         expected_sha256: Option<&str>,
     ) -> Result<ModelStatus, String> {
-        self.models.start_download(model_id, quantization, source_url, expected_sha256).map_err(err)
+        let status = self.models.start_download(model_id, quantization, source_url, expected_sha256).map_err(err)?;
+        // A built-in model is useless without llama.cpp: fetch the engine alongside it.
+        if status.kind == model_manager::ModelKind::Llm
+            && status.install_method == model_manager::InstallMethod::DirectDownload
+        {
+            let _ = self.llm.start_install();
+        }
+        Ok(status)
     }
 
     pub fn model_status(&self, model_id: &str) -> Result<ModelStatus, String> {
