@@ -140,6 +140,9 @@ const dict = {
       homeDetected: "時間割の授業:",
       useTitle: "タイトルに反映",
       recordClass: "この授業を録音",
+      autoStarted: "時間割の録音を開始しました：{title}",
+      autoStopped: "時間割の録音を自動で保存しました。",
+      autoError: "時間割の自動録音エラー：{message}",
     },
     appTagline: "ローカル完結・講義アーカイブ",
     nav: {
@@ -696,6 +699,9 @@ const dict = {
       homeDetected: "Scheduled class:",
       useTitle: "Use Title",
       recordClass: "Record Class",
+      autoStarted: "Started scheduled class recording: {title}",
+      autoStopped: "The scheduled class recording was saved automatically.",
+      autoError: "Scheduled auto-record error: {message}",
     },
     appTagline: "Local-First Lecture Archive",
     nav: {

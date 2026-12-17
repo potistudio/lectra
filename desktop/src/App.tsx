@@ -361,19 +361,28 @@ export const App: React.FC = () => {
     let unlisten: (() => void) | null = null;
     let disposed = false;
     void onZoomAutoRecord((e) => {
-      const msgs = getMessages(locale).zoomAuto;
-      setZoomReconnectPending(e.kind === "waiting_for_reconnect");
+      const allMsgs = getMessages(locale);
+      const msgs = allMsgs.zoomAuto;
+      const ttMsgs = allMsgs.timetable;
+      const isTimetable = e.source === "timetable";
+      setZoomReconnectPending(!isTimetable && e.kind === "waiting_for_reconnect");
       if (e.kind === "error") {
-        setErrorMsg(msgs.error.replace("{message}", e.message ?? ""));
+        const tpl = isTimetable ? ttMsgs.autoError : msgs.error;
+        setErrorMsg(tpl.replace("{message}", e.message ?? ""));
       } else if (e.kind === "started") {
         setElapsedMs(0);
         if (e.session_id) setSelectedSessionId(e.session_id);
-        setNoticeMsg(msgs.started.replace("{title}", e.message ?? ""));
+        const tpl = isTimetable ? ttMsgs.autoStarted : msgs.started;
+        setNoticeMsg(tpl.replace("{title}", e.message ?? ""));
       } else if (e.kind === "waiting_for_reconnect") {
         setNoticeMsg(null);
       } else {
         if (e.kind === "stopped") setElapsedMs(0);
-        setNoticeMsg(msgs[e.kind]);
+        if (isTimetable && e.kind === "stopped") {
+          setNoticeMsg(ttMsgs.autoStopped);
+        } else {
+          setNoticeMsg(msgs[e.kind]);
+        }
       }
       void refreshCore();
       void refreshZoom();

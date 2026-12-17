@@ -48,9 +48,10 @@ export interface StorageLocations {
   models_free_bytes: number | null;
 }
 
-/** Emitted by the Rust Zoom auto-recorder (`zoom_auto.rs`). */
+/** Emitted by the Rust Zoom / timetable auto-recorder (`zoom_auto.rs`). */
 export interface ZoomAutoRecordEvent {
   kind: "started" | "waiting_for_reconnect" | "reconnected" | "resumed" | "stopped" | "error";
+  source?: "zoom" | "timetable";
   session_id: string | null;
   message: string | null;
 }

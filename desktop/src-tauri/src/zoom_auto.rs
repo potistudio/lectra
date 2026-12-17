@@ -25,6 +25,8 @@ pub const EVENT: &str = "zoom-auto-record";
 pub struct AutoEvent {
     /// `started` | `waiting_for_reconnect` | `reconnected` | `resumed` | `stopped` | `error`
     pub kind: &'static str,
+    /// `"zoom"` | `"timetable"`
+    pub source: &'static str,
     pub session_id: Option<String>,
     pub message: Option<String>,
 }
@@ -84,11 +86,11 @@ pub fn run_loop(app: AppHandle) {
                 Some(match started {
                     Ok(session) => {
                         auto.started(session.session_id.clone());
-                        AutoEvent { kind: "started", session_id: Some(session.session_id), message: Some(title) }
+                        AutoEvent { kind: "started", source: "zoom", session_id: Some(session.session_id), message: Some(title) }
                     }
                     Err(e) => {
                         auto.start_failed();
-                        AutoEvent { kind: "error", session_id: None, message: Some(e) }
+                        AutoEvent { kind: "error", source: "zoom", session_id: None, message: Some(e) }
                     }
                 })
             }
@@ -163,13 +165,14 @@ pub fn run_loop(app: AppHandle) {
                         timetable_auto.started(session.session_id.clone(), m.occurrence_key);
                         AutoEvent {
                             kind: "started",
+                            source: "timetable",
                             session_id: Some(session.session_id),
                             message: Some(m.suggested_title),
                         }
                     }
                     Err(e) => {
                         timetable_auto.start_failed(m.occurrence_key);
-                        AutoEvent { kind: "error", session_id: None, message: Some(e) }
+                        AutoEvent { kind: "error", source: "timetable", session_id: None, message: Some(e) }
                     }
                 })
             }
@@ -179,10 +182,11 @@ pub fn run_loop(app: AppHandle) {
                     Ok(false) => None,
                     Ok(true) => {
                         crate::auto_process::spawn(app.clone(), session_id.clone());
-                        Some(AutoEvent { kind: "stopped", session_id: Some(session_id), message: None })
+                        Some(AutoEvent { kind: "stopped", source: "timetable", session_id: Some(session_id), message: None })
                     }
                     Err(error) => Some(AutoEvent {
                         kind: "error",
+                        source: "timetable",
                         session_id: Some(session_id),
                         message: Some(error),
                     }),
@@ -197,8 +201,8 @@ pub fn run_loop(app: AppHandle) {
 
 fn outcome(result: Result<(), String>, kind: &'static str, session_id: Option<String>) -> AutoEvent {
     match result {
-        Ok(()) => AutoEvent { kind, session_id, message: None },
-        Err(e) => AutoEvent { kind: "error", session_id, message: Some(e) },
+        Ok(()) => AutoEvent { kind, source: "zoom", session_id, message: None },
+        Err(e) => AutoEvent { kind: "error", source: "zoom", session_id, message: Some(e) },
     }
 }
 
