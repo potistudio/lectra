@@ -3,7 +3,7 @@ import { formatMsShort } from "@lectra/schema";
 import { Button, ProgressIndicator, TextField } from "@serendie/ui";
 import { LiveTranscriptSnapshot, ModelItem, desktopApi, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
-import { StatusBadge, SymIcon } from "./SerendieControls";
+import { SymIcon } from "./SerendieControls";
 
 interface LiveTranscriptPanelProps {
   locale: Locale;
@@ -52,13 +52,10 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
 
   return (
     <section className="card stack panel-transition" aria-labelledby="live-transcript-title">
-      <div className="row-between">
-        <h3 id="live-transcript-title" className="card-title">
-          <SymIcon name="mic" size="sm" className="sd-icon-primary" />
-          {live.title}
-        </h3>
-        <StatusBadge tone="neutral">{live.draft}</StatusBadge>
-      </div>
+      <h3 id="live-transcript-title" className="card-title">
+        <SymIcon name="mic" size="sm" className="sd-icon-primary" />
+        {live.title}
+      </h3>
       <p className="muted" role="status">{status}</p>
       {error && <p className="muted" role="alert">{live.transcriptionError} {error}</p>}
       {snapshot?.skipped_audio && <p className="muted">{live.skippedAudio}</p>}
