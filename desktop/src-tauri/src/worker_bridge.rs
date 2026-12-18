@@ -526,7 +526,7 @@ impl WorkerBridge {
 
     /// Like `call`, but `{"id", "event": "progress", "data"}` lines of this request are handed to
     /// `on_event` (live generation progress) until the response arrives.
-    fn call_with_events(
+    pub(crate) fn call_with_events(
         &mut self,
         method: &str,
         params: Value,

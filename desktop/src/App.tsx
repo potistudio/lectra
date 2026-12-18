@@ -177,6 +177,7 @@ export const App: React.FC = () => {
     setErrorMsg(err instanceof Error ? err.message : String(err));
   }, []);
 
+  const [moonshineProgress, setMoonshineProgress] = useState<Record<string, number>>({});
   const [moonshineModels, setMoonshineModels] = useState<string[]>([]);
   useEffect(() => {
     if (page !== "settings") return;
@@ -689,11 +690,20 @@ export const App: React.FC = () => {
     setErrorMsg(null);
     const started = () => setPendingDownloads((ids) => ids.filter((id) => id !== modelId));
     if (modelId.startsWith("moonshine-")) {
-      void desktopApi.downloadMoonshine(modelId)
+      const update = (progress: number) => setMoonshineProgress((prev) => ({ ...prev, [modelId]: progress }));
+      update(0);
+      void desktopApi.downloadMoonshine(modelId, update)
         .then(() => desktopApi.moonshineModels())
         .then(setMoonshineModels)
-        .catch(showError)
-        .finally(started);
+        .catch((err) => { if (String(err) !== "cancelled") showError(err); })
+        .finally(() => {
+          setMoonshineProgress((prev) => {
+            const next = { ...prev };
+            delete next[modelId];
+            return next;
+          });
+          started();
+        });
       return;
     }
     desktopApi.startModelDownload(
@@ -742,7 +752,13 @@ export const App: React.FC = () => {
     setTestingModelId(modelId);
     setErrorMsg(null);
     try {
-      const res = await desktopApi.runModelSelfTest(modelId);
+      const start = performance.now();
+      const res = modelId.startsWith("moonshine-")
+        ? await desktopApi.manageMoonshine(modelId, "test").then(() => ({
+            model_id: modelId, ok: true, message: t.settings.moonshineVerified,
+            elapsed_ms: Math.round(performance.now() - start),
+          }))
+        : await desktopApi.runModelSelfTest(modelId);
       setSelfTestByModel((prev) => ({ ...prev, [modelId]: res }));
     } catch (err) {
       showError(err);
@@ -1389,7 +1405,7 @@ export const App: React.FC = () => {
           {page === "settings" && (
             <SettingsPage
               moonshineModels={moonshineModels}
-              pendingDownloads={pendingDownloads}
+              moonshineProgress={moonshineProgress}
               locale={locale}
               zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
               showMacPermissions={precheck.is_macos}
@@ -1412,6 +1428,10 @@ export const App: React.FC = () => {
               onDownloadModel={handleDownloadModel}
               onCancelDownload={async (id) => {
                 try {
+                  if (id.startsWith("moonshine-")) {
+                    await desktopApi.manageMoonshine(id, "cancel");
+                    return;
+                  }
                   setModels(await desktopApi.cancelModelDownload(id));
                 } catch (err) {
                   showError(err);
@@ -1419,6 +1439,11 @@ export const App: React.FC = () => {
               }}
               onVerifyModel={async (id) => {
                 try {
+                  if (id.startsWith("moonshine-")) {
+                    await desktopApi.manageMoonshine(id, "verify");
+                    setNoticeMsg(t.settings.moonshineVerified);
+                    return;
+                  }
                   setModels(await desktopApi.verifyModel(id));
                 } catch (err) {
                   showError(err);
@@ -1426,6 +1451,12 @@ export const App: React.FC = () => {
               }}
               onDeleteModel={async (id) => {
                 try {
+                  if (id.startsWith("moonshine-")) {
+                    await desktopApi.manageMoonshine(id, "delete");
+                    setMoonshineModels((ids) => ids.filter((item) => item !== id));
+                    setSelfTestByModel((prev) => ({ ...prev, [id]: undefined }));
+                    return;
+                  }
                   setModels(await desktopApi.deleteModel(id));
                 } catch (err) {
                   showError(err);

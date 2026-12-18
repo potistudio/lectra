@@ -21,8 +21,8 @@ import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieCont
 type SettingsTab = "general" | "models" | "integrations" | "storage" | "about";
 
 const moonshineOptions = [
-  { value: "moonshine-tiny-ja", label: "Moonshine Tiny" },
-  { value: "moonshine-small-ja", label: "Moonshine Small" },
+  { value: "moonshine-tiny-ja", label: "Moonshine Tiny", bytes: 32_319_961 },
+  { value: "moonshine-small-ja", label: "Moonshine Small", bytes: 121_803_780 },
 ];
 
 interface SettingsPageProps {
@@ -34,7 +34,7 @@ interface SettingsPageProps {
   settings: LocalSettingsState;
   models: ModelItem[];
   moonshineModels: string[];
-  pendingDownloads: string[];
+  moonshineProgress: Record<string, number>;
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
   asrRuntimeDetection: AsrRuntimeDetection | null;
@@ -75,7 +75,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
   models,
   moonshineModels,
-  pendingDownloads,
+  moonshineProgress,
   selfTestByModel,
   testingModelId,
   asrRuntimeDetection,
@@ -132,6 +132,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     ],
     [t.settings.cohere2bOption, t.settings.cohereNanoOption]
   );
+
+  const liveModels = moonshineOptions.map<ModelItem>(({ value, label, bytes }) => {
+    const installed = moonshineModels.includes(value);
+    const progress = moonshineProgress[value];
+    return {
+      model_id: value, display_name: label, category: "asr", runtime: "Moonshine · CPU",
+      recommended_profile: "", is_default_recommended: false,
+      total_bytes: bytes, downloaded_bytes: Math.round(bytes * (progress ?? (installed ? 1 : 0))),
+      progress: progress ?? (installed ? 1 : 0),
+      state: progress !== undefined ? (progress >= 1 ? "verifying" : "downloading")
+        : installed ? "installed" : "not_installed",
+      selected_quantization: "", available_quantizations: [],
+    };
+  });
 
   const executionTargetOptions = useMemo(
     () => [
@@ -515,22 +529,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 }
               />
             </div>
-            <Divider />
-            <h3>{t.settings.moonshineTitle}</h3>
-            {moonshineOptions.map(({ value, label }) => (
-              <div key={value} className="row-between">
-                <span className="tabular-nums">{label} · {value === "moonshine-tiny-ja" ? 32 : 122} MB</span>
-                {moonshineModels.includes(value) ? (
-                  <StatusBadge tone="neutral" size="small">{t.models.states.installed}</StatusBadge>
-                ) : (
-                  <Button styleType="outlined" size="small" disabled={!isTauriRuntime() || pendingDownloads.includes(value)}
-                    onClick={() => onDownloadModel(value)}>
-                    {pendingDownloads.includes(value) ? t.models.states.downloading : t.models.download}
-                  </Button>
-                )}
-              </div>
-            ))}
-            {!isTauriRuntime() && <p className="muted">{t.liveRecording.desktopOnly}</p>}
           </section>
 
           <section className="card stack">
@@ -554,7 +552,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </h2>
             <ModelDownloaderPanel
               locale={locale}
-              models={models}
+              models={[...models, ...liveModels]}
               selfTestByModel={selfTestByModel}
               testingModelId={testingModelId}
               initialCategory="asr"

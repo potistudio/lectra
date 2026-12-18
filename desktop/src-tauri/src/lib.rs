@@ -173,6 +173,7 @@ pub fn run() {
             commands::get_audio_level_report,
             moonshine::moonshine_models,
             moonshine::download_moonshine,
+            moonshine::manage_moonshine,
             live_recording::poll_live_transcript,
             live_recording::ask_live_recording,
             commands::read_session_audio_wav,

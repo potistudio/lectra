@@ -43,22 +43,44 @@ fn worker(download: bool) -> WorkerBridge {
     })
 }
 
+const FILES: &[&str] = &[
+    "ready",
+    "adapter.ort",
+    "cross_kv.ort",
+    "decoder_kv.ort",
+    "encoder.ort",
+    "frontend.model.ort",
+    "frontend.weights.ort",
+    "streaming_config.json",
+    "tokenizer.bin",
+];
+
+fn delete_files(folder: &std::path::Path) -> std::io::Result<()> {
+    if folder.is_symlink()
+        || folder.canonicalize()?
+            != folder
+                .parent()
+                .unwrap()
+                .canonicalize()?
+                .join(folder.file_name().unwrap())
+    {
+        return Err(std::io::Error::other(
+            "Moonshine directory outside model root",
+        ));
+    }
+    for name in FILES {
+        let path = folder.join(name);
+        if path.is_file() {
+            std::fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
 impl AppState {
     pub(crate) fn moonshine_ready(&self, id: &str) -> bool {
         let dir = self.models.model_dir(id);
-        [
-            "ready",
-            "adapter.ort",
-            "cross_kv.ort",
-            "decoder_kv.ort",
-            "encoder.ort",
-            "frontend.model.ort",
-            "frontend.weights.ort",
-            "streaming_config.json",
-            "tokenizer.bin",
-        ]
-        .iter()
-        .all(|name| dir.join(name).is_file())
+        FILES.iter().all(|name| dir.join(name).is_file())
     }
 }
 
@@ -75,15 +97,71 @@ pub(crate) async fn moonshine_models(app: AppHandle) -> Result<Vec<String>, Stri
 }
 
 #[tauri::command]
-pub(crate) async fn download_moonshine(app: AppHandle, id: String) -> Result<(), String> {
+pub(crate) async fn download_moonshine(
+    app: AppHandle,
+    id: String,
+    progress: tauri::ipc::Channel<f64>,
+) -> Result<(), String> {
     let size = size(&id).ok_or("unknown Moonshine model")?;
     blocking(app, move |s| {
-        worker(true)
-            .call(
-                "install",
-                json!({"folder":s.models.model_dir(&id), "size":size}),
-            )
-            .map_err(|e| e.to_string())?;
+        let folder = s.models.model_dir(&id);
+        let cancel = folder.join("cancel");
+        if cancel.exists() {
+            std::fs::remove_file(&cancel).map_err(|e| e.to_string())?;
+        }
+        let mut bridge = worker(true);
+        let timeout = std::time::Duration::from_millis(bridge.config().request_timeout_ms);
+        let result = bridge.call_with_events(
+            "install",
+            json!({"folder":folder, "size":size}),
+            timeout,
+            &mut |v| {
+                if let Some(value) = v.as_f64() {
+                    let _ = progress.send(value);
+                }
+            },
+        );
+        if cancel.exists() {
+            std::fs::remove_file(cancel).map_err(|e| e.to_string())?;
+            if result.is_err() {
+                return Err("cancelled".into());
+            }
+        }
+        result.map(|_| ()).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn manage_moonshine(
+    app: AppHandle,
+    id: String,
+    action: String,
+) -> Result<(), String> {
+    let size = size(&id).ok_or("unknown Moonshine model")?;
+    blocking(app, move |s| {
+        let folder = s.models.model_dir(&id);
+        match action.as_str() {
+            "cancel" => {
+                std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                std::fs::write(folder.join("cancel"), []).map_err(|e| e.to_string())?;
+            }
+            "delete" => delete_files(&folder).map_err(|e| e.to_string())?,
+            "verify" | "test" => {
+                let mut bridge = worker(false);
+                if action == "verify" {
+                    bridge.call("verify", json!({"folder":folder,"size":size}))
+                } else {
+                    bridge.call(
+                        "decode",
+                        json!({"folder":folder,"size":size,"start":0,"commit":true,
+                        "pcm":STANDARD.encode(vec![0u8;32000])}),
+                    )
+                }
+                .map_err(|e| e.to_string())?;
+            }
+            _ => return Err("unknown Moonshine action".into()),
+        }
         Ok(())
     })
     .await
@@ -138,6 +216,19 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deletion_preserves_unrelated_files() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in FILES {
+            std::fs::write(folder.path().join(name), []).unwrap();
+        }
+        let other = folder.path().join("notes.txt");
+        std::fs::write(&other, "keep").unwrap();
+        delete_files(folder.path()).unwrap();
+        assert!(FILES.iter().all(|name| !folder.path().join(name).exists()));
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "keep");
+    }
 
     #[test]
     fn only_live_japanese_models_use_moonshine() {

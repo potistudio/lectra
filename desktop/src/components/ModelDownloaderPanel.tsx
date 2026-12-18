@@ -1,6 +1,6 @@
 import React, { useId, useState } from "react";
 import { Banner, Button, Divider, ProgressIndicator, TabItem, Tabs, TextField } from "@serendie/ui";
-import { ModelItem, SelfTestResult } from "../api/client";
+import { isTauriRuntime, ModelItem, SelfTestResult } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { QuantizationSelector, formatDownloadBytes } from "./QuantizationSelector";
 import { StatusBadge, StatusTone, SymIcon, SymbolName } from "./SerendieControls";
@@ -90,6 +90,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
 
       <div className="stack-sm">
         {filtered.map((model) => {
+          const moonshine = model.model_id.startsWith("moonshine-");
           const pct = Math.min(100, Math.max(0, Math.round(model.progress * 100)));
           const testResult = selfTestByModel[model.model_id];
           const isBusy = model.state === "downloading" || model.state === "verifying";
@@ -245,6 +246,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                       type="button"
                       styleType="filled"
                       size="small"
+                      disabled={moonshine && !isTauriRuntime()}
                       leftIcon={<SymIcon name={isOutdated ? "refresh" : "download"} size="xs" />}
                       onClick={() =>
                         onDownload(
@@ -257,24 +259,26 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                     >
                       {isOutdated ? t.models.redownload : t.models.download}
                     </Button>
-                    <Button
-                      type="button"
-                      styleType="ghost"
-                      size="small"
-                      aria-expanded={expandedSourceId === model.model_id}
-                      aria-controls={`${safeId}-custom-source`}
-                      onClick={() =>
-                        setExpandedSourceId((cur) =>
-                          cur === model.model_id ? null : model.model_id
-                        )
-                      }
-                    >
-                      {t.models.customSource}
-                    </Button>
+                    {!moonshine && (
+                      <Button
+                        type="button"
+                        styleType="ghost"
+                        size="small"
+                        aria-expanded={expandedSourceId === model.model_id}
+                        aria-controls={`${safeId}-custom-source`}
+                        onClick={() =>
+                          setExpandedSourceId((cur) =>
+                            cur === model.model_id ? null : model.model_id
+                          )
+                        }
+                      >
+                        {t.models.customSource}
+                      </Button>
+                    )}
                   </>
                 )}
 
-                {isBusy && (
+                {isBusy && !(moonshine && model.state === "verifying") && (
                   <Button
                     type="button"
                     styleType="outlined"

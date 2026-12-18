@@ -1050,8 +1050,14 @@ export const desktopApi = {
   async moonshineModels(): Promise<string[]> {
     return isTauriRuntime() ? tauriInvoke<string[]>("moonshine_models") : [];
   },
-  async downloadMoonshine(id: string): Promise<void> {
-    return tauriInvoke<void>("download_moonshine", { id });
+  async downloadMoonshine(id: string, update: (progress: number) => void): Promise<void> {
+    const { Channel } = await import("@tauri-apps/api/core");
+    const progress = new Channel<number>();
+    progress.onmessage = update;
+    return tauriInvoke<void>("download_moonshine", { id, progress });
+  },
+  async manageMoonshine(id: string, action: "cancel" | "delete" | "verify" | "test"): Promise<void> {
+    return tauriInvoke<void>("manage_moonshine", { id, action });
   },
   async pollLiveTranscript(): Promise<LiveTranscriptSnapshot | null> {
     if (!isTauriRuntime()) return null;
