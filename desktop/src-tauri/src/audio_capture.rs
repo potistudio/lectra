@@ -113,7 +113,7 @@ impl LiveAudio {
             });
         }
 
-        // Emit an interim preview so speech appears within ~1.2 s instead of waiting for a full 6 s window.
+        // Emit an interim preview so speech appears within ~0.6 s instead of waiting for a full 8 s window.
         let preview_end = start + count as u64;
         let new_since_preview = preview_end.saturating_sub(last_preview_end.max(start)) as usize;
         if available >= LIVE_PREVIEW_MIN && new_since_preview >= LIVE_PREVIEW_STEP {
