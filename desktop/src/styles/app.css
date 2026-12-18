@@ -435,6 +435,10 @@
     flex: 1;
   }
 
+  .nav-settings {
+    margin-top: auto;
+  }
+
   .nav-item {
     display: flex;
     align-items: center;

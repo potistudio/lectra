@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import React, { useEffect, useState } from "react";
 import { Banner, Button, ProgressIndicator } from "@serendie/ui";
 import { isTauriRuntime } from "../api/client";
@@ -19,7 +20,7 @@ type UpdateState =
 
 export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale }) => {
   const t = getMessages(locale).updater;
-  const [currentVersion, setCurrentVersion] = useState<string>("1.0.0");
+  const [currentVersion, setCurrentVersion] = useState<string>(version);
   const [state, setState] = useState<UpdateState>({ kind: "idle" });
   const [pendingUpdate, setPendingUpdate] = useState<{
     version: string;

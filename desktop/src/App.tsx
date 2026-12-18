@@ -177,6 +177,16 @@ export const App: React.FC = () => {
     setErrorMsg(err instanceof Error ? err.message : String(err));
   }, []);
 
+  const [moonshineModels, setMoonshineModels] = useState<string[]>([]);
+  useEffect(() => {
+    if (page !== "settings") return;
+    let active = true;
+    void desktopApi.moonshineModels().then((ids) => {
+      if (active) setMoonshineModels(ids);
+    }).catch(showError);
+    return () => { active = false; };
+  }, [page, showError]);
+
   const refreshPrecheck = useCallback(async () => {
     try {
       setPrecheck(await desktopApi.getEnvironmentPrecheck());
@@ -678,6 +688,14 @@ export const App: React.FC = () => {
     setPendingDownloads((ids) => [...ids, modelId]);
     setErrorMsg(null);
     const started = () => setPendingDownloads((ids) => ids.filter((id) => id !== modelId));
+    if (modelId.startsWith("moonshine-")) {
+      void desktopApi.downloadMoonshine(modelId)
+        .then(() => desktopApi.moonshineModels())
+        .then(setMoonshineModels)
+        .catch(showError)
+        .finally(started);
+      return;
+    }
     desktopApi.startModelDownload(
       modelId,
       (updated) => {
@@ -944,7 +962,7 @@ export const App: React.FC = () => {
                 <button
                   key={item.id}
                   type="button"
-                  className={`nav-item ${active ? "active" : ""}`}
+                  className={`nav-item ${item.id === "settings" ? "nav-settings" : ""} ${active ? "active" : ""}`}
                   onClick={() => setPage(item.id)}
                   aria-current={active ? "page" : undefined}
                 >
@@ -1370,6 +1388,8 @@ export const App: React.FC = () => {
 
           {page === "settings" && (
             <SettingsPage
+              moonshineModels={moonshineModels}
+              pendingDownloads={pendingDownloads}
               locale={locale}
               zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
               showMacPermissions={precheck.is_macos}

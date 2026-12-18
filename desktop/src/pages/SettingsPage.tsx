@@ -18,7 +18,12 @@ import { StorageLocationsCard } from "../components/StorageLocationsCard";
 import { SummaryEngineCard } from "../components/SummaryEngineCard";
 import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
 
-type SettingsTab = "general" | "models" | "integrations" | "storage";
+type SettingsTab = "general" | "models" | "integrations" | "storage" | "about";
+
+const moonshineOptions = [
+  { value: "moonshine-tiny-ja", label: "Moonshine Tiny" },
+  { value: "moonshine-small-ja", label: "Moonshine Small" },
+];
 
 interface SettingsPageProps {
   /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
@@ -28,6 +33,8 @@ interface SettingsPageProps {
   locale: Locale;
   settings: LocalSettingsState;
   models: ModelItem[];
+  moonshineModels: string[];
+  pendingDownloads: string[];
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
   asrRuntimeDetection: AsrRuntimeDetection | null;
@@ -67,6 +74,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   showMacPermissions,
   settings,
   models,
+  moonshineModels,
+  pendingDownloads,
   selfTestByModel,
   testingModelId,
   asrRuntimeDetection,
@@ -143,7 +152,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             details.value === "general" ||
             details.value === "models" ||
             details.value === "integrations" ||
-            details.value === "storage"
+            details.value === "storage" ||
+            details.value === "about"
           ) {
             setTab(details.value);
           }
@@ -153,6 +163,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <TabItem title={isJa ? "AI・モデル" : "AI & Models"} value="models" />
         <TabItem title={isJa ? "連携" : "Integrations"} value="integrations" />
         <TabItem title={isJa ? "ストレージ" : "Storage"} value="storage" />
+        <TabItem title={t.settings.about} value="about" />
       </Tabs>
 
       {/* Tab 1: General & Recording */}
@@ -477,12 +488,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <SerendieSelect
                 id="settings-live-asr-model"
                 label={t.settings.liveAsrModelLabel}
-                items={asrModelOptions}
-                value={
-                  settings.liveAsrModel === "cohere-transcribe-2.0"
-                    ? "cohere-transcribe-2.0"
-                    : "cohere-transcribe-2.0-nano"
-                }
+                items={[...asrModelOptions, ...moonshineOptions]}
+                value={settings.liveAsrModel}
                 onChange={(val) => onUpdateSettings({ liveAsrModel: val })}
               />
               <SerendieSelect
@@ -508,6 +515,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 }
               />
             </div>
+            <Divider />
+            <h3>{t.settings.moonshineTitle}</h3>
+            {moonshineOptions.map(({ value, label }) => (
+              <div key={value} className="row-between">
+                <span className="tabular-nums">{label} · {value === "moonshine-tiny-ja" ? 32 : 122} MB</span>
+                {moonshineModels.includes(value) ? (
+                  <StatusBadge tone="neutral" size="small">{t.models.states.installed}</StatusBadge>
+                ) : (
+                  <Button styleType="outlined" size="small" disabled={!isTauriRuntime() || pendingDownloads.includes(value)}
+                    onClick={() => onDownloadModel(value)}>
+                    {pendingDownloads.includes(value) ? t.models.states.downloading : t.models.download}
+                  </Button>
+                )}
+              </div>
+            ))}
+            {!isTauriRuntime() && <p className="muted">{t.liveRecording.desktopOnly}</p>}
           </section>
 
           <section className="card stack">
@@ -650,9 +673,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </Button>
             </div>
           </section>
-          <AppUpdateCard locale={locale} />
         </div>
       )}
+      {tab === "about" && <AppUpdateCard locale={locale} />}
     </div>
   );
 };
