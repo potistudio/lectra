@@ -1445,6 +1445,43 @@
     margin: 0;
   }
 
+  .live-transcript-frame {
+    position: relative;
+    overflow: hidden;
+    padding: 0;
+  }
+
+  .live-transcript-viewport {
+    height: 12lh;
+    overflow-y: auto;
+    scroll-behavior: smooth;
+  }
+
+  .live-transcript-lines {
+    padding: var(--spacing-sd-system-dimension-spacing-medium);
+  }
+
+  .live-transcript-frame:has(.has-scrolled)::before,
+  .live-transcript-frame:has(.has-scrolled)::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    pointer-events: none;
+    height: 2lh;
+    backdrop-filter: blur(var(--spacing-sd-system-dimension-spacing-two-extra-small));
+    mask-image: linear-gradient(black, transparent);
+  }
+
+  .live-transcript-frame:has(.has-scrolled)::after {
+    height: 1lh;
+    background: var(--colors-sd-system-color-component-surface-container);
+    backdrop-filter: blur(var(--spacing-sd-system-dimension-spacing-small));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .live-transcript-viewport { scroll-behavior: auto; }
+  }
+
   .live-transcript-line {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);

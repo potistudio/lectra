@@ -29,6 +29,18 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
   const segments = snapshot?.segments ?? [];
   const active = snapshot?.active ?? null;
   const hasAnyText = segments.length > 0 || active !== null;
+  const showTranscript = hasAnyText || snapshot?.status === "listening";
+  const lines = React.useRef<HTMLOListElement>(null);
+  React.useLayoutEffect(() => {
+    const list = lines.current;
+    const viewport = list?.parentElement;
+    if (!list || !viewport) return;
+    const observer = new ResizeObserver(() => {
+      viewport.scrollTo({ top: viewport.scrollHeight });
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [showTranscript]);
   const downloading = startingDownload || model?.state === "downloading" || model?.state === "verifying";
   const status = !isTauriRuntime() ? live.desktopOnly : paused && snapshot?.status === "listening"
     ? live.paused : live[snapshot?.status ?? "listening"];
@@ -75,28 +87,33 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
             aria-label={live.downloadModel} />}
         </div>
       )}
-      {hasAnyText && (
-        <ol className="card-subtle stack-xs live-transcript-lines">
-          {segments.slice(-8).map((segment, index) => (
-            <li className="live-transcript-line" key={`${segment.start_ms}-${index}`}>
-              <span className="muted mono tabular-nums">{formatMsShort(segment.start_ms)}</span>
-              <span>{segment.text}</span>
-            </li>
-          ))}
-          {active && (
-            <li className="live-transcript-line" key={`active-${active.start_ms}`}>
-              <span className="muted mono tabular-nums">{formatMsShort(active.start_ms)}</span>
-              <span>
-                {active.confirmed && (
-                  <span className="live-text-confirmed">{active.confirmed}</span>
-                )}
-                {active.tentative && (
-                  <span className="live-text-tentative">{active.tentative}</span>
-                )}
-              </span>
-            </li>
-          )}
-        </ol>
+      {showTranscript && (
+        <div className="card-subtle live-transcript-frame">
+          <div className="live-transcript-viewport" onScroll={({ currentTarget }) =>
+            currentTarget.classList.toggle("has-scrolled", currentTarget.scrollTop > 0)}>
+            <ol ref={lines} className="stack-xs live-transcript-lines">
+              {segments.map((segment, index) => (
+                <li className="live-transcript-line" key={`${segment.start_ms}-${index}`}>
+                  <span className="muted mono tabular-nums">{formatMsShort(segment.start_ms)}</span>
+                  <span>{segment.text}</span>
+                </li>
+              ))}
+              {active && (
+                <li className="live-transcript-line" key={`active-${active.start_ms}`}>
+                  <span className="muted mono tabular-nums">{formatMsShort(active.start_ms)}</span>
+                  <span>
+                    {active.confirmed && (
+                      <span className="live-text-confirmed">{active.confirmed}</span>
+                    )}
+                    {active.tentative && (
+                      <span className="live-text-tentative">{active.tentative}</span>
+                    )}
+                  </span>
+                </li>
+              )}
+            </ol>
+          </div>
+        </div>
       )}
       {isTauriRuntime() && (
         <div className="stack-sm">
