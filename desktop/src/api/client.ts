@@ -1047,6 +1047,12 @@ export const desktopApi = {
     return active?.session_id ?? null;
   },
 
+  async moonshineModels(): Promise<string[]> {
+    return isTauriRuntime() ? tauriInvoke<string[]>("moonshine_models") : [];
+  },
+  async downloadMoonshine(id: string): Promise<void> {
+    return tauriInvoke<void>("download_moonshine", { id });
+  },
   async pollLiveTranscript(): Promise<LiveTranscriptSnapshot | null> {
     if (!isTauriRuntime()) return null;
     return tauriInvoke("poll_live_transcript");

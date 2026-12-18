@@ -58,6 +58,8 @@ struct LiveActiveSegment {
 
 #[derive(Default)]
 pub(crate) struct LiveTranscript {
+    moonshine: Option<crate::moonshine::Stream>,
+    model_id: String,
     session_id: String,
     next_frame: u64,
     preview_end_frame: u64,
@@ -273,10 +275,27 @@ impl AppState {
             let Some(capture) = capture.as_ref() else {
                 return Ok(Some(live.snapshot("no_capture")));
             };
-            let model_status = self.models.status(&live_model)?;
-            if model_status.state != ModelState::Installed || model_status.kind != ModelKind::Asr {
-                return Ok(Some(live.snapshot("missing_model")));
+            if live.model_id != live_model {
+                live.model_id.clone_from(&live_model);
+                live.moonshine = None;
+                live.active_start_ms = None;
+                live.confirmed_prefix.clear();
+                live.tentative_suffix.clear();
+                live.last_hypothesis.clear();
+                live.preview_end_frame = live.next_frame;
             }
+            let model_status = if crate::moonshine::size(&live_model).is_some() {
+                if !self.moonshine_ready(&live_model) {
+                    return Ok(Some(live.snapshot("missing_model")));
+                }
+                None
+            } else {
+                let status = self.models.status(&live_model)?;
+                if status.state != ModelState::Installed || status.kind != ModelKind::Asr {
+                    return Ok(Some(live.snapshot("missing_model")));
+                }
+                Some(status)
+            };
             let window = capture.live_window(
                 live.next_frame,
                 live.preview_end_frame,
@@ -284,15 +303,45 @@ impl AppState {
             );
             (session_id.to_owned(), window, live.snapshot("listening"), model_status)
         };
+        let Some(window) = window else {
+            return Ok(Some(snapshot));
+        };
+        let Some(model_status) = model_status else {
+            // Keep inference outside the recorder and transcript locks.
+            let mut stream = lock(&self.live).moonshine.take()
+                .unwrap_or_else(|| crate::moonshine::Stream::new(&live_model));
+            let text = stream.decode(self, &window)?;
+            let mut live = lock(&self.live);
+            if live.session_id != session_id {
+                return Ok(None);
+            }
+            live.moonshine = Some(stream);
+            live.preview_end_frame = window.end_frame;
+            let start_ms = frame_to_ms(window.start_frame);
+            if window.commit {
+                live.skipped_audio |= window.start_frame > live.next_frame;
+                live.next_frame = window.end_frame;
+                // The streaming decoder may revise even an earlier stable prefix at finalization.
+                if !text.is_empty() {
+                    live.confirmed_prefix.clear();
+                }
+                let parsed = if text.is_empty() {
+                    vec![]
+                } else {
+                    vec![LiveSegment { start_ms, text }]
+                };
+                live.apply_commit(start_ms, parsed);
+            } else {
+                live.apply_preview(start_ms, &text);
+            }
+            return Ok(Some(live.snapshot("listening")));
+        };
         let Some(runtime) = asr_runtime::installed_runtime(&self.app_dir)? else {
             return self.live_snapshot_for(&session_id, "missing_runtime");
         };
         if !lock(&self.transcribing).is_empty() {
             return self.live_snapshot_for(&session_id, "busy");
         }
-        let Some(window) = window else {
-            return Ok(Some(snapshot));
-        };
         let mut segments = Vec::new();
         // Skip silence and low room-floor noise without spinning up the model.
         if has_speech_energy(&window.samples) {

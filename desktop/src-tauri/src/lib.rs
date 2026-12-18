@@ -9,6 +9,7 @@ pub mod exporter;
 pub mod llm_runtime;
 pub mod local_summary;
 mod live_recording;
+mod moonshine;
 pub mod model_manager;
 pub mod models;
 pub mod permissions;
@@ -170,6 +171,8 @@ pub fn run() {
             commands::get_active_recording_session_id,
             commands::get_audio_level,
             commands::get_audio_level_report,
+            moonshine::moonshine_models,
+            moonshine::download_moonshine,
             live_recording::poll_live_transcript,
             live_recording::ask_live_recording,
             commands::read_session_audio_wav,
