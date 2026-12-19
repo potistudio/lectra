@@ -342,7 +342,7 @@ impl RuntimeDetection {
     }
 }
 
-fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
     #[cfg(windows)]
@@ -353,15 +353,15 @@ fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 
-struct ProcessOutput {
-    success: bool,
+pub(crate) struct ProcessOutput {
+    pub(crate) success: bool,
     code: Option<i32>,
     stdout: String,
-    stderr: String,
+    pub(crate) stderr: String,
 }
 
 /// Run to completion with a timeout (killed on timeout). stdin is closed.
-fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<ProcessOutput, String> {
+pub(crate) fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<ProcessOutput, String> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -410,7 +410,7 @@ fn run_nvidia_smi() -> Result<String, String> {
     let program = if installed.is_file() { installed } else { PathBuf::from("nvidia-smi.exe") };
     let mut cmd = hidden_command(&program);
     cmd.args(["--query-gpu=name,driver_version,compute_cap", "--format=csv,noheader"]);
-    let out = run_with_timeout(cmd, PROBE_TIMEOUT)?;
+    let out = run_with_timeout(&mut cmd, PROBE_TIMEOUT)?;
     if !out.success {
         let msg = if out.stderr.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() };
         return Err(format!("exit code {:?}: {}", out.code, msg));
@@ -502,7 +502,7 @@ pub fn performance_core_count() -> Result<u32, String> {
     {
         let mut cmd = hidden_command(system_tool("sysctl"));
         cmd.args(["-n", "hw.perflevel0.physicalcpu"]);
-        let out = run_with_timeout(cmd, PROBE_TIMEOUT)?;
+        let out = run_with_timeout(&mut cmd, PROBE_TIMEOUT)?;
         if !out.success {
             return Err(format!("sysctl hw.perflevel0.physicalcpu failed: {}", out.stderr.trim()));
         }
@@ -694,7 +694,7 @@ pub fn run_self_test(variant: RuntimeVariant, exe: &Path) -> RuntimeSelfTest {
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
         }
-        let out = run_with_timeout(cmd, SELF_TEST_TIMEOUT)?;
+        let out = run_with_timeout(&mut cmd, SELF_TEST_TIMEOUT)?;
         if !out.success {
             return Err(format!("`crispasr {}` exited with {:?}: {}", flag, out.code, out.stderr.trim()));
         }
@@ -1211,7 +1211,7 @@ pub(crate) fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String>
     let tar = PathBuf::from(system_tool("tar"));
     let mut cmd = hidden_command(&tar);
     cmd.arg("-xf").arg(archive).arg("-C").arg(dest);
-    let out = run_with_timeout(cmd, Duration::from_secs(600))?;
+    let out = run_with_timeout(&mut cmd, Duration::from_secs(600))?;
     if !out.success {
         return Err(format!("extracting {} failed ({:?}): {}", archive.display(), out.code, out.stderr.trim()));
     }

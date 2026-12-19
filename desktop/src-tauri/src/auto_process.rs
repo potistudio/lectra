@@ -10,7 +10,7 @@
 //! - Original audio and the unedited ASR revision are never modified (only new rows are added).
 
 use crate::commands::{AppState, TranscribeOutcome};
-use crate::models::{ExecutionTarget, Job, JobKind, JobStatus, RecordingState};
+use crate::models::{ExecutionTarget, Job, JobKind, JobStatus, RecordingState, SessionSource};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -99,8 +99,8 @@ where
         report.skipped = Some("automatic processing is already running for this session".into());
         return report;
     };
-    match lock(&state.store).get_session(session_id) {
-        Ok(s) if s.recording_state == RecordingState::Finalized => {}
+    let source = match lock(&state.store).get_session(session_id) {
+        Ok(s) if s.recording_state == RecordingState::Finalized => s.source,
         Ok(s) => {
             report.skipped = Some(format!("session is not saved yet ({:?})", s.recording_state));
             return report;
@@ -108,6 +108,16 @@ where
         Err(e) => {
             report.skipped = Some(e.to_string());
             return report;
+        }
+    };
+    if source != SessionSource::File {
+        match state.get_app_settings() {
+            Ok(s) if s.ai_profile == "recording_only" => return report,
+            Ok(_) => {}
+            Err(e) => {
+                report.skipped = Some(e);
+                return report;
+            }
         }
     }
 
@@ -147,6 +157,9 @@ pub(crate) fn summarize(
             return None;
         }
     };
+    if engine == "none" {
+        return None;
+    }
     let (job, block) = {
         let store = lock(&state.store);
         let key = format!("auto-summary:{session_id}:{revision_id}:{SUMMARY_TEMPLATE_ID}");

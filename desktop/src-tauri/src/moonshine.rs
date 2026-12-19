@@ -1,5 +1,5 @@
 use crate::commands::{blocking, AppState};
-use crate::worker_bridge::{find_uv, WorkerBridge, WorkerConfig};
+use crate::worker_bridge::{WorkerBridge, WorkerConfig};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 use tauri::AppHandle;
@@ -12,30 +12,11 @@ pub fn size(id: &str) -> Option<&'static str> {
     }
 }
 
-fn worker(download: bool) -> WorkerBridge {
-    let mut args = vec![
-        "run",
-        "--quiet",
-        "--no-project",
-        "--python",
-        "3.12",
-        "--with",
-        "moonshine-voice==0.1.6",
-    ];
-    if !download {
-        args.extend(["--offline", "--no-python-downloads"]);
-    }
-    args.extend([
-        "python",
-        "-I",
-        "-X",
-        "utf8",
-        "-c",
-        include_str!("moonshine.py"),
-    ]);
+fn worker(app_dir: &std::path::Path, download: bool) -> WorkerBridge {
     WorkerBridge::new(WorkerConfig {
-        program: find_uv(),
-        args: args.into_iter().map(String::from).collect(),
+        program: crate::python_runtime::python(app_dir, true).to_string_lossy().into_owned(),
+        args: ["-I", "-X", "utf8", "-c", include_str!("moonshine.py")]
+            .into_iter().map(String::from).collect(),
         cwd: None,
         env: vec![],
         request_timeout_ms: if download { 600_000 } else { 30_000 },
@@ -80,7 +61,8 @@ fn delete_files(folder: &std::path::Path) -> std::io::Result<()> {
 impl AppState {
     pub(crate) fn moonshine_ready(&self, id: &str) -> bool {
         let dir = self.models.model_dir(id);
-        FILES.iter().all(|name| dir.join(name).is_file())
+        crate::python_runtime::moonshine_installed(&self.app_dir)
+            && FILES.iter().all(|name| dir.join(name).is_file())
     }
 }
 
@@ -109,7 +91,8 @@ pub(crate) async fn download_moonshine(
         if cancel.exists() {
             std::fs::remove_file(&cancel).map_err(|e| e.to_string())?;
         }
-        let mut bridge = worker(true);
+        crate::python_runtime::ensure_moonshine(&s.app_dir)?;
+        let mut bridge = worker(&s.app_dir, true);
         let timeout = std::time::Duration::from_millis(bridge.config().request_timeout_ms);
         let result = bridge.call_with_events(
             "install",
@@ -148,7 +131,7 @@ pub(crate) async fn manage_moonshine(
             }
             "delete" => delete_files(&folder).map_err(|e| e.to_string())?,
             "verify" | "test" => {
-                let mut bridge = worker(false);
+                let mut bridge = worker(&s.app_dir, false);
                 if action == "verify" {
                     bridge.call("verify", json!({"folder":folder,"size":size}))
                 } else {
@@ -174,11 +157,11 @@ pub(crate) struct Stream {
 }
 
 impl Stream {
-    pub fn new(id: &str) -> Self {
+    pub fn new(id: &str, app_dir: &std::path::Path) -> Self {
         Self {
             id: id.to_owned(),
             cursor: None,
-            bridge: worker(false),
+            bridge: worker(app_dir, false),
         }
     }
 
@@ -239,11 +222,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires local Moonshine model files and cached uv runtime"]
+    #[ignore = "requires local Moonshine model files and installed Lectra runtime"]
     fn offline_stream_reopens_after_commit() {
         let root = std::path::PathBuf::from(std::env::var_os("LECTRA_TEST_MOONSHINE_DIR").unwrap());
         for size in ["tiny", "small"] {
-            let mut bridge = worker(false);
+            let app_dir = std::path::PathBuf::from(std::env::var_os("LECTRA_DATA_DIR").unwrap());
+            let mut bridge = worker(&app_dir, false);
             for start in [0, 32000] {
                 for commit in [false, true] {
                     let result = bridge

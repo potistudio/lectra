@@ -334,7 +334,7 @@ pub struct AppSettings {
     pub cloud_provider: Option<String>,
     pub cloud_model_id: Option<String>,
     /// Summarizer: `builtin` (llama.cpp, default) | `cloud` (`cloud_provider`, per-session permission
-    /// required) | `extractive` (built-in, no LLM).
+    /// required) | `extractive` (built-in, no LLM) | `none` (disabled).
     pub summary_engine: String,
     /// Fill the session title from the detected Zoom meeting window title.
     pub zoom_auto_fill_title: bool,

@@ -736,6 +736,7 @@ impl AppState {
                 }
                 self.cloud_target(settings)
             }
+            "none" => Err("Summary generation is disabled in Settings".into()),
             "builtin" => Ok(self.builtin_target(settings)),
             _ => Ok(SummaryTarget::extractive()),
         }

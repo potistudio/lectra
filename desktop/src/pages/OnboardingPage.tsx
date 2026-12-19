@@ -1,3 +1,4 @@
+import { PythonRuntimeRow, usePythonRuntime } from "../components/PythonRuntimeRow";
 import React, { useEffect, useState } from "react";
 import { Banner, Button, Divider, ProgressIndicator, Steps, Switch } from "@serendie/ui";
 import {
@@ -11,16 +12,16 @@ import {
   PermissionActionResult,
   PrivacySettingsKind,
   SelfTestResult,
-  defaultLlmFor,
+  desktopApi,
 } from "../api/client";
 import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { QuantizationSelector } from "../components/QuantizationSelector";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
-import { LlmRuntimeProgress, SummaryEngineCard } from "../components/SummaryEngineCard";
+import { BuiltinRuntimeRow, LlmRuntimeProgress, SummaryEngineCard } from "../components/SummaryEngineCard";
 import { useLlmRuntime } from "../hooks/useLlmRuntime";
-import { StatusBadge, SymIcon, SymbolName } from "../components/SerendieControls";
+import { SerendieSelect, StatusBadge, SymIcon, SymbolName } from "../components/SerendieControls";
 
 interface OnboardingPageProps {
   /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
@@ -74,7 +75,6 @@ const ONBOARDING_RESUME_KEY = "lectra.onboardingResume.v1";
 export interface OnboardingResumeState {
   step: Step;
   reopened?: boolean;
-  profileTouched?: boolean;
   asrQuantByModel?: Record<string, string>;
 }
 
@@ -88,7 +88,6 @@ export function readOnboardingResumeState(): OnboardingResumeState | null {
     return {
       step,
       reopened: Boolean(parsed.reopened),
-      profileTouched: Boolean(parsed.profileTouched),
       asrQuantByModel:
         parsed.asrQuantByModel && typeof parsed.asrQuantByModel === "object"
           ? parsed.asrQuantByModel
@@ -146,13 +145,13 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   onCloseReopen,
 }) => {
   const savedResume = readOnboardingResumeState();
-  const [step, setStep] = useState<Step>(savedResume?.step ?? 1);
+  const [step, setStep] = useState<Step>(
+    savedResume?.step === 4 && settings.aiProfile === "recording_only" ? 5 : savedResume?.step ?? 1
+  );
   const [showCustomModels, setShowCustomModels] = useState(false);
-  const [profileTouched, setProfileTouched] = useState(Boolean(savedResume?.profileTouched));
   const [asrQuantByModel, setAsrQuantByModel] = useState<Record<string, string>>(
     savedResume?.asrQuantByModel ?? {}
   );
-  const [summarySetupActive, setSummarySetupActive] = useState(false);
   const isJa = locale === "ja";
   const t = getMessages(locale);
 
@@ -163,14 +162,13 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       const payload: OnboardingResumeState = {
         step,
         reopened: Boolean(onCloseReopen),
-        profileTouched,
         asrQuantByModel,
       };
       window.localStorage.setItem(ONBOARDING_RESUME_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage errors
     }
-  }, [step, onCloseReopen, profileTouched, asrQuantByModel]);
+  }, [step, onCloseReopen, asrQuantByModel]);
 
   // Re-check macOS permissions automatically when returning from System Settings.
   useEffect(() => {
@@ -180,34 +178,14 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     return () => window.removeEventListener("focus", onFocus);
   }, [precheck.is_macos, step, onRefreshPrecheck]);
 
-  const selectedProfile: AiProfile = settings.aiProfile;
+  const recordingOnly = settings.aiProfile === "recording_only";
+  const selectedProfile = recordingOnly ? "recording_only"
+    : settings.defaultAsrModel === "cohere-transcribe-2.0-nano" ? "local_light" : "local_standard";
   const installedCount = models.filter((m) => m.state === "installed").length;
   const recommendedQuant = asrRuntimeDetection?.recommended_quantization ?? "q8_0";
 
-  // Keep local profile aligned with the installed/detected engine until the user picks manually.
-  useEffect(() => {
-    if (profileTouched || !recommendedAsrModelId) return;
-    const isNano = recommendedAsrModelId === "cohere-transcribe-2.0-nano";
-    const expectedProfile: AiProfile = isNano ? "local_light" : "local_standard";
-    const expectedAsr = isNano ? "cohere-transcribe-2.0-nano" : "cohere-transcribe-2.0";
-    const expectedLlm = defaultLlmFor(isNano);
-    if (settings.aiProfile !== expectedProfile || settings.defaultAsrModel !== expectedAsr) {
-      onUpdateSettings({
-        aiProfile: expectedProfile,
-        defaultAsrModel: expectedAsr,
-        defaultLlmModel: expectedLlm,
-      });
-    }
-  }, [
-    profileTouched,
-    recommendedAsrModelId,
-    settings.aiProfile,
-    settings.defaultAsrModel,
-    onUpdateSettings,
-  ]);
-
   const stepItems = [
-    { title: precheck.is_macos ? t.onboarding.step1 : t.onboarding.step1NoPermissions },
+    { title: t.onboarding.step1 },
     { title: t.onboarding.step2 },
     { title: t.onboarding.step3 },
     { title: t.onboarding.step4 },
@@ -215,36 +193,22 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   ];
 
   const selectProfile = (profile: AiProfile) => {
-    setProfileTouched(true);
-    if (profile === "local_standard") {
-      onUpdateSettings({
-        aiProfile: profile,
-        defaultAsrModel: "cohere-transcribe-2.0",
-        defaultLlmModel: defaultLlmFor(false),
-      });
-    } else if (profile === "local_light") {
-      onUpdateSettings({
-        aiProfile: profile,
-        defaultAsrModel: "cohere-transcribe-2.0-nano",
-        defaultLlmModel: defaultLlmFor(true),
-      });
-    } else {
+    if (profile === "recording_only") {
+      setShowCustomModels(false);
       onUpdateSettings({ aiProfile: profile });
+      return;
     }
+    onUpdateSettings({
+      aiProfile: profile,
+      defaultAsrModel: profile === "local_light" ? "cohere-transcribe-2.0-nano" : "cohere-transcribe-2.0",
+    });
   };
 
-  const activeBundleAsrId =
-    selectedProfile === "local_standard"
-      ? "cohere-transcribe-2.0"
-      : selectedProfile === "local_light"
-        ? "cohere-transcribe-2.0-nano"
-        : null;
-
+  const activeBundleAsrId = recordingOnly ? null : settings.defaultAsrModel;
+  const needsWorker = !recordingOnly && settings.summaryEngine !== "none";
+  const needsLlmRuntime = !recordingOnly && settings.summaryEngine === "builtin";
   const targetBundleIds = activeBundleAsrId
-    ? [
-        ...new Set([activeBundleAsrId, settings.liveAsrModel]),
-        ...(settings.summaryEngine === "builtin" ? [settings.defaultLlmModel] : []),
-      ]
+    ? [...new Set([activeBundleAsrId, settings.liveAsrModel, ...(needsLlmRuntime ? [settings.defaultLlmModel] : [])])]
     : [];
   const activeBundleAsrModel = activeBundleAsrId
     ? models.find((m) => m.model_id === activeBundleAsrId) ?? null
@@ -256,22 +220,40 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     : recommendedQuant;
 
   const llmRuntime = useLlmRuntime();
-  const needsLlmRuntime = !!activeBundleAsrId && settings.summaryEngine === "builtin" &&
-    llmRuntime.status?.supported !== false;
+  const worker = usePythonRuntime();
+  const needsCloudKey = !recordingOnly && settings.summaryEngine === "cloud";
+  const [cloudReady, setCloudReady] = useState<boolean>();
+  const [cloudError, setCloudError] = useState("");
+  useEffect(() => {
+    setCloudReady(undefined);
+    setCloudError("");
+    if (step !== 5 || !needsCloudKey) return;
+    let active = true;
+    void desktopApi.listCloudApiKeys().then((keys) => {
+      if (active) setCloudReady(keys.some((key) => key.provider === settings.cloudProvider && key.configured));
+    }).catch((error) => { if (active) setCloudError(String(error)); });
+    return () => { active = false; };
+  }, [step, needsCloudKey, settings.cloudProvider]);
+  const cloudMissing = needsCloudKey && (!cloudReady || !settings.cloudModelId.trim());
   const runtimeState = asrRuntimeStatus?.state;
-  const downloadsActive = startingRuntimeInstall || runningRuntimeSelfTest ||
+  const downloadsActive = worker.stage !== undefined || startingRuntimeInstall || runningRuntimeSelfTest ||
     runtimeState === "downloading" || runtimeState === "verifying" || runtimeState === "extracting" ||
-    summarySetupActive || llmRuntime.active || pendingDownloads.length > 0 ||
+    llmRuntime.active || pendingDownloads.length > 0 ||
     models.some((model) => model.state === "downloading" || model.state === "verifying");
   const bundleReady = targetBundleIds.every((id) => {
     const model = models.find((item) => item.model_id === id);
     return model?.state === "installed" &&
       (id !== activeBundleAsrId || model.selected_quantization === activeBundleAsrQuant);
   });
-  const finishReady = bundleReady && (!activeBundleAsrId || runtimeState === "installed") &&
-    (!needsLlmRuntime || llmRuntime.installed);
-  const startBundle = async () => {
+  const downloadsReady = bundleReady && (!activeBundleAsrId || runtimeState === "installed") &&
+    (!needsWorker || worker.ready === true) && (!needsLlmRuntime || llmRuntime.installed);
+  const finishReady = downloadsReady && !cloudMissing;
+  const cannotInstall = (needsWorker && worker.ready === undefined) ||
+    (needsLlmRuntime && llmRuntime.status?.supported === false);
+  const startBundle = () => {
     const quants = activeBundleAsrId ? { [activeBundleAsrId]: activeBundleAsrQuant } : undefined;
+    if (activeBundleAsrId && runtimeState !== "installed") onInstallAsrRuntime(asrRuntimeDetection?.variant);
+    if (needsWorker && !worker.ready) void worker.install();
     if (needsLlmRuntime && !llmRuntime.installed) void llmRuntime.start();
     onDownloadPreset(targetBundleIds, quants);
   };
@@ -316,7 +298,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       id: "recording_only",
       title: isJa ? "録音のみ" : "Recording Only",
       badge: "",
-      desc: isJa ? "文字起こしモデルは後で取得します。" : "Get a transcription model later.",
+      desc: t.onboarding.recordingOnlyHint,
       icon: "mic",
       iconTone: "sd-icon-muted",
     },
@@ -342,7 +324,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           step={step - 1}
           onStepChange={(details) => {
             const targetStep = (details.step + 1) as Step;
-            if (targetStep < step && !(step === 4 && summarySetupActive)) {
+            if (targetStep < step && !downloadsActive && !(recordingOnly && targetStep === 4)) {
               setStep(targetStep);
             }
           }}
@@ -355,9 +337,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           <div className="row-between">
             <h3 className="card-title">
               <SymIcon name="cpu" size="sm" className="sd-icon-primary" />
-              {precheck.is_macos
-                ? t.onboarding.envCheckTitle
-                : t.onboarding.envCheckTitleNoPermissions}
+              {t.onboarding.envCheckTitle}
             </h3>
             {precheck.is_macos && (
               <Button
@@ -563,6 +543,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             onCancelInstall={onCancelAsrRuntimeInstall}
             onRunSelfTest={onRunAsrRuntimeSelfTest}
           />
+          <Divider color="light" />
+          <PythonRuntimeRow locale={locale} runtime={worker} />
+          <Divider color="light" />
+          <BuiltinRuntimeRow locale={locale} runtime={llmRuntime} />
+          <p className="muted">{t.onboarding.runtimeLater}</p>
         </section>
       )}
 
@@ -603,6 +588,16 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             })}
           </div>
 
+          {!recordingOnly && (
+            <SerendieSelect
+              id="setup-live-model"
+              label={t.settings.liveAsrModelLabel}
+              items={models.filter((m) => m.category === "asr").map((m) => ({ value: m.model_id, label: m.display_name }))}
+              value={settings.liveAsrModel}
+              onChange={(liveAsrModel) => onUpdateSettings({ liveAsrModel })}
+            />
+          )}
+
           {activeBundleAsrModel && activeBundleAsrModel.available_quantizations.length > 1 && (
             <div className="card-subtle stack-sm">
               <strong className="section-label">{activeBundleAsrModel.display_name}</strong>
@@ -621,47 +616,43 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             </div>
           )}
 
-          <Divider color="light" />
+          {!recordingOnly && (
+            <>
+              <Divider color="light" />
 
-          <div>
-            <Button
-              type="button"
-              styleType="outlined"
-              size="small"
-              aria-expanded={showCustomModels}
-              leftIcon={<SymIcon name="slider-horizontal" size="xs" />}
-              onClick={() => {
-                setShowCustomModels((v) => !v);
-                if (!showCustomModels) {
-                  setProfileTouched(true);
-                  onUpdateSettings({ aiProfile: "custom" });
-                }
-              }}
-            >
-              {showCustomModels
-                ? isJa
-                  ? "閉じる"
-                  : "Close"
-                : isJa
-                  ? "モデルを個別に選ぶ"
-                  : "Pick Models Individually"}
-            </Button>
-          </div>
+              <div>
+                <Button
+                  type="button"
+                  styleType="outlined"
+                  size="small"
+                  aria-expanded={showCustomModels}
+                  leftIcon={<SymIcon name="slider-horizontal" size="xs" />}
+                  onClick={() => setShowCustomModels((v) => !v)}
+                >
+                  {showCustomModels
+                    ? isJa
+                      ? "閉じる"
+                      : "Close"
+                    : t.onboarding.manageModels}
+                </Button>
+              </div>
 
-          {showCustomModels && (
-            <ModelDownloaderPanel
-              locale={locale}
-              models={models}
-              selfTestByModel={selfTestByModel}
-              testingModelId={testingModelId}
-              initialCategory="asr"
-              recommendedAsrModelId={recommendedAsrModelId}
-              onDownload={onDownloadModel}
-              onCancel={onCancelDownload}
-              onVerify={onVerifyModel}
-              onDelete={onDeleteModel}
-              onSelfTest={onSelfTestModel}
-            />
+              {showCustomModels && (
+                <ModelDownloaderPanel
+                  locale={locale}
+                  models={models}
+                  selfTestByModel={selfTestByModel}
+                  testingModelId={testingModelId}
+                  lockedCategory="asr"
+                  recommendedAsrModelId={recommendedAsrModelId}
+                  onDownload={onDownloadModel}
+                  onCancel={onCancelDownload}
+                  onVerify={onVerifyModel}
+                  onDelete={onDeleteModel}
+                  onSelfTest={onSelfTestModel}
+                />
+              )}
+            </>
           )}
         </section>
       )}
@@ -679,7 +670,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             models={models}
             onUpdateSettings={onUpdateSettings}
             onDownloadModel={(id) => onDownloadModel(id)}
-            onSetupActiveChange={setSummarySetupActive}
+            workerReady={!!worker.ready}
+            onboarding
           />
         </section>
       )}
@@ -692,14 +684,12 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             {isJa ? "仕上げ" : "Finish"}
           </h3>
 
-          {asrRuntimeStatus?.state !== "installed" &&
-            (selectedProfile === "local_standard" || selectedProfile === "local_light") && (
-              <Banner
-                type="warning"
-                title={isJa ? "音声認識エンジン未導入" : "ASR Engine Not Ready"}
-                description={t.onboarding.engineNotReadyNote}
-              />
-            )}
+          {cloudError && <Banner type="error" title={t.summaryEngine.cloudTitle} description={cloudError} />}
+          {cloudMissing && cloudReady !== undefined && <p className="muted" role="status">{t.onboarding.cloudMissing}</p>}
+          {recordingOnly && <p className="muted">{t.onboarding.recordingOnlyHint}</p>}
+          {!recordingOnly && (asrRuntimeActionError || asrRuntimeStatus?.error) && (
+            <Banner type="error" title={t.settings.asrEngineTitle} description={asrRuntimeActionError ?? asrRuntimeStatus?.error ?? ""} />
+          )}
 
           {targetBundleIds.length > 0 && (
             <div className="card-subtle stack-sm">
@@ -719,17 +709,32 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   type="button"
                   styleType="filled"
                   size="small"
-                  disabled={downloadsActive || (bundleReady && (!needsLlmRuntime || llmRuntime.installed))}
+                  disabled={downloadsActive || downloadsReady || cannotInstall}
                   leftIcon={<SymIcon name="download" size="xs" />}
-                  onClick={() => void startBundle()}
+                  onClick={startBundle}
                 >
                   {downloadsActive ? t.onboarding.downloadsInProgress : t.onboarding.downloadBundle}
                 </Button>
               </div>
+              <div className="row-between">
+                <span className="section-label">{t.settings.asrEngineTitle}</span>
+                <span className="muted">{t.asrRuntime.states[runtimeState ?? "not_installed"]}</span>
+              </div>
+              {needsWorker && <PythonRuntimeRow locale={locale} runtime={worker} statusOnly />}
+              {needsLlmRuntime && (
+                <div className="stack-xs">
+                  <div className="row-between">
+                    <span className="section-label">{t.summaryEngine.runtimeTitle}</span>
+                    <span className="muted">{llmRuntime.installed ? t.models.python.ready : t.models.python.missingStatus}</span>
+                  </div>
+                  {!llmRuntime.installed && <LlmRuntimeProgress locale={locale} runtime={llmRuntime} />}
+                </div>
+              )}
+              <Divider color="light" />
               <ul className="stack-sm bundle-downloads">
                 {targetBundleIds.map((id) => {
                   const model = models.find((item) => item.model_id === id);
-                  const starting = pendingDownloads.includes(id);
+                  const starting = pendingDownloads.includes(id) && model?.state !== "downloading" && model?.state !== "verifying";
                   const downloading = model?.state === "downloading";
                   const percent = Math.round((model?.progress ?? 0) * 100);
                   const state = id === activeBundleAsrId && model?.state === "installed" &&
@@ -756,16 +761,10 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   );
                 })}
               </ul>
-              {needsLlmRuntime && !llmRuntime.installed && (
-                <>
-                  <LlmRuntimeProgress locale={locale} runtime={llmRuntime} />
-                  <div className="muted">{t.summaryEngine.bundleNoteBuiltin}</div>
-                </>
-              )}
             </div>
           )}
 
-          {installedCount > 0 && (
+          {!recordingOnly && installedCount > 0 && (
             <div className="row">
               {models
                 .filter((m) => m.state === "installed")
@@ -784,7 +783,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             </div>
           )}
 
-          {Object.entries(selfTestByModel).map(([modelId, res]) =>
+          {!recordingOnly && Object.entries(selfTestByModel).map(([modelId, res]) =>
             res ? (
               <div key={modelId} className="row">
                 <StatusBadge
@@ -855,7 +854,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       )}
 
       {/* Footer Navigation */}
-      {(downloadsActive || (step === 5 && !bundleReady)) && (
+      {(downloadsActive || (step === 5 && !downloadsReady)) && (
         <p className="muted" role="status">
           {downloadsActive ? t.onboarding.downloadWait : t.onboarding.downloadRequired}
         </p>
@@ -865,9 +864,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           type="button"
           styleType="outlined"
           size="small"
-          disabled={step === 1 || (step === 4 && summarySetupActive)}
+          disabled={step === 1 || downloadsActive}
           leftIcon={<SymIcon name="arrow-left" size="xs" />}
-          onClick={() => setStep((s) => Math.max(1, s - 1) as Step)}
+          onClick={() => setStep((s) => recordingOnly && s === 5 ? 3 : Math.max(1, s - 1) as Step)}
         >
           {isJa ? "戻る" : "Back"}
         </Button>
@@ -879,7 +878,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             size="medium"
             disabled={downloadsActive}
             rightIcon={<SymIcon name="arrow-right" size="sm" />}
-            onClick={() => setStep((s) => Math.min(5, s + 1) as Step)}
+            onClick={() => setStep((s) => recordingOnly && s === 3 ? 5 : Math.min(5, s + 1) as Step)}
           >
             {isJa ? "次へ" : "Next"}
           </Button>

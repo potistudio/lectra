@@ -25,7 +25,6 @@ import {
   SessionAudio,
   TimetableSummary,
   ZoomWindowStatus,
-  defaultLlmFor,
   desktopApi,
   onSessionProcessingUpdated,
   onSummaryProgress,
@@ -61,6 +60,23 @@ import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useLiveTranscript } from "./hooks/useLiveTranscript";
 
 type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "settings";
+
+const moonshineOptions = [
+  {
+    value: "moonshine-tiny-ja",
+    label: "Moonshine Tiny",
+    bytes: 32_319_961,
+    peakMemoryBytes: 120_000_000,
+    cerPercent: 19.7,
+  },
+  {
+    value: "moonshine-small-ja",
+    label: "Moonshine Small",
+    bytes: 121_803_780,
+    peakMemoryBytes: 320_000_000,
+    cerPercent: 17.2,
+  },
+];
 
 const DEFAULT_SETTINGS: LocalSettingsState = {
   onboardingCompleted: false,
@@ -125,13 +141,14 @@ export const App: React.FC = () => {
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
   const [recordingSessionId, setRecordingSessionId] = useState<string | null>(null);
   const liveActive = recordingState === "recording" || recordingState === "paused";
-  const liveTranscript = useLiveTranscript(liveActive);
+  const showLiveTranscript = liveActive && settings.aiProfile !== "recording_only";
+  const liveTranscript = useLiveTranscript(showLiveTranscript);
   const [zoomReconnectPending, setZoomReconnectPending] = useState(false);
   const [elapsedBaseMs, setElapsedBaseMs] = useState(0);
   const [recordingStartedAtMs, setRecordingStartedAtMs] = useState<number | null>(null);
   const [seekMs, setSeekMs] = useState(0);
 
-  const [models, setModels] = useState<ModelItem[]>([]);
+  const [standardModels, setModels] = useState<ModelItem[]>([]);
   const [pendingDownloads, setPendingDownloads] = useState<string[]>([]);
   const [startingRuntimeInstall, setStartingRuntimeInstall] = useState(false);
   const [precheck, setPrecheck] = useState<EnvironmentPrecheck>({
@@ -177,7 +194,6 @@ export const App: React.FC = () => {
   const sessionAudioId = useRef<string | null>(null);
   const audioReqId = useRef(0);
   const runtimePollTimer = useRef<number | null>(null);
-  const autoSelectedOnboardingProfile = useRef(false);
   const elapsedBaseMsRef = useRef(0);
   const recordingSegmentStartRef = useRef<number | null>(null);
   const searchTimerRef = useRef<number | null>(null);
@@ -215,13 +231,54 @@ export const App: React.FC = () => {
   const [moonshineProgress, setMoonshineProgress] = useState<Record<string, number>>({});
   const [moonshineModels, setMoonshineModels] = useState<string[]>([]);
   useEffect(() => {
-    if (page !== "settings") return;
     let active = true;
     void desktopApi.moonshineModels().then((ids) => {
       if (active) setMoonshineModels(ids);
     }).catch(showError);
     return () => { active = false; };
-  }, [page, showError]);
+  }, [showError]);
+
+  const liveModels = moonshineOptions.map<ModelItem>(
+    ({ value, label, bytes, peakMemoryBytes, cerPercent }) => {
+      const installed = moonshineModels.includes(value);
+      const progress = moonshineProgress[value];
+      return {
+        model_id: value,
+        display_name: label,
+        category: "asr",
+        runtime: "Moonshine · CPU",
+        recommended_profile: "",
+        is_default_recommended: false,
+        total_bytes: bytes,
+        downloaded_bytes: Math.round(bytes * (progress ?? (installed ? 1 : 0))),
+        progress: progress ?? (installed ? 1 : 0),
+        state:
+          progress !== undefined
+            ? progress >= 1
+              ? "verifying"
+              : "downloading"
+            : installed
+              ? "installed"
+              : "not_installed",
+        selected_quantization: "quantized",
+        available_quantizations: [
+          {
+            id: "quantized",
+            label: t.models.moonshineQuant,
+            approx_bytes: bytes,
+            is_default: true,
+            peak_memory_bytes: peakMemoryBytes,
+            wer_percent: null,
+            cer_percent: cerPercent,
+            same_as_reference_percent: null,
+            source_note: t.models.moonshineSource,
+          },
+        ],
+      };
+    }
+  );
+
+  const models = [...standardModels, ...liveModels];
 
   const refreshPrecheck = useCallback(async () => {
     try {
@@ -520,26 +577,6 @@ export const App: React.FC = () => {
       void refreshTimetable();
     })();
   }, [refreshAsrRuntime, refreshCore, refreshPrecheck, refreshTimetable, refreshZoom, showError]);
-
-  // Pre-select recommended ASR model during initial onboarding (GPU -> 2B, CPU -> Nano).
-  useEffect(() => {
-    if (!settingsReady || settings.onboardingCompleted || !asrRuntimeDetection) return;
-    if (autoSelectedOnboardingProfile.current) return;
-    autoSelectedOnboardingProfile.current = true;
-    const isNano = asrRuntimeDetection.recommended_model_id === "cohere-transcribe-2.0-nano";
-    const nextProfile: LocalSettingsState["aiProfile"] = isNano ? "local_light" : "local_standard";
-    const nextAsr = isNano ? "cohere-transcribe-2.0-nano" : "cohere-transcribe-2.0";
-    const nextLlm = defaultLlmFor(isNano);
-    if (settings.aiProfile === nextProfile && settings.defaultAsrModel === nextAsr) return;
-    const next: LocalSettingsState = {
-      ...settings,
-      aiProfile: nextProfile,
-      defaultAsrModel: nextAsr,
-      defaultLlmModel: nextLlm,
-    };
-    setSettings(next);
-    void desktopApi.saveSettings(next).then(setSettings).catch(() => {});
-  }, [asrRuntimeDetection, settings, settingsReady]);
 
   // Refresh timetable schedule once a minute while idle on Home (Zoom updates arrive via push event).
   useEffect(() => {
@@ -841,6 +878,45 @@ export const App: React.FC = () => {
     );
   };
 
+  const modelActions = {
+    onCancelDownload: async (id: string) => {
+      try {
+        if (id.startsWith("moonshine-")) {
+          await desktopApi.manageMoonshine(id, "cancel");
+          return;
+        }
+        setModels(await desktopApi.cancelModelDownload(id));
+      } catch (err) {
+        showError(err);
+      }
+    },
+    onVerifyModel: async (id: string) => {
+      try {
+        if (id.startsWith("moonshine-")) {
+          await desktopApi.manageMoonshine(id, "verify");
+          setNoticeMsg(t.settings.moonshineVerified);
+          return;
+        }
+        setModels(await desktopApi.verifyModel(id));
+      } catch (err) {
+        showError(err);
+      }
+    },
+    onDeleteModel: async (id: string) => {
+      try {
+        if (id.startsWith("moonshine-")) {
+          await desktopApi.manageMoonshine(id, "delete");
+          setMoonshineModels((ids) => ids.filter((item) => item !== id));
+          setSelfTestByModel((prev) => ({ ...prev, [id]: undefined }));
+          return;
+        }
+        setModels(await desktopApi.deleteModel(id));
+      } catch (err) {
+        showError(err);
+      }
+    },
+  };
+
   const handleDownloadPreset = (modelIds: string[], quantizations?: Record<string, string>) => {
     for (const id of modelIds) {
       const target = models.find((m) => m.model_id === id);
@@ -962,7 +1038,7 @@ export const App: React.FC = () => {
                 <DismissibleBanner
                   type="error"
                   title={locale === "ja" ? "エラー" : "Error"}
-                  description={errorMsg}
+                  description={errorMsg.includes("LECTRA_RUNTIME_MISSING") ? t.models.python.missing : errorMsg}
                   icon="alert-circle"
                   onDismiss={() => setErrorMsg(null)}
                 />
@@ -998,27 +1074,7 @@ export const App: React.FC = () => {
                 onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}
                 onDownloadModel={handleDownloadModel}
                 onDownloadPreset={handleDownloadPreset}
-                onCancelDownload={async (id) => {
-                  try {
-                    setModels(await desktopApi.cancelModelDownload(id));
-                  } catch (err) {
-                    showError(err);
-                  }
-                }}
-                onVerifyModel={async (id) => {
-                  try {
-                    setModels(await desktopApi.verifyModel(id));
-                  } catch (err) {
-                    showError(err);
-                  }
-                }}
-                onDeleteModel={async (id) => {
-                  try {
-                    setModels(await desktopApi.deleteModel(id));
-                  } catch (err) {
-                    showError(err);
-                  }
-                }}
+                {...modelActions}
                 onSelfTestModel={(id) => void handleSelfTestModel(id)}
                 onUpdateSettings={(patch) => void persistSettings(patch)}
                 onCloseReopen={
@@ -1197,7 +1253,7 @@ export const App: React.FC = () => {
                 <DismissibleBanner
                   type="error"
                   title={locale === "ja" ? "エラー" : "Error"}
-                  description={errorMsg}
+                  description={errorMsg.includes("LECTRA_RUNTIME_MISSING") ? t.models.python.missing : errorMsg}
                   icon="alert-circle"
                   onDismiss={() => setErrorMsg(null)}
                 />
@@ -1234,7 +1290,7 @@ export const App: React.FC = () => {
               waitingForZoom={waitingForZoom}
               elapsedBaseMs={elapsedBaseMs}
               recordingStartedAtMs={recordingStartedAtMs}
-              livePanel={liveActive && (
+              livePanel={showLiveTranscript && (
                 <LiveTranscriptPanel
                   key={liveTranscript.snapshot?.session_id ?? "pending"}
                   locale={locale}
@@ -1411,6 +1467,7 @@ export const App: React.FC = () => {
               transcribing={transcribing}
               generatingSummary={generatingSummary}
               summaryProgress={summaryProgress}
+              summaryDisabled={settings.summaryEngine === "none"}
               summaryIsCloud={settings.summaryEngine === "cloud"}
               summaryProvider={settings.summaryEngine === "cloud" ? settings.cloudProvider : "llamacpp"}
               summaryModelId={settings.summaryEngine === "cloud" ? settings.cloudModelId : settings.defaultLlmModel}
@@ -1598,8 +1655,6 @@ export const App: React.FC = () => {
 
           {page === "settings" && (
             <SettingsPage
-              moonshineModels={moonshineModels}
-              moonshineProgress={moonshineProgress}
               locale={locale}
               updater={updater}
               requestedTab={settingsTabRequest}
@@ -1623,42 +1678,7 @@ export const App: React.FC = () => {
               onRunAsrRuntimeSelfTest={() => void handleRunAsrRuntimeSelfTest()}
               onUpdateSettings={(patch) => void persistSettings(patch)}
               onDownloadModel={handleDownloadModel}
-              onCancelDownload={async (id) => {
-                try {
-                  if (id.startsWith("moonshine-")) {
-                    await desktopApi.manageMoonshine(id, "cancel");
-                    return;
-                  }
-                  setModels(await desktopApi.cancelModelDownload(id));
-                } catch (err) {
-                  showError(err);
-                }
-              }}
-              onVerifyModel={async (id) => {
-                try {
-                  if (id.startsWith("moonshine-")) {
-                    await desktopApi.manageMoonshine(id, "verify");
-                    setNoticeMsg(t.settings.moonshineVerified);
-                    return;
-                  }
-                  setModels(await desktopApi.verifyModel(id));
-                } catch (err) {
-                  showError(err);
-                }
-              }}
-              onDeleteModel={async (id) => {
-                try {
-                  if (id.startsWith("moonshine-")) {
-                    await desktopApi.manageMoonshine(id, "delete");
-                    setMoonshineModels((ids) => ids.filter((item) => item !== id));
-                    setSelfTestByModel((prev) => ({ ...prev, [id]: undefined }));
-                    return;
-                  }
-                  setModels(await desktopApi.deleteModel(id));
-                } catch (err) {
-                  showError(err);
-                }
-              }}
+              {...modelActions}
               onSelfTestModel={(id) => void handleSelfTestModel(id)}
               onRequestMicPermission={() => void handleRequestMicPermission()}
               onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}

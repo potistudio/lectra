@@ -10,6 +10,7 @@ pub mod llm_runtime;
 pub mod local_summary;
 mod live_recording;
 mod moonshine;
+mod python_runtime;
 pub mod model_manager;
 pub mod models;
 pub mod permissions;
@@ -239,6 +240,7 @@ pub fn run() {
             commands::resolve_sync_conflict,
             commands::switch_sync_owner,
             commands::evaluate_server_capabilities,
+            python_runtime::install_python_runtime,
             commands::worker_status,
             commands::worker_health,
             commands::worker_reset,

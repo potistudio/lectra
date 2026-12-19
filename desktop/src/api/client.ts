@@ -273,7 +273,7 @@ export interface LocalSettingsState {
   rawBackend?: Record<string, unknown>;
 }
 
-export type SummaryEngine = "builtin" | "cloud" | "extractive";
+export type SummaryEngine = "builtin" | "cloud" | "extractive" | "none";
 
 /** Default built-in summary LLM (GGUF run by llama.cpp). */
 export const defaultLlmFor = (light: boolean): string => (light ? "qwen3.5-4b-gguf" : "qwen3.5-9b-gguf");
@@ -929,6 +929,7 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     cloudProvider: String(raw.cloud_provider ?? "openai"),
     cloudModelId: String(raw.cloud_model_id ?? "gpt-4.1-mini"),
     summaryEngine:
+      raw.summary_engine === "none" ||
       raw.summary_engine === "cloud" ||
       raw.summary_engine === "extractive" ||
       raw.summary_engine === "builtin"
@@ -1081,7 +1082,30 @@ function renderDemoExport(
   return { format: options.format, content, warnings, suggestedFilename: `${base}.${options.format}` };
 }
 
+const demoMoonshine = new Set<string>();
+let demoPythonReady = false;
+
 export const desktopApi = {
+  async pythonReady(): Promise<boolean> {
+    if (!isTauriRuntime()) return demoPythonReady;
+    return tauriInvoke("worker_health").then(() => true, () => false);
+  },
+
+  async installPythonRuntime(update: (stage: number) => void): Promise<void> {
+    if (!isTauriRuntime()) {
+      for (let i = 0; i < 4; i++) {
+        update(i);
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+      demoPythonReady = true;
+      return;
+    }
+    const { Channel } = await import("@tauri-apps/api/core");
+    const progress = new Channel<number>();
+    progress.onmessage = update;
+    return tauriInvoke<void>("install_python_runtime", { progress });
+  },
+
   async loadSettings(): Promise<LocalSettingsState> {
     if (isTauriRuntime()) {
       const raw = await tauriInvoke<Record<string, any>>("get_app_settings");
@@ -1299,15 +1323,23 @@ export const desktopApi = {
   },
 
   async moonshineModels(): Promise<string[]> {
-    return isTauriRuntime() ? tauriInvoke<string[]>("moonshine_models") : [];
+    return isTauriRuntime() ? tauriInvoke<string[]>("moonshine_models") : [...demoMoonshine];
   },
   async downloadMoonshine(id: string, update: (progress: number) => void): Promise<void> {
+    if (!isTauriRuntime()) {
+      demoMoonshine.add(id);
+      return;
+    }
     const { Channel } = await import("@tauri-apps/api/core");
     const progress = new Channel<number>();
     progress.onmessage = update;
     return tauriInvoke<void>("download_moonshine", { id, progress });
   },
   async manageMoonshine(id: string, action: "cancel" | "delete" | "verify" | "test"): Promise<void> {
+    if (!isTauriRuntime()) {
+      if (action === "delete") demoMoonshine.delete(id);
+      return;
+    }
     return tauriInvoke<void>("manage_moonshine", { id, action });
   },
   async pollLiveTranscript(): Promise<LiveTranscriptSnapshot | null> {
@@ -2100,7 +2132,7 @@ export const desktopApi = {
       screen_recording_permission_ok: true,
       accessibility_permission_ok: true,
       zoom_sdk_ready: false,
-      worker_available: true,
+      worker_available: demoPythonReady,
       recording_ready: true,
       transcription_ready: false,
     };

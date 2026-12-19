@@ -309,7 +309,7 @@ impl AppState {
         let Some(model_status) = model_status else {
             // Keep inference outside the recorder and transcript locks.
             let mut stream = lock(&self.live).moonshine.take()
-                .unwrap_or_else(|| crate::moonshine::Stream::new(&live_model));
+                .unwrap_or_else(|| crate::moonshine::Stream::new(&live_model, &self.app_dir));
             let text = stream.decode(self, &window)?;
             let mut live = lock(&self.live);
             if live.session_id != session_id {

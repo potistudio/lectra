@@ -205,7 +205,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
               </div>
               {status?.variant && (
                 <div className="muted mono tabular-nums">
-                  CrispASR v{status.version} · {status.variant}
+                  {t.asrRuntime.versionLabel} {status.version}
                 </div>
               )}
             </div>
@@ -246,7 +246,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
                 <>
                   <div className="runtime-meta-value">{variantLabel(detection.variant)}</div>
                   <div className="muted mono tabular-nums">
-                    CrispASR v{detection.version} · {t.asrRuntime.downloadSizeLabel}{" "}
+                    {t.asrRuntime.downloadSizeLabel}{" "}
                     {formatDownloadBytes(detectedVariantInfo.download_bytes)}
                   </div>
                 </>

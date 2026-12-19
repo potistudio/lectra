@@ -124,34 +124,19 @@ impl WorkerConfig {
         cfg
     }
 
-    /// Packaged `.app` layout: `<resources>/worker/src` + vendored `lectra_core` in
-    /// `<resources>/worker/vendor`. Runs without a project (nothing is built or written inside
-    /// the bundle); uv provides an ephemeral environment with the only third-party dependency.
-    pub fn uv_bundled(worker_dir: &Path, venv_dir: &Path) -> Self {
+    /// Run the packaged worker directly from Lectra's persistent environment.
+    pub fn bundled(worker_dir: &Path, app_dir: &Path) -> Self {
         let pythonpath = std::env::join_paths([worker_dir.join("src"), worker_dir.join("vendor")])
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
         Self {
-            program: find_uv(),
-            args: vec![
-                "run".into(),
-                "--quiet".into(),
-                "--no-project".into(),
-                "--python".into(),
-                ">=3.11".into(),
-                "--with".into(),
-                "pydantic>=2.10".into(),
-                "python".into(),
-                "-m".into(),
-                "lectra_worker.main".into(),
-            ],
-            cwd: venv_dir.parent().map(Path::to_path_buf),
+            program: crate::python_runtime::python(app_dir, false).to_string_lossy().into_owned(),
+            args: vec!["-s".into(), "-P".into(), "-m".into(), "lectra_worker.main".into()],
+            cwd: Some(app_dir.to_path_buf()),
             env: vec![
                 ("PYTHONUNBUFFERED".into(), "1".into()),
                 ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
                 ("PYTHONPATH".into(), pythonpath),
-                ("UV_PROJECT_ENVIRONMENT".into(), venv_dir.to_string_lossy().into_owned()),
-                ("PATH".into(), worker_path_env()),
             ],
             request_timeout_ms: 120_000,
             max_restarts: 3,
@@ -167,7 +152,7 @@ impl WorkerConfig {
         }
         let dir = std::env::var("LECTRA_WORKER_DIR").map(PathBuf::from).unwrap_or_else(|_| worker_dir.to_path_buf());
         if dir.join("vendor").join("lectra_core").is_dir() {
-            Self::uv_bundled(&dir, &venv)
+            Self::bundled(&dir, app_data_dir)
         } else {
             Self::uv_project_with_venv(&dir, &venv)
         }
@@ -498,6 +483,12 @@ impl WorkerBridge {
 
     fn ensure_started(&mut self) -> Result<(), WorkerError> {
         self.poll_exit();
+        let program = Path::new(&self.config.program);
+        if self.config.cwd.as_ref().is_some_and(|dir| crate::python_runtime::python(dir, false) == program)
+            && !program.is_file()
+        {
+            return Err(WorkerError::Unavailable("LECTRA_RUNTIME_MISSING".into()));
+        }
         match self.state {
             WorkerState::Running if self.proc.is_some() => Ok(()),
             WorkerState::NotStarted | WorkerState::Stopped => self.spawn(),

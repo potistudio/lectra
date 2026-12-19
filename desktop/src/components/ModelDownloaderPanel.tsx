@@ -1,6 +1,6 @@
 import React, { useId, useState } from "react";
 import { Banner, Button, Divider, ProgressIndicator, TabItem, Tabs, TextField } from "@serendie/ui";
-import { isTauriRuntime, ModelItem, SelfTestResult } from "../api/client";
+import { ModelItem, SelfTestResult } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { QuantizationSelector, formatDownloadBytes } from "./QuantizationSelector";
 import { StatusBadge, StatusTone, SymIcon, SymbolName } from "./SerendieControls";
@@ -156,7 +156,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                     </div>
                   )}
                   <div className="muted mono tabular-nums">
-                    {model.model_id} · {model.runtime} · {formatDownloadBytes(displayBytes)}
+                    {formatDownloadBytes(displayBytes)}
                     {currentQuant && currentQuant !== "default" ? ` · ${currentQuant}` : ""}
                     {model.sha256_short ? ` · sha256:${model.sha256_short}…` : ""}
                   </div>
@@ -256,7 +256,6 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                       type="button"
                       styleType="filled"
                       size="small"
-                      disabled={moonshine && !isTauriRuntime()}
                       leftIcon={<SymIcon name={isOutdated ? "refresh" : "download"} size="xs" />}
                       onClick={() =>
                         onDownload(

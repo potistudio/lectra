@@ -32,6 +32,30 @@ fn saved_session(state: &AppState) -> String {
     sid
 }
 
+#[test]
+fn recording_only_skips_automatic_processing() {
+    let (_dir, state) = state();
+    let mut settings = state.get_app_settings().unwrap();
+    settings.ai_profile = "recording_only".into();
+    state.save_app_settings(&settings).unwrap();
+    let sid = saved_session(&state);
+    let report = run(&state, &sid, &|| {}, |_, _| panic!("unexpected ASR"));
+    assert!(report.asr.is_none() && report.summary.is_none());
+}
+
+#[test]
+fn disabled_summaries_keep_transcription_without_creating_a_summary_job() {
+    let (_dir, state) = state();
+    let mut settings = state.get_app_settings().unwrap();
+    settings.summary_engine = "none".into();
+    state.save_app_settings(&settings).unwrap();
+    let sid = saved_session(&state);
+    let report = run(&state, &sid, &|| {}, fake_asr);
+    assert_eq!(report.asr.unwrap().status, JobStatus::Succeeded);
+    assert!(report.summary.is_none());
+    assert!(jobs(&state, &sid, JobKind::Summarize).is_empty());
+}
+
 fn jobs(state: &AppState, sid: &str, kind: JobKind) -> Vec<Job> {
     let store = state.store.lock().unwrap();
     store.list_jobs().unwrap().into_iter().filter(|j| j.session_id == sid && j.kind == kind).collect()

@@ -384,6 +384,7 @@ interface SessionDetailPageProps {
   transcribing: boolean;
   generatingSummary: boolean;
   summaryProgress: GenerationProgress | null;
+  summaryDisabled?: boolean;
   summaryIsCloud?: boolean;
   summaryProvider?: string;
   summaryModelId?: string;
@@ -427,6 +428,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   transcribing,
   generatingSummary,
   summaryProgress,
+  summaryDisabled = false,
   summaryIsCloud = false,
   summaryProvider,
   summaryModelId,
@@ -1213,32 +1215,33 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
       {/* Summary Tab */}
       {!loading && tab === "summary" && (
         <section key="summary" className="card stack panel-transition">
-          <div className="summary-controls-grid">
-            <SerendieSelect
-              size="medium"
-              items={summaryTemplates}
-              value={templateId}
-              onChange={setTemplateId}
-              ariaLabel="Summary template"
-            />
-            <Button
-              styleType="filled"
-              size="medium"
-              isLoading={generatingSummary}
-              disabled={!canGenerateSummary}
-              leftIcon={<SymIcon name="star" size="sm" />}
-              onClick={() =>
-                onGenerateSummary(
-                  templateId,
-                  templateId === "custom" ? customPrompt.trim() : undefined
-                )
-              }
-            >
-              {generatingSummary ? t.detail.generatingSummary : t.detail.generateSummary}
-            </Button>
-          </div>
-
-          {templateId === "custom" && (
+          {summaryDisabled ? <p className="muted">{t.summaryEngine.disabledHint}</p> : (
+            <div className="summary-controls-grid">
+              <SerendieSelect
+                size="medium"
+                items={summaryTemplates}
+                value={templateId}
+                onChange={setTemplateId}
+                ariaLabel="Summary template"
+              />
+              <Button
+                styleType="filled"
+                size="medium"
+                isLoading={generatingSummary}
+                disabled={!canGenerateSummary}
+                leftIcon={<SymIcon name="star" size="sm" />}
+                onClick={() =>
+                  onGenerateSummary(
+                    templateId,
+                    templateId === "custom" ? customPrompt.trim() : undefined
+                  )
+                }
+              >
+                {generatingSummary ? t.detail.generatingSummary : t.detail.generateSummary}
+              </Button>
+            </div>
+          )}
+          {!summaryDisabled && templateId === "custom" && (
             <div className="stack-xs panel-transition">
               <label htmlFor="custom-summary-prompt" className="sd-field-label">
                 {t.detail.customPromptLabel}
@@ -1272,7 +1275,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             <EmptyState
               icon="sparkles"
               title={t.detail.noSummaryTitle}
-              description={t.detail.noSummaryDesc}
+              description={summaryDisabled ? t.summaryEngine.noneDesc : t.detail.noSummaryDesc}
             />
             )
           ) : (

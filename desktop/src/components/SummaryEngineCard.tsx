@@ -39,7 +39,8 @@ interface SummaryEngineCardProps {
   models: ModelItem[];
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
   onDownloadModel: (modelId: string) => void;
-  onSetupActiveChange?: (active: boolean) => void;
+  workerReady: boolean;
+  onboarding?: boolean;
 }
 
 /** Choose the summarizer: the built-in llama.cpp AI, a cloud API (key in the OS secure store),
@@ -50,7 +51,8 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   models,
   onUpdateSettings,
   onDownloadModel,
-  onSetupActiveChange,
+  workerReady,
+  onboarding,
 }) => {
   const t = getMessages(locale).summaryEngine;
   const engine = settings.summaryEngine;
@@ -64,9 +66,6 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<CloudTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const runtime = useLlmRuntime();
-  useEffect(() => onSetupActiveChange?.(runtime.active), [onSetupActiveChange, runtime.active]);
 
   const loadKeys = useCallback(async () => {
     try {
@@ -91,11 +90,6 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     );
   };
 
-  const downloadBuiltin = (modelId: string) => {
-    if (!runtime.installed && !runtime.active) void runtime.start();
-    onDownloadModel(modelId);
-  };
-
   const chooseProvider = (next: CloudProvider) => {
     setKeyDraft("");
     setTestResult(null);
@@ -104,7 +98,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
 
   const runConnectionTest = async () => {
     const modelId = (settings.cloudModelId || DEFAULT_CLOUD_MODEL[provider]).trim();
-    if (!modelId) return;
+    if (!workerReady || !modelId) return;
     setTesting(true);
     setTestResult(null);
     setError(null);
@@ -126,6 +120,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
 
   const saveKey = async () => {
     setBusy(true);
+    setTestResult(null);
     setError(null);
     try {
       await desktopApi.setCloudApiKey(provider, keyDraft);
@@ -140,6 +135,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
 
   const removeKey = async () => {
     setBusy(true);
+    setTestResult(null);
     setError(null);
     try {
       await desktopApi.deleteCloudApiKey(provider);
@@ -185,13 +181,20 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
       icon: "cloud",
       iconClass: "sd-icon-primary",
     },
+    {
+      id: "none",
+      title: t.noneTitle,
+      desc: t.noneDesc,
+      icon: "close-circle",
+      iconClass: "sd-icon-muted",
+    },
   ];
 
   const modelState = (m: ModelItem) =>
     m.state === "installed"
       ? t.modelReady
       : m.state === "downloading" || m.state === "verifying"
-        ? t.modelDownloading.replace("{pct}", String(Math.round(m.progress)))
+        ? t.modelDownloading.replace("{pct}", String(Math.round(m.progress * 100)))
         : t.modelMissing;
 
   return (
@@ -217,26 +220,12 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
         })}
       </div>
 
+      {!workerReady && engine !== "none" && (
+        <p className="muted">{onboarding ? (engine === "cloud" ? t.cloudHint : t.setupHint) : t.settingsHint}</p>
+      )}
+
       {engine === "builtin" && (
         <div className="card-subtle stack-sm">
-          <div className="row-between">
-            <StatusBadge tone={runtime.installed ? "positive" : "notice"}>
-              {runtime.status === null ? "…" : runtime.installed ? t.runtimeReady : t.runtimeMissing}
-            </StatusBadge>
-            {runtime.status && !runtime.installed && !runtime.active && runtime.status.supported && (
-              <Button
-                type="button"
-                styleType="outlined"
-                size="small"
-                leftIcon={<SymIcon name="download" size="xs" />}
-                onClick={() => void runtime.start()}
-              >
-                {t.installRuntime}
-              </Button>
-            )}
-          </div>
-          <LlmRuntimeProgress locale={locale} runtime={runtime} />
-
           <div className="row-md row-end">
             <div className="sd-field-flex">
               <SerendieSelect
@@ -259,8 +248,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                       type="button"
                       styleType="outlined"
                       size="small"
-                      disabled={runtime.status?.supported === false}
-                      onClick={() => downloadBuiltin(selectedLlm.model_id)}
+                      onClick={() => onDownloadModel(selectedLlm.model_id)}
                     >
                       {t.download} ({formatDownloadBytes(selectedLlm.total_bytes)})
                     </Button>
@@ -357,7 +345,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                     type="button"
                     styleType="outlined"
                     size="medium"
-                    disabled={busy || testing}
+                    disabled={busy || testing || !workerReady}
                     onClick={() => void runConnectionTest()}
                   >
                     {testing ? t.testingConnection : t.testConnection}
@@ -407,6 +395,35 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     </div>
   );
 };
+
+export function BuiltinRuntimeRow({ locale, runtime }: {
+  locale: Locale;
+  runtime: ReturnType<typeof useLlmRuntime>;
+}) {
+  const t = getMessages(locale).summaryEngine;
+  return (
+    <div className="stack-xs">
+      <div className="row-between">
+        <div className="stack-xs">
+          <span className="section-label">{t.runtimeTitle}</span>
+          {runtime.installed && <span className="muted">{getMessages(locale).models.python.ready}</span>}
+          <LlmRuntimeProgress locale={locale} runtime={runtime} />
+        </div>
+        {runtime.status && !runtime.installed && !runtime.active && runtime.status.supported && (
+          <Button
+            type="button"
+            styleType="outlined"
+            size="small"
+            leftIcon={<SymIcon name="download" size="xs" />}
+            onClick={() => void runtime.start()}
+          >
+            {t.installRuntime}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /** Download progress of the built-in AI engine (llama.cpp), or why it is unavailable. */
 export const LlmRuntimeProgress: React.FC<{

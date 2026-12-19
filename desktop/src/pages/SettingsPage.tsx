@@ -1,3 +1,4 @@
+import { PythonRuntimeRow, usePythonRuntime } from "../components/PythonRuntimeRow";
 import React, { useEffect, useMemo, useState } from "react";
 import { Button, Divider, Switch, TabItem, Tabs, TextField } from "@serendie/ui";
 import {
@@ -18,28 +19,12 @@ import { AppUpdaterController } from "../hooks/useAppUpdater";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
-import { SummaryEngineCard } from "../components/SummaryEngineCard";
+import { useLlmRuntime } from "../hooks/useLlmRuntime";
+import { BuiltinRuntimeRow, SummaryEngineCard } from "../components/SummaryEngineCard";
 import { formatDownloadBytes } from "../components/QuantizationSelector";
 import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
 
 export type SettingsTab = "general" | "models" | "storage" | "about";
-
-const moonshineOptions = [
-  {
-    value: "moonshine-tiny-ja",
-    label: "Moonshine Tiny",
-    bytes: 32_319_961,
-    peakMemoryBytes: 120_000_000,
-    cerPercent: 19.7,
-  },
-  {
-    value: "moonshine-small-ja",
-    label: "Moonshine Small",
-    bytes: 121_803_780,
-    peakMemoryBytes: 320_000_000,
-    cerPercent: 17.2,
-  },
-];
 
 interface SettingsPageProps {
   /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
@@ -51,8 +36,6 @@ interface SettingsPageProps {
   locale: Locale;
   settings: LocalSettingsState;
   models: ModelItem[];
-  moonshineModels: string[];
-  moonshineProgress: Record<string, number>;
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
   asrRuntimeDetection: AsrRuntimeDetection | null;
@@ -95,8 +78,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   accessibilityPermissionOk = true,
   settings,
   models,
-  moonshineModels,
-  moonshineProgress,
   selfTestByModel,
   testingModelId,
   asrRuntimeDetection,
@@ -133,6 +114,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [customRetentionMode, setCustomRetentionMode] = useState(false);
   const t = getMessages(locale);
   const isJa = locale === "ja";
+  const worker = usePythonRuntime(tab === "models");
+  const runtime = useLlmRuntime(tab === "models");
 
   const RETENTION_PRESETS = [0, 30, 90, 180, 365] as const;
   const isPresetRetention = (RETENTION_PRESETS as readonly number[]).includes(settings.retentionDays);
@@ -157,46 +140,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       { value: "cohere-transcribe-2.0-nano", label: t.settings.cohereNanoOption },
     ],
     [t.settings.cohere2bOption, t.settings.cohereNanoOption]
-  );
-
-  const liveModels = moonshineOptions.map<ModelItem>(
-    ({ value, label, bytes, peakMemoryBytes, cerPercent }) => {
-      const installed = moonshineModels.includes(value);
-      const progress = moonshineProgress[value];
-      return {
-        model_id: value,
-        display_name: label,
-        category: "asr",
-        runtime: "Moonshine · CPU",
-        recommended_profile: "",
-        is_default_recommended: false,
-        total_bytes: bytes,
-        downloaded_bytes: Math.round(bytes * (progress ?? (installed ? 1 : 0))),
-        progress: progress ?? (installed ? 1 : 0),
-        state:
-          progress !== undefined
-            ? progress >= 1
-              ? "verifying"
-              : "downloading"
-            : installed
-              ? "installed"
-              : "not_installed",
-        selected_quantization: "quantized",
-        available_quantizations: [
-          {
-            id: "quantized",
-            label: "標準（量子化）",
-            approx_bytes: bytes,
-            is_default: true,
-            peak_memory_bytes: peakMemoryBytes,
-            wer_percent: null,
-            cer_percent: cerPercent,
-            same_as_reference_percent: null,
-            source_note: "Moonshine AI 日本語ストリーミング評価 (CER)",
-          },
-        ],
-      };
-    }
   );
 
   const executionTargetOptions = useMemo(
@@ -885,6 +828,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               onCancelInstall={onCancelAsrRuntimeInstall}
               onRunSelfTest={onRunAsrRuntimeSelfTest}
             />
+            <Divider color="light" />
+            <PythonRuntimeRow locale={locale} runtime={worker} repair />
+            <Divider color="light" />
+            <BuiltinRuntimeRow locale={locale} runtime={runtime} />
           </section>
 
           <section className="card stack">
@@ -892,6 +839,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <SymIcon name="cpu" size="sm" className="sd-icon-primary" />
               {t.settings.modelsTitle}
             </h2>
+            {settings.aiProfile === "recording_only" && (
+              <div className="row-between">
+                <span className="muted">{t.onboarding.recordingOnlyHint}</span>
+                <Button styleType="outlined" size="small" onClick={onOpenOnboarding}>
+                  {t.settings.setupWizardRun}
+                </Button>
+              </div>
+            )}
             <div className={hasServer ? "grid-3" : "grid-2"}>
               <SerendieSelect
                 id="settings-default-asr-model"
@@ -907,7 +862,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <SerendieSelect
                 id="settings-live-asr-model"
                 label={t.settings.liveAsrModelLabel}
-                items={[...asrModelOptions, ...moonshineOptions]}
+                items={[...asrModelOptions, ...models.filter((m) => m.model_id.startsWith("moonshine-")).map((m) => ({ value: m.model_id, label: m.display_name }))]}
                 value={settings.liveAsrModel}
                 onChange={(val) => onUpdateSettings({ liveAsrModel: val })}
               />
@@ -933,6 +888,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               {t.summaryEngine.title}
             </h2>
             <SummaryEngineCard
+              workerReady={!!worker.ready}
               locale={locale}
               settings={settings}
               models={models}
@@ -970,7 +926,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </h2>
             <ModelDownloaderPanel
               locale={locale}
-              models={[...models, ...liveModels]}
+              models={models}
               selfTestByModel={selfTestByModel}
               testingModelId={testingModelId}
               initialCategory="asr"
