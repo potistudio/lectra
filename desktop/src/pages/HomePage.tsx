@@ -7,8 +7,9 @@ import {
   SessionMetadata,
   formatMsShort,
 } from "@lectra/schema";
-import { Button, IconButton, TextField } from "@serendie/ui";
+import { Button, IconButton, ProgressIndicator, TextField } from "@serendie/ui";
 import { RecordingAudioSource, TimetableMatch, ZoomWindowStatus, isTauriRuntime } from "../api/client";
+import { AppUpdaterController } from "../hooks/useAppUpdater";
 import { Locale, getMessages } from "../i18n";
 import { HighlightText } from "../components/HighlightText";
 import {
@@ -48,6 +49,8 @@ interface HomePageProps {
   onOpenTimetableUrl: (url: string) => void;
   onOpenLibrary: () => void;
   onOpenJobs: () => void;
+  updater: AppUpdaterController;
+  onOpenUpdateSettings: () => void;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -78,6 +81,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenTimetableUrl,
   onOpenLibrary,
   onOpenJobs,
+  updater,
+  onOpenUpdateSettings,
 }) => {
   const t = getMessages(locale);
   const isJa = locale === "ja";
@@ -167,8 +172,75 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
   };
 
+  const showUpdateNotice =
+    updater.state.kind === "available" &&
+    updater.prefs.dismissedVersion !== updater.state.version;
+  const updateDownloadPct =
+    updater.state.kind === "downloading" && updater.state.total && updater.state.total > 0
+      ? Math.min(100, Math.round((updater.state.downloaded / updater.state.total) * 100))
+      : undefined;
+
   return (
     <div className="stack">
+      {/* Available App Update Notice */}
+      {showUpdateNotice && updater.state.kind === "available" && (
+        <section className="card-accent row-between panel-transition" role="status">
+          <div className="row-md">
+            <SymIcon name="download" size="md" className="sd-icon-primary" />
+            <div className="row">
+              <StatusBadge tone="primary" size="small" tabular>
+                v{updater.state.version}
+              </StatusBadge>
+              <span className="section-label">
+                {t.updater.availableTitle.replace("{version}", updater.state.version)}
+              </span>
+            </div>
+          </div>
+          <div className="row">
+            <Button
+              styleType="filled"
+              size="small"
+              leftIcon={<SymIcon name="download" size="xs" />}
+              onClick={onOpenUpdateSettings}
+            >
+              {t.updater.homeViewUpdate}
+            </Button>
+            <IconButton
+              icon={<SymIcon name="close" size="xs" />}
+              shape="rectangle"
+              styleType="ghost"
+              size="small"
+              aria-label={t.updater.homeDismiss}
+              onClick={updater.dismissHomeNotice}
+            />
+          </div>
+        </section>
+      )}
+
+      {(updater.state.kind === "downloading" || updater.state.kind === "restarting") && (
+        <section className="card-subtle stack-xs panel-transition" role="status">
+          <div className="row-between">
+            <span className="muted">
+              {updater.state.kind === "downloading"
+                ? t.updater.downloading.replace("{version}", updater.state.version)
+                : t.updater.restarting}
+            </span>
+            {updateDownloadPct !== undefined && (
+              <span className="muted mono tabular-nums">{updateDownloadPct}%</span>
+            )}
+          </div>
+          {updater.state.kind === "downloading" && (
+            <ProgressIndicator
+              type="linear"
+              size="small"
+              value={updateDownloadPct}
+              max={100}
+              className="sd-progress-full"
+            />
+          )}
+        </section>
+      )}
+
       {/* Zoom Meeting Detection Bar */}
       {zoomStatus?.in_meeting && !isActive && (
         <section className="card-accent row-between">

@@ -56,7 +56,8 @@ import {
   readOnboardingResumeState,
 } from "./pages/OnboardingPage";
 import { SessionDetailPage } from "./pages/SessionDetailPage";
-import { SettingsPage } from "./pages/SettingsPage";
+import { SettingsPage, SettingsTab } from "./pages/SettingsPage";
+import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useLiveTranscript } from "./hooks/useLiveTranscript";
 
 type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "settings";
@@ -163,6 +164,11 @@ export const App: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsTabRequest, setSettingsTabRequest] = useState<{
+    tab: SettingsTab;
+    seq: number;
+  } | null>(null);
+  const updater = useAppUpdater();
 
   const detailReqId = useRef(0);
   const contentScrollRef = useRef<HTMLElement | null>(null);
@@ -1299,6 +1305,11 @@ export const App: React.FC = () => {
               }}
               onOpenLibrary={() => setPage("library")}
               onOpenJobs={() => setPage("jobs")}
+              updater={updater}
+              onOpenUpdateSettings={() => {
+                setSettingsTabRequest((prev) => ({ tab: "about", seq: (prev?.seq ?? 0) + 1 }));
+                setPage("settings");
+              }}
             />
           )}
 
@@ -1590,6 +1601,8 @@ export const App: React.FC = () => {
               moonshineModels={moonshineModels}
               moonshineProgress={moonshineProgress}
               locale={locale}
+              updater={updater}
+              requestedTab={settingsTabRequest}
               zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
               showMacPermissions={precheck.is_macos}
               accessibilityPermissionOk={precheck.accessibility_permission_ok}

@@ -1,106 +1,40 @@
-import { version } from "../../package.json";
-import React, { useEffect, useState } from "react";
-import { Banner, Button, ProgressIndicator } from "@serendie/ui";
+import React, { useMemo } from "react";
+import { Banner, Button, ProgressIndicator, Switch } from "@serendie/ui";
 import { isTauriRuntime } from "../api/client";
+import { AppUpdaterController, UpdateCheckIntervalHours } from "../hooks/useAppUpdater";
 import { Locale, getMessages } from "../i18n";
-import { StatusBadge, SymIcon } from "./SerendieControls";
+import { SerendieSelect, StatusBadge, SymIcon } from "./SerendieControls";
 import { SummaryMarkdown } from "./SummaryMarkdown";
 
 interface AppUpdateCardProps {
   locale: Locale;
+  updater: AppUpdaterController;
 }
 
-type UpdateState =
-  | { kind: "idle" }
-  | { kind: "checking" }
-  | { kind: "up_to_date" }
-  | { kind: "available"; version: string; body: string }
-  | { kind: "downloading"; version: string; downloaded: number; total: number | null }
-  | { kind: "restarting"; version: string }
-  | { kind: "error"; message: string };
+function formatCheckedTime(iso: string, locale: Locale): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat(locale === "ja" ? "ja-JP" : "en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
 
-export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale }) => {
+export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale, updater }) => {
   const t = getMessages(locale).updater;
-  const [currentVersion, setCurrentVersion] = useState<string>(version);
-  const [state, setState] = useState<UpdateState>({ kind: "idle" });
-  const [pendingUpdate, setPendingUpdate] = useState<{
-    version: string;
-    body?: string;
-    downloadAndInstall: (
-      onEvent?: (event: {
-        event: "Started" | "Progress" | "Finished";
-        data?: { contentLength?: number; chunkLength?: number };
-      }) => void
-    ) => Promise<void>;
-  } | null>(null);
+  const { currentVersion, state, prefs } = updater;
 
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let cancelled = false;
-    void import("@tauri-apps/api/app")
-      .then((mod) => mod.getVersion())
-      .then((ver) => {
-        if (!cancelled) setCurrentVersion(ver);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const handleCheck = async () => {
-    if (!isTauriRuntime()) return;
-    setState({ kind: "checking" });
-    setPendingUpdate(null);
-    try {
-      const { check } = await import("@tauri-apps/plugin-updater");
-      const update = await check();
-      if (!update) {
-        setState({ kind: "up_to_date" });
-        return;
-      }
-      setPendingUpdate(update);
-      setState({
-        kind: "available",
-        version: update.version,
-        body: update.body ?? "",
-      });
-    } catch (err) {
-      setState({
-        kind: "error",
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
-  };
-
-  const handleInstall = async () => {
-    if (!pendingUpdate) return;
-    const nextVersion = pendingUpdate.version;
-    let downloaded = 0;
-    let total: number | null = null;
-    setState({ kind: "downloading", version: nextVersion, downloaded: 0, total: null });
-    try {
-      await pendingUpdate.downloadAndInstall((event) => {
-        if (event.event === "Started") {
-          total = event.data?.contentLength ?? null;
-          setState({ kind: "downloading", version: nextVersion, downloaded: 0, total });
-        } else if (event.event === "Progress") {
-          downloaded += event.data?.chunkLength ?? 0;
-          setState({ kind: "downloading", version: nextVersion, downloaded, total });
-        } else if (event.event === "Finished") {
-          setState({ kind: "restarting", version: nextVersion });
-        }
-      });
-      setState({ kind: "restarting", version: nextVersion });
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
-    } catch (err) {
-      setState({
-        kind: "error",
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
-  };
+  const intervalItems = useMemo(
+    () => [
+      { value: "0", label: t.intervalStartup },
+      { value: "6", label: t.interval6h },
+      { value: "24", label: t.interval24h },
+      { value: "168", label: t.interval7d },
+    ],
+    [t.intervalStartup, t.interval6h, t.interval24h, t.interval7d]
+  );
 
   const pct =
     state.kind === "downloading" && state.total && state.total > 0
@@ -129,7 +63,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale }) => {
               state.kind === "restarting"
             }
             leftIcon={<SymIcon name="refresh" size="xs" />}
-            onClick={() => void handleCheck()}
+            onClick={() => void updater.checkForUpdates({ silent: false })}
           >
             {state.kind === "checking" ? t.checking : t.checkButton}
           </Button>
@@ -137,6 +71,33 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale }) => {
       </div>
 
       {!isTauriRuntime() && <div className="muted">{t.desktopOnly}</div>}
+
+      <Switch
+        label={t.autoCheck}
+        helperText={
+          prefs.lastCheckedAt
+            ? t.lastChecked.replace("{time}", formatCheckedTime(prefs.lastCheckedAt, locale))
+            : undefined
+        }
+        checked={prefs.autoCheck}
+        disabled={!isTauriRuntime()}
+        onCheckedChange={(d) => updater.setAutoCheck(d.checked)}
+      />
+
+      {prefs.autoCheck && (
+        <div className="select-compact">
+          <SerendieSelect
+            id="updater-check-interval"
+            size="small"
+            label={t.checkInterval}
+            items={intervalItems}
+            value={String(prefs.intervalHours)}
+            onChange={(val) =>
+              updater.setIntervalHours(Number(val) as UpdateCheckIntervalHours)
+            }
+          />
+        </div>
+      )}
 
       {state.kind === "up_to_date" && (
         <div className="update-status-center panel-transition" role="status">
@@ -167,7 +128,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale }) => {
               styleType="filled"
               size="medium"
               leftIcon={<SymIcon name="download" size="sm" />}
-              onClick={() => void handleInstall()}
+              onClick={() => void updater.installUpdate()}
             >
               {t.installAndRestart}
             </Button>

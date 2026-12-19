@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Button, Divider, Switch, TabItem, Tabs, TextField } from "@serendie/ui";
 import {
   AsrRuntimeDetection,
@@ -14,6 +14,7 @@ import {
 } from "../api/client";
 import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { AppUpdateCard } from "../components/AppUpdateCard";
+import { AppUpdaterController } from "../hooks/useAppUpdater";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
@@ -21,7 +22,7 @@ import { SummaryEngineCard } from "../components/SummaryEngineCard";
 import { formatDownloadBytes } from "../components/QuantizationSelector";
 import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
 
-type SettingsTab = "general" | "models" | "storage" | "about";
+export type SettingsTab = "general" | "models" | "storage" | "about";
 
 const moonshineOptions = [
   {
@@ -83,6 +84,8 @@ interface SettingsPageProps {
   onImportTimetableFile: () => void;
   onImportTimetableJson: (json: string) => void;
   onClearTimetable: () => void;
+  updater: AppUpdaterController;
+  requestedTab?: { tab: SettingsTab; seq: number } | null;
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
@@ -120,8 +123,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onImportTimetableFile,
   onImportTimetableJson,
   onClearTimetable,
+  updater,
+  requestedTab,
 }) => {
-  const [tab, setTab] = useState<SettingsTab>("general");
+  const [tab, setTab] = useState<SettingsTab>(requestedTab?.tab ?? "general");
+  useEffect(() => {
+    if (requestedTab) setTab(requestedTab.tab);
+  }, [requestedTab]);
   const [customRetentionMode, setCustomRetentionMode] = useState(false);
   const t = getMessages(locale);
   const isJa = locale === "ja";
@@ -1057,7 +1065,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       )}
       {tab === "about" && (
         <div key="about" className="stack panel-transition">
-          <AppUpdateCard locale={locale} />
+          <AppUpdateCard locale={locale} updater={updater} />
           <section className="card stack">
             <div className="row-between">
               <div className="stack-xs">

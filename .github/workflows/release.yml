@@ -82,7 +82,7 @@ jobs:
             - 内蔵 AI（llama.cpp）/ クラウド API（OpenAI・Anthropic・Google Gemini・OpenRouter・Cerebras）によるストリーミング要約・思考過程表示・生成キャンセル
             - 原本不変（Verbatim First）のリビジョン管理・タイムスタンプ連動再生波形・連続読みモード・ゴミ箱復元・保持期間クリーンアップ
             - 講義横断 AI チャット（セッション保存・リジューム・複数ターン会話対応）＆全文検索（`Ctrl+K` / `⌘K`）
-            - アプリ内アップデーター（設定 > ストレージ > アプリのアップデート から手動確認）
+            - アプリ内アップデーター（手動確認・自動確認＆確認間隔設定・ホーム通知・Markdown リリースノート表示）
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
