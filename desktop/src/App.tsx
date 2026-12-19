@@ -1023,24 +1023,6 @@ export const App: React.FC = () => {
                 <span>{t.palette.trigger}</span>
                 <kbd className="kbd-key">{precheck.is_macos ? "⌘K" : "Ctrl+K"}</kbd>
               </button>
-              <Button
-                styleType="outlined"
-                size="small"
-                leftIcon={<SymIcon name="globe" size="xs" />}
-                onClick={() => void persistSettings({ language: locale === "ja" ? "en" : "ja" })}
-                aria-label="Toggle language"
-              >
-                {locale === "ja" ? "EN" : "日本語"}
-              </Button>
-              <Button
-                styleType="outlined"
-                size="small"
-                leftIcon={<SymIcon name={theme === "light" ? "moon" : "sun"} size="xs" />}
-                onClick={() => void persistSettings({ theme: theme === "light" ? "dark" : "light" })}
-                aria-label="Toggle color theme"
-              >
-                {theme === "light" ? t.common.themeDark : t.common.themeLight}
-              </Button>
             </div>
           </header>
 

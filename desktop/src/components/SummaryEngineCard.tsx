@@ -248,9 +248,10 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
 
       {engine === "cloud" && (
         <div className="card-subtle stack-sm">
-          <div className="grid-2">
+          <div className="grid-2 row-end">
             <SerendieSelect
               id="summary-cloud-provider"
+              size="medium"
               label={t.provider}
               items={providerOptions}
               value={provider}
@@ -268,10 +269,9 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
           </div>
 
           <div className="stack-xs">
-            <div className="row-between">
-              <label htmlFor="summary-cloud-key" className="row muted">
-                <SymIcon name="key" size="xs" />
-                <span>{t.apiKey}</span>
+            <div className="row">
+              <label htmlFor="summary-cloud-key" className="sd-field-label">
+                {t.apiKey}
               </label>
               <StatusBadge tone={keyConfigured ? "positive" : "notice"} size="small">
                 {keyConfigured ? t.apiKeySaved : t.apiKeyNotSaved}
@@ -293,7 +293,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
               <Button
                 type="button"
                 styleType="filled"
-                size="small"
+                size="medium"
                 disabled={busy || !keyDraft.trim()}
                 onClick={() => void saveKey()}
               >
@@ -303,7 +303,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                 <Button
                   type="button"
                   styleType="outlined"
-                  size="small"
+                  size="medium"
                   disabled={busy}
                   onClick={() => void removeKey()}
                 >
@@ -313,7 +313,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
               <Button
                 type="button"
                 styleType="outlined"
-                size="small"
+                size="medium"
                 leftIcon={<SymIcon name="external-link" size="xs" />}
                 onClick={() => void desktopApi.openHelpLink(`${provider}_keys`)}
               >

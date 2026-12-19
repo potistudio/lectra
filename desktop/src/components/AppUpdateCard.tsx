@@ -4,6 +4,7 @@ import { Banner, Button, ProgressIndicator } from "@serendie/ui";
 import { isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { StatusBadge, SymIcon } from "./SerendieControls";
+import { SummaryMarkdown } from "./SummaryMarkdown";
 
 interface AppUpdateCardProps {
   locale: Locale;
@@ -74,23 +75,23 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale }) => {
 
   const handleInstall = async () => {
     if (!pendingUpdate) return;
-    const version = pendingUpdate.version;
+    const nextVersion = pendingUpdate.version;
     let downloaded = 0;
     let total: number | null = null;
-    setState({ kind: "downloading", version, downloaded: 0, total: null });
+    setState({ kind: "downloading", version: nextVersion, downloaded: 0, total: null });
     try {
       await pendingUpdate.downloadAndInstall((event) => {
         if (event.event === "Started") {
           total = event.data?.contentLength ?? null;
-          setState({ kind: "downloading", version, downloaded: 0, total });
+          setState({ kind: "downloading", version: nextVersion, downloaded: 0, total });
         } else if (event.event === "Progress") {
           downloaded += event.data?.chunkLength ?? 0;
-          setState({ kind: "downloading", version, downloaded, total });
+          setState({ kind: "downloading", version: nextVersion, downloaded, total });
         } else if (event.event === "Finished") {
-          setState({ kind: "restarting", version });
+          setState({ kind: "restarting", version: nextVersion });
         }
       });
-      setState({ kind: "restarting", version });
+      setState({ kind: "restarting", version: nextVersion });
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
     } catch (err) {
@@ -109,13 +110,10 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale }) => {
   return (
     <section className="card stack">
       <div className="row-between">
-        <div className="stack-xs">
-          <h2 className="card-title">
-            <SymIcon name="download" size="sm" className="sd-icon-primary" />
-            {t.title}
-          </h2>
-          <div className="muted">{t.manualOnlyHint}</div>
-        </div>
+        <h2 className="card-title">
+          <SymIcon name="download" size="sm" className="sd-icon-primary" />
+          {t.title}
+        </h2>
         <div className="row">
           <StatusBadge tone="neutral" size="small" tabular>
             v{currentVersion}
@@ -141,34 +139,39 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale }) => {
       {!isTauriRuntime() && <div className="muted">{t.desktopOnly}</div>}
 
       {state.kind === "up_to_date" && (
-        <div className="row">
-          <StatusBadge tone="positive" size="small" icon="check-circle">
+        <div className="update-status-center panel-transition" role="status">
+          <StatusBadge tone="positive" size="large" icon="check-circle" className="update-status-badge">
             {t.upToDate}
           </StatusBadge>
         </div>
       )}
 
       {state.kind === "available" && (
-        <div className="card-subtle stack-sm">
-          <div className="row-between">
-            <div className="row">
-              <StatusBadge tone="primary" size="small" tabular>
-                v{state.version}
-              </StatusBadge>
-              <span className="section-label">
-                {t.availableTitle.replace("{version}", state.version)}
-              </span>
+        <div className="card-subtle stack panel-transition">
+          <div className="row">
+            <StatusBadge tone="primary" size="medium" tabular>
+              v{state.version}
+            </StatusBadge>
+            <span className="section-label">
+              {t.availableTitle.replace("{version}", state.version)}
+            </span>
+          </div>
+          {state.body.trim() && (
+            <div className="update-release-notes stack-xs">
+              <div className="sd-field-label">{t.releaseNotes}</div>
+              <SummaryMarkdown markdown={state.body} headerTitle="" templateId="" />
             </div>
+          )}
+          <div className="update-action-center">
             <Button
               styleType="filled"
-              size="small"
-              leftIcon={<SymIcon name="download" size="xs" />}
+              size="medium"
+              leftIcon={<SymIcon name="download" size="sm" />}
               onClick={() => void handleInstall()}
             >
               {t.installAndRestart}
             </Button>
           </div>
-          {state.body.trim() && <div className="muted">{state.body}</div>}
         </div>
       )}
 
@@ -191,7 +194,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale }) => {
       )}
 
       {state.kind === "restarting" && (
-        <div className="muted">{t.restarting}</div>
+        <div className="update-status-center muted">{t.restarting}</div>
       )}
 
       {state.kind === "error" && (

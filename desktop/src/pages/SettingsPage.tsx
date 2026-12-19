@@ -223,7 +223,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           }
         }}
       >
-        <TabItem title={isJa ? "録音" : "Recording"} value="general" />
+        <TabItem title={isJa ? "一般・録音" : "General & Recording"} value="general" />
         <TabItem title={isJa ? "AI・モデル" : "AI & Models"} value="models" />
         <TabItem title={isJa ? "連携" : "Integrations"} value="integrations" />
         <TabItem title={isJa ? "ストレージ" : "Storage"} value="storage" />
@@ -610,17 +610,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   })
                 }
               />
-              <SerendieSelect
-                id="settings-summary-target"
-                label={t.settings.summaryTargetLabel}
-                items={executionTargetOptions}
-                value={settings.summaryTarget}
-                onChange={(val) =>
-                  onUpdateSettings({
-                    summaryTarget: val as LocalSettingsState["summaryTarget"],
-                  })
-                }
-              />
             </div>
           </section>
 
@@ -636,6 +625,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               onUpdateSettings={onUpdateSettings}
               onDownloadModel={(id) => onDownloadModel(id)}
             />
+            <Divider color="light" />
+            <div className="row-between">
+              <label htmlFor="settings-summary-target" className="section-label">
+                {t.settings.summaryTargetLabel}
+              </label>
+              <SerendieSelect
+                id="settings-summary-target"
+                className="sd-select-md"
+                items={executionTargetOptions}
+                value={settings.summaryTarget}
+                onChange={(val) =>
+                  onUpdateSettings({
+                    summaryTarget: val as LocalSettingsState["summaryTarget"],
+                  })
+                }
+                ariaLabel={t.settings.summaryTargetLabel}
+              />
+            </div>
           </section>
 
           <section className="card stack">
@@ -751,22 +758,33 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 )}
               </div>
             </div>
-            <Divider color="light" />
+          </section>
+        </div>
+      )}
+      {tab === "about" && (
+        <div key="about" className="stack panel-transition">
+          <AppUpdateCard locale={locale} />
+          <section className="card stack">
             <div className="row-between">
-              <div className="section-label">{isJa ? "初期設定" : "Setup"}</div>
+              <div className="stack-xs">
+                <h2 className="card-title">
+                  <SymIcon name="slider-horizontal" size="sm" className="sd-icon-primary" />
+                  {t.settings.setupWizardTitle}
+                </h2>
+                <div className="muted">{t.settings.setupWizardDesc}</div>
+              </div>
               <Button
                 styleType="outlined"
                 size="small"
                 leftIcon={<SymIcon name="refresh" size="xs" />}
                 onClick={onOpenOnboarding}
               >
-                {isJa ? "やり直す" : "Run Again"}
+                {t.settings.setupWizardRun}
               </Button>
             </div>
           </section>
         </div>
       )}
-      {tab === "about" && <AppUpdateCard locale={locale} />}
     </div>
   );
 };

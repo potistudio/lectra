@@ -1775,6 +1775,34 @@
     background-color: var(--colors-sd-system-color-component-surface-container);
   }
 
+  /* App Updater */
+  .update-status-center {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: var(--spacing-sd-system-dimension-spacing-small) var(--spacing-sd-system-dimension-spacing-none);
+  }
+
+  .update-status-badge {
+    padding: var(--spacing-sd-system-dimension-spacing-extra-small) var(--spacing-sd-system-dimension-spacing-medium);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-small);
+  }
+
+  .update-release-notes {
+    padding: var(--spacing-sd-system-dimension-spacing-small) var(--spacing-sd-system-dimension-spacing-medium);
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    background-color: var(--colors-sd-system-color-component-surface);
+    border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
+    max-height: var(--lectra-preview-max-height);
+    overflow-y: auto;
+  }
+
+  .update-action-center {
+    display: flex;
+    justify-content: center;
+    padding-top: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+  }
+
   /* Empty state */
   .empty-state-box {
     display: flex;
