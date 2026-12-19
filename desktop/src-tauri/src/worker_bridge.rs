@@ -331,6 +331,8 @@ pub struct AnswerOutput {
     pub cited: Vec<String>,
     pub provider: String,
     pub model_id: String,
+    #[serde(default)]
+    pub thinking: Option<String>,
 }
 
 const LLM_ANSWER_TIMEOUT_MS: u64 = 10 * 60 * 1000;

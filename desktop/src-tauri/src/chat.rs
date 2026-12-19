@@ -133,6 +133,8 @@ pub struct ChatCitation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatAnswer {
     pub answer: String,
+    #[serde(default)]
+    pub thinking: Option<String>,
     pub citations: Vec<ChatCitation>,
     pub provider: String,
     pub model_id: Option<String>,
@@ -275,12 +277,13 @@ impl AppState {
         if question.is_empty() || question.chars().count() > 2000 {
             return Err("質問を1〜2,000文字で入力してください / Enter a question of 1–2,000 characters".into());
         }
-        progress(&json!({"stage": "searching"}));
+        let is_cloud = provider == "cloud";
+        progress(&json!({"stage": "searching", "is_cloud": is_cloud}));
         let mut passages = self.retrieve_passages(question, course_id)?;
         let settings = self.get_app_settings()?;
 
         let mut withheld = 0usize;
-        let target = if provider == "cloud" {
+        let target = if is_cloud {
             // When the user has explicitly selected "cloud" in settings, allow using all sessions
             // rather than blocking on a per-session flag that has no UI toggle.
             if settings.summary_engine != "cloud" {
@@ -291,6 +294,7 @@ impl AppState {
                     // Default Deny: nothing leaves the device, and nothing is substituted silently.
                     return Ok(ChatAnswer {
                         answer: String::new(),
+                        thinking: None,
                         citations: vec![],
                         provider: "none".into(),
                         model_id: None,
@@ -308,6 +312,7 @@ impl AppState {
         if passages.is_empty() {
             return Ok(ChatAnswer {
                 answer: String::new(),
+                thinking: None,
                 citations: vec![],
                 provider: "none".into(),
                 model_id: None,
@@ -316,6 +321,19 @@ impl AppState {
                 withheld_sessions: withheld,
             });
         }
+
+        let mut unique_sources: Vec<String> = Vec::new();
+        for p in &passages {
+            if !unique_sources.contains(&p.title) {
+                unique_sources.push(p.title.clone());
+            }
+        }
+        progress(&json!({
+            "stage": "retrieved",
+            "passage_count": passages.len(),
+            "sources": unique_sources,
+            "is_cloud": is_cloud,
+        }));
 
         let refs: Vec<AnswerPassage> = passages
             .iter()
@@ -339,9 +357,14 @@ impl AppState {
 
         let attempt = match target {
             Ok(target) => {
-                progress(&json!({"stage": "starting", "provider": target.provider}));
+                progress(&json!({
+                    "stage": "starting",
+                    "provider": target.provider,
+                    "model_id": target.model_id,
+                    "is_cloud": target.is_cloud(),
+                }));
                 // Every passage sent here is from a session that allows it (cloud) or stays local.
-                let policy = SessionPolicy { cloud_ai_allowed: provider == "cloud", ..Default::default() };
+                let policy = SessionPolicy { cloud_ai_allowed: is_cloud, ..Default::default() };
                 self.prepare_target(target).and_then(|(target, _lease)| {
                     lock(&self.worker)
                         .answer(question, &refs, &policy, &target, &mut |d| progress(d))
@@ -363,6 +386,7 @@ impl AppState {
                     .collect();
                 Ok(ChatAnswer {
                     answer: out.answer,
+                    thinking: out.thinking,
                     citations: cited,
                     provider: out.provider,
                     model_id: target.model_id.clone().or(Some(out.model_id)),
@@ -381,6 +405,7 @@ impl AppState {
                     .join("\n");
                 Ok(ChatAnswer {
                     answer,
+                    thinking: None,
                     citations: passages.iter().take(6).map(citation_of).collect(),
                     provider: "local-search".into(),
                     model_id: None,

@@ -97,7 +97,7 @@ class LocalInferenceWorker:
         def sink(data: dict) -> None:
             now = time.monotonic()
             key = (data.get("stage"), data.get("part"))
-            if key == state["stage"] and now - state["t"] < 0.25:
+            if key == state["stage"] and now - state["t"] < 0.06:
                 return
             state["t"], state["stage"] = now, key
             try:
@@ -228,11 +228,13 @@ class LocalInferenceWorker:
             answer, cited = adapter.answer(question, passages, self._progress_sink(req_id))
         except LLMProviderError as exc:
             raise RequestError("LLM_UNAVAILABLE", str(exc)) from None
+        thinking = str(getattr(adapter, "last_thinking", "") or "").strip() or None
         return {
             "answer": answer,
             "cited": cited,
             "provider": adapter.provider_name,
             "model_id": getattr(adapter, "model_id", adapter.provider_name),
+            "thinking": thinking,
         }
 
     def _embed(self, params: dict[str, Any]) -> dict[str, Any]:

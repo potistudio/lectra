@@ -56,6 +56,9 @@ interface SessionDetailPageProps {
   transcribing: boolean;
   generatingSummary: boolean;
   summaryProgress: GenerationProgress | null;
+  summaryIsCloud?: boolean;
+  summaryProvider?: string;
+  summaryModelId?: string;
   initialSeekMs?: number;
   onBack: () => void;
   onSelectSession: (sessionId: string) => void;
@@ -92,6 +95,9 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   transcribing,
   generatingSummary,
   summaryProgress,
+  summaryIsCloud = false,
+  summaryProvider,
+  summaryModelId,
   initialSeekMs = 0,
   onBack,
   onSelectSession,
@@ -211,6 +217,8 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
 
   const totalMs = audioDurationMs || Math.max(session?.duration_ms ?? 0, 1);
   const positionMs = Math.min(playMs, totalMs);
+  const durationLabel = formatMsShort(totalMs);
+  const positionLabel = formatMsShort(positionMs).padStart(durationLabel.length, "00:");
 
   const togglePlay = useCallback(() => {
     const el = audioRef.current;
@@ -567,7 +575,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           </div>
 
           <span className="sticky-player-time mono tabular-nums text-strong">
-            {formatMsShort(positionMs)} / {formatMsShort(totalMs)}
+            {positionLabel} / {durationLabel}
           </span>
 
           {(loading || audioLoading) && !audioDataUrl ? (
@@ -977,7 +985,15 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
             </div>
           )}
 
-          {generatingSummary && <GenerationProgressCard locale={locale} progress={summaryProgress} />}
+          {generatingSummary && (
+            <GenerationProgressCard
+              locale={locale}
+              progress={summaryProgress}
+              isCloud={summaryIsCloud}
+              providerName={summaryProvider}
+              modelId={summaryModelId}
+            />
+          )}
 
           {summaries.length === 0 ? (
             generatingSummary ? null : (

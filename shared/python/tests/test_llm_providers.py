@@ -398,3 +398,34 @@ def test_http_post_ndjson_retries_on_503_before_succeeding(monkeypatch):
     assert attempts[0] == 3
     assert sleeps == [2.0, 5.0]
     assert len(seen) == 1
+
+
+def test_gemini_requests_thoughts_and_falls_back_when_unsupported():
+    rev = _revision(1)
+    bodies: list[dict] = []
+
+    def stream(url, headers, body, timeout, on_json):
+        bodies.append(body)
+        if "generationConfig" in body:
+            raise LLMProviderError("HTTP 400: thinkingConfig is not supported for this model")
+        on_json({"candidates": [{"content": {"parts": [{"text": "- 結果 [S1]"}]}, "finishReason": "STOP"}]})
+
+    adapter = CloudLLMAdapter("gemini", "gemini-legacy", "KEY", transport=FakeTransport([]), stream_transport=stream)
+    summary = adapter.summarize(_request(rev, cloud_allowed=True))
+    assert len(bodies) == 2
+    assert bodies[0]["generationConfig"] == {"thinkingConfig": {"includeThoughts": True}}
+    assert "generationConfig" not in bodies[1]
+    assert "- 結果 [00:00]" in summary.markdown
+
+
+def test_answer_records_last_thinking_from_stream():
+    def stream(url, headers, body, timeout, on_json):
+        on_json({"candidates": [{"content": {"parts": [{"text": "根拠を確認", "thought": True}]}}]})
+        on_json({"candidates": [{"content": {"parts": [{"text": "- 答え [C1]"}]}, "finishReason": "STOP"}]})
+
+    adapter = CloudLLMAdapter("gemini", "gemini-2.5-flash", "KEY", transport=FakeTransport([]), stream_transport=stream)
+    events: list[dict] = []
+    answer, cited = adapter.answer("質問", [{"ref": "C1", "label": "講義", "text": "本文"}], events.append)
+    assert answer == "- 答え" and cited == ["C1"]
+    assert adapter.last_thinking == "根拠を確認"
+    assert any(e.get("is_cloud") is True and e.get("provider") == "gemini" for e in events)

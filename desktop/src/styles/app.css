@@ -1961,6 +1961,54 @@
     font-style: italic;
   }
 
+  .generation-thinking-pre {
+    margin: 0;
+    font-family: inherit;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .generation-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sd-system-dimension-spacing-three-extra-small);
+  }
+
+  .generation-step {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-two-extra-small);
+    color: var(--colors-sd-system-color-component-on-surface-variant);
+  }
+
+  .generation-step.is-current {
+    color: var(--colors-sd-system-color-component-on-surface);
+    font-weight: var(--font-weights-sd-reference-typography-font-weight-bold);
+  }
+
+  .generation-stream-markdown {
+    max-height: var(--lectra-preview-max-height);
+    overflow-y: auto;
+    padding: var(--spacing-sd-system-dimension-spacing-small);
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    background-color: var(--colors-sd-system-color-component-surface);
+  }
+
+  .generation-stream-cursor {
+    display: inline-block;
+    width: var(--spacing-sd-system-dimension-spacing-two-extra-small);
+    height: var(--spacing-sd-system-dimension-spacing-medium);
+    margin-left: var(--spacing-sd-system-dimension-spacing-three-extra-small);
+    vertical-align: text-bottom;
+    border-radius: var(--radii-sd-system-dimension-radius-extra-small);
+    background-color: var(--colors-sd-system-color-impression-primary);
+    animation: lectra-generation-pulse 0.9s ease-in-out infinite;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .generation-pulse {
       animation: none;
@@ -2100,6 +2148,11 @@
   .palette-item.is-recording-disabled {
     opacity: 0.55;
     cursor: not-allowed;
+  }
+
+  .library-actions button svg {
+    width: var(--spacing-sd-system-dimension-spacing-medium);
+    height: var(--spacing-sd-system-dimension-spacing-medium);
   }
 
   .library-title-btn {

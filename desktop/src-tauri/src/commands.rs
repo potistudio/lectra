@@ -872,7 +872,12 @@ impl AppState {
         if target.provider == SummaryTarget::EXTRACTIVE {
             // Chosen explicitly: the extractive summary is the result, not a fallback.
         } else if use_worker {
-            progress(&serde_json::json!({"stage": "starting", "provider": target.provider}));
+            progress(&serde_json::json!({
+                "stage": "starting",
+                "provider": target.provider,
+                "model_id": target.model_id,
+                "is_cloud": target.is_cloud(),
+            }));
             let attempt = self.prepare_target(target.clone()).and_then(|(target, _lease)| {
                 lock(&self.worker)
                     .summarize_with_progress(revision, template_id, custom_prompt, policy, &target, &mut |data| progress(data))

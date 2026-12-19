@@ -11,6 +11,7 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  thinking?: string;
   citations?: ChatCitation[];
   /** Shown above the answer (fallback / policy explanation). */
   note?: { type: "warning" | "information"; text: string };
@@ -21,6 +22,9 @@ interface ChatPageProps {
   locale: Locale;
   courses: Course[];
   defaultProvider?: "local" | "cloud";
+  cloudProvider?: string;
+  cloudModelId?: string;
+  localModelId?: string;
   onOpenSession: (sessionId: string, seekMs?: number) => void;
 }
 
@@ -28,6 +32,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   locale,
   courses,
   defaultProvider = "local",
+  cloudProvider,
+  cloudModelId,
+  localModelId,
   onOpenSession,
 }) => {
   const t = getMessages(locale);
@@ -36,6 +43,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   const [progress, setProgress] = useState<GenerationProgress | null>(null);
   const pendingRequest = useRef<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -118,6 +126,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         id: crypto.randomUUID(),
         role: "assistant",
         content,
+        thinking: out.thinking ?? undefined,
         citations: out.citations,
         note,
         modelLabel: out.fallback ? t.chat.searchOnlyLabel : [out.provider, out.model_id].filter(Boolean).join(" · "),
@@ -220,6 +229,30 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                   {m.modelLabel && <span className="muted mono">{m.modelLabel}</span>}
                 </div>
                 {m.note && <Banner type={m.note.type} title={t.chat.noteTitle} description={m.note.text} />}
+                {m.role === "assistant" && m.thinking && (
+                  <div className="stack-xs">
+                    <button
+                      type="button"
+                      className="summary-evidence-toggle"
+                      aria-expanded={Boolean(expandedThinking[m.id])}
+                      onClick={() =>
+                        setExpandedThinking((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
+                      }
+                    >
+                      <SymIcon name="brain" size="xs" />
+                      <span>{t.generation.thinking}</span>
+                      <SymIcon
+                        name={expandedThinking[m.id] ? "chevron-up" : "chevron-down"}
+                        size="xs"
+                      />
+                    </button>
+                    {expandedThinking[m.id] && (
+                      <div className="generation-preview generation-thinking">
+                        <pre className="generation-thinking-pre">{m.thinking}</pre>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {m.role === "assistant" ? (
                   m.content && <SummaryMarkdown markdown={m.content} headerTitle="" templateId="" />
                 ) : (
@@ -250,7 +283,13 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                 <SymIcon name="sparkles" size="xs" className="sd-icon-primary" />
                 <span>Lectra RAG</span>
               </div>
-              <GenerationProgressCard locale={locale} progress={progress} />
+              <GenerationProgressCard
+                locale={locale}
+                progress={progress}
+                isCloud={provider === "cloud"}
+                providerName={provider === "cloud" ? cloudProvider : "llamacpp"}
+                modelId={provider === "cloud" ? cloudModelId : localModelId}
+              />
             </div>
           )}
           <div ref={scrollEndRef} />

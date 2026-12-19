@@ -71,10 +71,14 @@ export async function onSessionProcessingUpdated(cb: (sessionId: string) => void
 
 /** Live generation progress of a summary / chat answer (stage, streamed text, thinking). */
 export interface GenerationProgress {
-  stage: "starting" | "searching" | "generate" | "part" | "merge" | "answer" | "done" | string;
+  stage: "starting" | "searching" | "retrieved" | "generate" | "part" | "merge" | "answer" | "done" | string;
   part?: number;
   total?: number;
   provider?: string;
+  model_id?: string;
+  is_cloud?: boolean;
+  passage_count?: number;
+  sources?: string[];
   text?: string;
   thinking?: string;
 }
@@ -108,6 +112,7 @@ export interface ChatCitation {
 
 export interface ChatAnswer {
   answer: string;
+  thinking?: string | null;
   citations: ChatCitation[];
   provider: string;
   model_id: string | null;

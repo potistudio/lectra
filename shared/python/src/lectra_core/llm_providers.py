@@ -302,6 +302,19 @@ def http_post_json(url: str, headers: dict[str, str], body: dict, timeout: float
     raise LLMProviderError("接続できません: リトライ上限に達しました")
 
 
+def _iter_response_lines(resp):
+    """Read lines immediately as they arrive without waiting for a large read-ahead buffer."""
+    readline = getattr(resp, "readline", None)
+    if callable(readline):
+        while True:
+            raw = readline()
+            if not raw:
+                break
+            yield raw
+    else:
+        yield from resp
+
+
 def http_post_ndjson(
     url: str, headers: dict[str, str], body: dict, timeout: float, on_json: Callable[[dict], None]
 ) -> None:
@@ -317,7 +330,7 @@ def http_post_ndjson(
         received_any = False
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                for raw in resp:
+                for raw in _iter_response_lines(resp):
                     line = raw.decode("utf-8", "replace").strip()
                     if line.startswith("data:"):
                         line = line[5:].strip()
@@ -347,6 +360,7 @@ def http_post_ndjson(
 
 
 PROGRESS_TAIL_CHARS = 4000
+STREAM_EMIT_INTERVAL_S = 0.06
 
 
 class _ChatSummarizer(LLMAdapter):
@@ -354,18 +368,37 @@ class _ChatSummarizer(LLMAdapter):
 
     model_id: str
     max_chars: int
+    last_thinking: str = ""
 
     def chat(self, system: str, user: str, on_delta: DeltaSink | None = None) -> str:  # pragma: no cover
         raise NotImplementedError
 
     def _ask(self, system: str, user: str, progress: Callable[[dict], None] | None = None, **stage: object) -> str:
+        meta = {
+            "provider": self.provider_name,
+            "model_id": self.model_id,
+            "is_cloud": self.is_cloud,
+        }
+        latest_thinking = [""]
+        latest_text = [""]
+
         def on_delta(thinking: str, text: str) -> None:
+            latest_thinking[0] = thinking
+            latest_text[0] = text
             if progress:
-                progress({**stage, "thinking": thinking[-PROGRESS_TAIL_CHARS:], "text": text[-PROGRESS_TAIL_CHARS:]})
+                progress({**stage, **meta, "thinking": thinking[-PROGRESS_TAIL_CHARS:], "text": text[-PROGRESS_TAIL_CHARS:]})
 
         if progress:
-            progress({**stage, "thinking": "", "text": ""})
-        text = _THINK.sub("", self.chat(system, user, on_delta if progress else None)).strip()
+            progress({**stage, **meta, "thinking": "", "text": ""})
+        self.last_thinking = ""
+        raw = self.chat(system, user, on_delta)
+        # Also extract inline <think>...</think> blocks if the provider embedded them in content.
+        inline_thoughts = [m.group(1).strip() for m in re.finditer(r"<think>(.*?)</think>", raw, re.DOTALL) if m.group(1).strip()]
+        combined_thinking = latest_thinking[0].strip() or "\n".join(inline_thoughts)
+        self.last_thinking = combined_thinking
+        text = _THINK.sub("", raw).strip()
+        if progress and (combined_thinking != latest_thinking[0] or text != latest_text[0]):
+            progress({**stage, **meta, "thinking": combined_thinking[-PROGRESS_TAIL_CHARS:], "text": text[-PROGRESS_TAIL_CHARS:]})
         if not text:
             raise LLMProviderError("モデルの応答が空でした")
         return text
@@ -556,13 +589,15 @@ class LlamaCppLLMAdapter(_ChatSummarizer):
             thinking.append(str(delta.get("reasoning_content") or ""))
             content.append(str(delta.get("content") or ""))
             now = time.monotonic()
-            if choice.get("finish_reason") or now - last[0] >= 0.2:
+            if choice.get("finish_reason") or now - last[0] >= STREAM_EMIT_INTERVAL_S:
                 last[0] = now
                 on_delta("".join(thinking), "".join(content))
 
         self.stream_transport(url, headers, dict(body, stream=True), LOCAL_TIMEOUT_S, on_json)
         if error:
             raise LLMProviderError(error[0])
+        if thinking or content:
+            on_delta("".join(thinking), "".join(content))
         return "".join(content)
 
 
@@ -623,13 +658,25 @@ class CloudLLMAdapter(_ChatSummarizer):
             return "".join(b.get("text", "") for b in resp["content"] if b.get("type") == "text")
         # gemini
         headers = {"x-goog-api-key": self._key}
-        body = {
+        body: dict = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
         }
         if self.stream_transport is not None:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{quote(self.model_id, safe='')}:streamGenerateContent?alt=sse"
-            return self._stream_gemini(url, headers, body, on_delta)
+            # Request thought summaries so thinking-capable Gemini models stream their reasoning.
+            # If the selected model does not support thinkingConfig (HTTP 400), retry cleanly without it.
+            body_with_thoughts = {
+                **body,
+                "generationConfig": {"thinkingConfig": {"includeThoughts": True}},
+            }
+            try:
+                return self._stream_gemini(url, headers, body_with_thoughts, on_delta)
+            except LLMProviderError as exc:
+                msg = str(exc).lower()
+                if "http 400" in msg and ("thinking" in msg or "includethoughts" in msg or "generationconfig" in msg):
+                    return self._stream_gemini(url, headers, body, on_delta)
+                raise
         resp = self.transport(
             f"https://generativelanguage.googleapis.com/v1beta/models/{quote(self.model_id, safe='')}:generateContent",
             headers,
@@ -656,7 +703,7 @@ class CloudLLMAdapter(_ChatSummarizer):
             content.append(str(delta.get("content") or ""))
             if on_delta is not None:
                 now = time.monotonic()
-                if choice.get("finish_reason") or now - last[0] >= 0.2:
+                if choice.get("finish_reason") or now - last[0] >= STREAM_EMIT_INTERVAL_S:
                     last[0] = now
                     on_delta("".join(thinking), "".join(content))
 
@@ -664,6 +711,8 @@ class CloudLLMAdapter(_ChatSummarizer):
         self.stream_transport(url, headers, dict(body, stream=True), CLOUD_TIMEOUT_S, on_json)
         if error:
             raise LLMProviderError(error[0])
+        if on_delta is not None and (thinking or content):
+            on_delta("".join(thinking), "".join(content))
         return "".join(content)
 
     def _stream_anthropic(self, url: str, headers: dict[str, str], body: dict, on_delta: DeltaSink | None) -> str:
@@ -686,7 +735,7 @@ class CloudLLMAdapter(_ChatSummarizer):
                     content.append(str(delta.get("text") or ""))
                 if on_delta is not None:
                     now = time.monotonic()
-                    if now - last[0] >= 0.2:
+                    if now - last[0] >= STREAM_EMIT_INTERVAL_S:
                         last[0] = now
                         on_delta("".join(thinking), "".join(content))
             elif obj.get("type") == "message_stop" and on_delta is not None:
@@ -696,6 +745,8 @@ class CloudLLMAdapter(_ChatSummarizer):
         self.stream_transport(url, headers, dict(body, stream=True), CLOUD_TIMEOUT_S, on_json)
         if error:
             raise LLMProviderError(error[0])
+        if on_delta is not None and (thinking or content):
+            on_delta("".join(thinking), "".join(content))
         return "".join(content)
 
     def _stream_gemini(self, url: str, headers: dict[str, str], body: dict, on_delta: DeltaSink | None) -> str:
@@ -726,7 +777,7 @@ class CloudLLMAdapter(_ChatSummarizer):
                     content.append(txt)
             if on_delta is not None:
                 now = time.monotonic()
-                if cand.get("finishReason") or now - last[0] >= 0.2:
+                if cand.get("finishReason") or now - last[0] >= STREAM_EMIT_INTERVAL_S:
                     last[0] = now
                     on_delta("".join(thinking), "".join(content))
 
@@ -734,4 +785,6 @@ class CloudLLMAdapter(_ChatSummarizer):
         self.stream_transport(url, headers, body, CLOUD_TIMEOUT_S, on_json)
         if error:
             raise LLMProviderError(error[0])
+        if on_delta is not None and (thinking or content):
+            on_delta("".join(thinking), "".join(content))
         return "".join(content)

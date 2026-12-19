@@ -1270,6 +1270,9 @@ export const App: React.FC = () => {
               transcribing={transcribing}
               generatingSummary={generatingSummary}
               summaryProgress={summaryProgress}
+              summaryIsCloud={settings.summaryEngine === "cloud"}
+              summaryProvider={settings.summaryEngine === "cloud" ? settings.cloudProvider : "llamacpp"}
+              summaryModelId={settings.summaryEngine === "cloud" ? settings.cloudModelId : settings.defaultLlmModel}
               initialSeekMs={seekMs}
               onBack={() => setPage("library")}
               onSelectSession={(id) => {
@@ -1383,6 +1386,9 @@ export const App: React.FC = () => {
               locale={locale}
               courses={courses}
               defaultProvider={settings.summaryEngine === "cloud" ? "cloud" : "local"}
+              cloudProvider={settings.cloudProvider}
+              cloudModelId={settings.cloudModelId}
+              localModelId={settings.defaultLlmModel}
               onOpenSession={handleOpenSession}
             />
           )}
