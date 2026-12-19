@@ -72,7 +72,7 @@ interface PlaybackWaveformProps {
   onSeek: (ms: number, autoplay?: boolean) => void;
 }
 
-export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
+export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = React.memo(({
   locale,
   peaks,
   durationMs,
@@ -89,6 +89,14 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
   const overviewRef = useRef<HTMLDivElement | null>(null);
   const overviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragStart = useRef<{ viewStart: number; x: number } | null>(null);
+  const cachedThemeRef = useRef<{
+    played: string;
+    unplayed: string;
+    silenceUnplayed: string;
+    hover: string;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const [zoom, setZoom] = useState<number>(1);
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
@@ -131,11 +139,14 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
   const viewStart = dragStart.current?.viewStart ?? Math.max(0, Math.min(1 - viewSpan, progressRatio - viewSpan * 0.5));
   const viewEnd = viewStart + viewSpan;
 
-  // Observe container resizes to keep canvas HiDPI crisp.
+  // Observe container resizes and theme changes to invalidate cached styles & dimensions.
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
-    const invalidate = () => setLayoutTick((n) => n + 1);
+    const invalidate = () => {
+      cachedThemeRef.current = null;
+      setLayoutTick((n) => n + 1);
+    };
     const observer = new ResizeObserver(invalidate);
     const themeObserver = new MutationObserver(invalidate);
     observer.observe(el);
@@ -146,18 +157,38 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
     };
   }, []);
 
-  // Draw main detail waveform canvas.
+  // Draw main detail waveform canvas (uses cached geometry/colors and fast fillRect).
   useEffect(() => {
     const container = trackRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
 
-    const rect = container.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    let cached = cachedThemeRef.current;
+    if (!cached) {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const styles = getComputedStyle(container);
+      const played = styles.getPropertyValue("--colors-sd-system-color-impression-primary").trim();
+      const unplayed = styles.getPropertyValue("--colors-sd-system-color-component-outline").trim();
+      const silenceUnplayed =
+        styles.getPropertyValue("--colors-sd-system-color-component-outline-bright").trim() || unplayed;
+      const hover =
+        styles.getPropertyValue("--colors-sd-system-color-component-on-surface-variant").trim() || unplayed;
+      cached = {
+        played,
+        unplayed,
+        silenceUnplayed,
+        hover,
+        width: rect.width,
+        height: rect.height,
+      };
+      cachedThemeRef.current = cached;
+    }
 
+    const { width: cssW, height: cssH, played: playedColor, unplayed: unplayedColor, silenceUnplayed: silenceUnplayedColor, hover: hoverColor } = cached;
     const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(rect.width * dpr));
-    const h = Math.max(1, Math.round(rect.height * dpr));
+    const w = Math.max(1, Math.round(cssW * dpr));
+    const h = Math.max(1, Math.round(cssH * dpr));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -166,75 +197,62 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const styles = getComputedStyle(container);
-    const playedColor = styles.getPropertyValue("--colors-sd-system-color-impression-primary").trim();
-    const unplayedColor = styles.getPropertyValue("--colors-sd-system-color-component-outline").trim();
-    const silencePlayedColor =
-      styles.getPropertyValue("--colors-sd-system-color-impression-primary").trim();
-    const silenceUnplayedColor =
-      styles.getPropertyValue("--colors-sd-system-color-component-outline-bright").trim() ||
-      unplayedColor;
-    const hoverColor =
-      styles.getPropertyValue("--colors-sd-system-color-component-on-surface-variant").trim() ||
-      unplayedColor;
-
     ctx.save();
     ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, rect.width, rect.height);
+    ctx.clearRect(0, 0, cssW, cssH);
 
-    const midY = rect.height / 2;
-    const maxHalfH = Math.max(4, rect.height / 2 - 4);
+    const midY = cssH / 2;
+    const maxHalfH = Math.max(4, cssH / 2 - 4);
     const localProgress = Math.max(0, Math.min(1, (progressRatio - viewStart) / viewSpan));
-    const playheadX = localProgress * rect.width;
+    const playheadX = localProgress * cssW;
 
     // 1. Center progress track — guarantees unmistakable progress even in total silence.
     const trackH = 2;
     const trackY = Math.round(midY - trackH / 2);
     ctx.fillStyle = silenceUnplayedColor;
-    ctx.fillRect(0, trackY, rect.width, trackH);
+    ctx.fillRect(0, trackY, cssW, trackH);
     if (!disabled && playheadX > 0) {
-      ctx.fillStyle = silencePlayedColor;
+      ctx.fillStyle = playedColor;
       ctx.fillRect(0, trackY, playheadX, trackH);
     }
 
     // 2. Dense speech-vs-silence waveform bars aggregated from up to 32768 real peaks.
     if (peaks && peaks.length > 0) {
-      const barCount = Math.max(1, Math.ceil(rect.width / 2));
-      const barPitch = rect.width / barCount;
+      const barCount = Math.max(1, Math.ceil(cssW / 2));
+      const barPitch = cssW / barCount;
       const barW = barPitch * 0.72;
       const peakLen = peaks.length;
 
-      for (let i = 0; i < barCount; i++) {
-        const barCenterFrac = (i + 0.5) / barCount;
-        const globalStart = viewStart + (i / barCount) * viewSpan;
-        const globalEnd = viewStart + ((i + 1) / barCount) * viewSpan;
+      // Batch played and unplayed bars to minimize fillStyle / globalAlpha state switches.
+      for (let pass = 0; pass < 2; pass++) {
+        const drawPlayed = pass === 0;
+        if (drawPlayed && disabled) continue;
+        ctx.fillStyle = drawPlayed ? playedColor : unplayedColor;
+        ctx.globalAlpha = drawPlayed ? 0.95 : 0.65;
 
-        const idxStart = Math.max(0, Math.min(peakLen - 1, Math.floor(globalStart * peakLen)));
-        const idxEnd = Math.max(idxStart + 1, Math.min(peakLen, Math.ceil(globalEnd * peakLen)));
+        for (let i = 0; i < barCount; i++) {
+          const barCenterFrac = (i + 0.5) / barCount;
+          const isPlayed = !disabled && barCenterFrac <= localProgress;
+          if (isPlayed !== drawPlayed) continue;
 
-        let maxP = 0;
-        for (let j = idxStart; j < idxEnd; j++) {
-          const p = peaks[j];
-          if (p > maxP) maxP = p;
-        }
+          const globalStart = viewStart + (i / barCount) * viewSpan;
+          const globalEnd = viewStart + ((i + 1) / barCount) * viewSpan;
 
-        const shaped = shapeSpeechAmplitude(maxP, refPeak);
-        if (shaped <= 0) continue;
+          const idxStart = Math.max(0, Math.min(peakLen - 1, Math.floor(globalStart * peakLen)));
+          const idxEnd = Math.max(idxStart + 1, Math.min(peakLen, Math.ceil(globalEnd * peakLen)));
 
-        const halfH = Math.max(2, shaped * maxHalfH);
-        const x = i * barPitch + (barPitch - barW) / 2;
-        const isPlayed = !disabled && barCenterFrac <= localProgress;
-        ctx.fillStyle = isPlayed ? playedColor : unplayedColor;
-        ctx.globalAlpha = isPlayed ? 0.95 : 0.65;
+          let maxP = 0;
+          for (let j = idxStart; j < idxEnd; j++) {
+            const p = peaks[j];
+            if (p > maxP) maxP = p;
+          }
 
-        const y = midY - halfH;
-        const bh = halfH * 2;
-        if (ctx.roundRect) {
-          ctx.beginPath();
-          ctx.roundRect(x, y, barW, bh, 1);
-          ctx.fill();
-        } else {
-          ctx.fillRect(x, y, barW, bh);
+          const shaped = shapeSpeechAmplitude(maxP, refPeak);
+          if (shaped <= 0) continue;
+
+          const halfH = Math.max(2, shaped * maxHalfH);
+          const x = i * barPitch + (barPitch - barW) / 2;
+          ctx.fillRect(x, midY - halfH, barW, halfH * 2);
         }
       }
       ctx.globalAlpha = 1;
@@ -242,21 +260,21 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
 
     // 3. Hover hairline
     if (!disabled && hoverRatio !== null) {
-      const hx = Math.round(hoverRatio * rect.width);
+      const hx = Math.round(hoverRatio * cssW);
       ctx.fillStyle = hoverColor;
       ctx.globalAlpha = 0.45;
-      ctx.fillRect(hx, 2, 1, rect.height - 4);
+      ctx.fillRect(hx, 2, 1, cssH - 4);
       ctx.globalAlpha = 1;
     }
 
     // 4. Crisp playhead line + caps
     if (!disabled) {
-      const px = Math.max(1, Math.min(rect.width - 1, playheadX));
+      const px = Math.max(1, Math.min(cssW - 1, playheadX));
       ctx.fillStyle = playedColor;
-      ctx.fillRect(px - 1, 2, 2, rect.height - 4);
+      ctx.fillRect(px - 1, 2, 2, cssH - 4);
       ctx.beginPath();
       ctx.arc(px, 3, 3, 0, Math.PI * 2);
-      ctx.arc(px, rect.height - 3, 3, 0, Math.PI * 2);
+      ctx.arc(px, cssH - 3, 3, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -506,4 +524,4 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = ({
       )}
     </div>
   );
-};
+});

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Segment,
   SessionMetadata,
   Summary,
   TranscriptRevision,
@@ -42,6 +43,330 @@ const SHIMMER_ROWS = [
   { key: "s6", widthClass: "shimmer-w-lg" },
   { key: "s7", widthClass: "shimmer-w-md" },
 ] as const;
+
+function findActiveSegmentId(segments: Segment[], playMs: number): string | null {
+  // Binary search on time-ordered segments to avoid O(N) scan on every timeupdate tick.
+  let lo = 0;
+  let hi = segments.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const seg = segments[mid];
+    if (playMs < seg.start_ms) {
+      hi = mid - 1;
+    } else if (playMs >= seg.end_ms) {
+      lo = mid + 1;
+    } else {
+      return seg.segment_id;
+    }
+  }
+  return null;
+}
+
+function resolveSpeakerLabel(
+  speakerId: string | null,
+  speakerKind: string,
+  selfLabel: string
+): string | null {
+  if (speakerId && speakerId.trim() && speakerId.toLowerCase() !== "unknown") {
+    return speakerId.trim();
+  }
+  if (speakerKind === "self") return selfLabel;
+  return null;
+}
+
+interface TranscriptRowProps {
+  seg: Segment;
+  active: boolean;
+  isEditing: boolean;
+  draftText: string;
+  query: string;
+  speakerHeader: string | null;
+  jumpLabel: string;
+  editedBadge: string;
+  verbatimLabel: string;
+  saveHint: string;
+  cancelLabel: string;
+  saveLabel: string;
+  copyLabel: string;
+  editLabel: string;
+  activeRef: React.MutableRefObject<HTMLElement | null>;
+  onSeek: (ms: number) => void;
+  onCopy: (text: string) => void;
+  onStartEdit: (segmentId: string, rawText: string) => void;
+  onDraftChange: (text: string) => void;
+  onSaveEdit: (segmentId: string, text: string) => void;
+  onCancelEdit: () => void;
+}
+
+const TranscriptRow = React.memo<TranscriptRowProps>(
+  ({
+    seg,
+    active,
+    isEditing,
+    draftText,
+    query,
+    speakerHeader,
+    jumpLabel,
+    editedBadge,
+    verbatimLabel,
+    saveHint,
+    cancelLabel,
+    saveLabel,
+    copyLabel,
+    editLabel,
+    activeRef,
+    onSeek,
+    onCopy,
+    onStartEdit,
+    onDraftChange,
+    onSaveEdit,
+    onCancelEdit,
+  }) => {
+    const rawText = seg.edited ?? seg.verbatim;
+    const displayText = rawText.trim();
+
+    return (
+      <div
+        ref={
+          active
+            ? (el) => {
+                activeRef.current = el;
+              }
+            : undefined
+        }
+        className={`transcript-row${active ? " highlighted" : ""}${isEditing ? " is-editing" : ""}`}
+      >
+        <button
+          type="button"
+          className="ts-chip ts-chip-compact mono tabular-nums"
+          onClick={() => onSeek(seg.start_ms)}
+          title={jumpLabel}
+        >
+          {formatMsShort(seg.start_ms)}
+        </button>
+
+        <div className="transcript-row-body">
+          {speakerHeader && <div className="transcript-speaker-tag">{speakerHeader}</div>}
+
+          {isEditing ? (
+            <div className="stack-xs panel-transition">
+              <TextArea
+                fullWidth
+                autoAdjustHeight
+                rows={2}
+                value={draftText}
+                onChange={(e) => onDraftChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    onSaveEdit(seg.segment_id, draftText);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    onCancelEdit();
+                  }
+                }}
+              />
+              <div className="row-between">
+                <span className="muted">{saveHint}</span>
+                <div className="row">
+                  <Button styleType="outlined" size="small" onClick={onCancelEdit}>
+                    {cancelLabel}
+                  </Button>
+                  <Button
+                    styleType="filled"
+                    size="small"
+                    onClick={() => onSaveEdit(seg.segment_id, draftText)}
+                  >
+                    {saveLabel}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="transcript-text">
+                <HighlightText text={displayText} query={query} />
+                {seg.edited && (
+                  <StatusBadge
+                    tone="primary"
+                    size="small"
+                    className="transcript-edited-badge"
+                  >
+                    {editedBadge}
+                  </StatusBadge>
+                )}
+              </div>
+              {seg.edited && seg.edited !== seg.verbatim && (
+                <div className="transcript-verbatim muted">
+                  {verbatimLabel}
+                  {seg.verbatim.trim()}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {!isEditing && (
+          <div className="transcript-row-actions">
+            <button
+              type="button"
+              className="transcript-action-btn"
+              onClick={() => onCopy(displayText)}
+              title={copyLabel}
+              aria-label={copyLabel}
+            >
+              <SymIcon name="copy" size="xs" />
+            </button>
+            <button
+              type="button"
+              className="transcript-action-btn"
+              onClick={() => onStartEdit(seg.segment_id, rawText)}
+              title={editLabel}
+              aria-label={editLabel}
+            >
+              <SymIcon name="edit" size="xs" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+
+interface TranscriptTimelineProps {
+  segments: Segment[];
+  activeSegmentId: string | null;
+  editingSegId: string | null;
+  draftText: string;
+  query: string;
+  selfSpeakerLabel: string;
+  jumpLabel: string;
+  editedBadge: string;
+  verbatimLabel: string;
+  saveHint: string;
+  cancelLabel: string;
+  saveLabel: string;
+  copyLabel: string;
+  editLabel: string;
+  activeRef: React.MutableRefObject<HTMLElement | null>;
+  onSeek: (ms: number) => void;
+  onCopy: (text: string) => void;
+  onStartEdit: (segmentId: string, rawText: string) => void;
+  onDraftChange: (text: string) => void;
+  onSaveEdit: (segmentId: string, text: string) => void;
+  onCancelEdit: () => void;
+}
+
+const TranscriptTimeline = React.memo<TranscriptTimelineProps>(
+  ({
+    segments,
+    activeSegmentId,
+    editingSegId,
+    draftText,
+    query,
+    selfSpeakerLabel,
+    jumpLabel,
+    editedBadge,
+    verbatimLabel,
+    saveHint,
+    cancelLabel,
+    saveLabel,
+    copyLabel,
+    editLabel,
+    activeRef,
+    onSeek,
+    onCopy,
+    onStartEdit,
+    onDraftChange,
+    onSaveEdit,
+    onCancelEdit,
+  }) => (
+    <div className="transcript-list">
+      {segments.map((seg, idx) => {
+        const speakerLabel = resolveSpeakerLabel(seg.speaker_id, seg.speaker_kind, selfSpeakerLabel);
+        const prevSeg = idx > 0 ? segments[idx - 1] : null;
+        const prevSpeaker = prevSeg
+          ? resolveSpeakerLabel(prevSeg.speaker_id, prevSeg.speaker_kind, selfSpeakerLabel)
+          : null;
+        const speakerHeader = speakerLabel && speakerLabel !== prevSpeaker ? speakerLabel : null;
+        const isEditing = editingSegId === seg.segment_id;
+
+        return (
+          <TranscriptRow
+            key={seg.segment_id}
+            seg={seg}
+            active={seg.segment_id === activeSegmentId}
+            isEditing={isEditing}
+            draftText={isEditing ? draftText : ""}
+            query={query}
+            speakerHeader={speakerHeader}
+            jumpLabel={jumpLabel}
+            editedBadge={editedBadge}
+            verbatimLabel={verbatimLabel}
+            saveHint={saveHint}
+            cancelLabel={cancelLabel}
+            saveLabel={saveLabel}
+            copyLabel={copyLabel}
+            editLabel={editLabel}
+            activeRef={activeRef}
+            onSeek={onSeek}
+            onCopy={onCopy}
+            onStartEdit={onStartEdit}
+            onDraftChange={onDraftChange}
+            onSaveEdit={onSaveEdit}
+            onCancelEdit={onCancelEdit}
+          />
+        );
+      })}
+    </div>
+  )
+);
+
+interface TranscriptDocumentProps {
+  segments: Segment[];
+  activeSegmentId: string | null;
+  query: string;
+  jumpLabel: string;
+  activeRef: React.MutableRefObject<HTMLElement | null>;
+  onSeek: (ms: number) => void;
+}
+
+const TranscriptDocument = React.memo<TranscriptDocumentProps>(
+  ({ segments, activeSegmentId, query, jumpLabel, activeRef, onSeek }) => (
+    <div className="transcript-document">
+      {segments.map((seg) => {
+        const active = seg.segment_id === activeSegmentId;
+        const text = (seg.edited ?? seg.verbatim).trim();
+        if (!text) return null;
+        return (
+          <span
+            key={seg.segment_id}
+            ref={
+              active
+                ? (el) => {
+                    activeRef.current = el;
+                  }
+                : undefined
+            }
+            role="button"
+            tabIndex={0}
+            className={`doc-segment${active ? " active" : ""}`}
+            onClick={() => onSeek(seg.start_ms)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSeek(seg.start_ms);
+              }
+            }}
+            title={`${formatMsShort(seg.start_ms)} · ${jumpLabel}`}
+          >
+            <HighlightText text={text} query={query} />{" "}
+          </span>
+        );
+      })}
+    </div>
+  )
+);
 
 interface SessionDetailPageProps {
   locale: Locale;
@@ -291,10 +616,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
 
   const activeSegmentId = useMemo(() => {
     if (!activeRevision) return null;
-    return (
-      activeRevision.segments.find((seg) => playMs >= seg.start_ms && playMs < seg.end_ms)
-        ?.segment_id ?? null
-    );
+    return findActiveSegmentId(activeRevision.segments, playMs);
   }, [activeRevision, playMs]);
 
   // Smoothly keep the actively spoken segment in view while playing
@@ -313,14 +635,57 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     });
   }, [activeRevision, transcriptQuery]);
 
-  const copyText = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      onNotify(t.common.copied);
-    } catch {
-      // Ignore clipboard rejection in restricted contexts
-    }
-  };
+  const copyText = useCallback(
+    async (value: string) => {
+      try {
+        await navigator.clipboard.writeText(value);
+        onNotify(t.common.copied);
+      } catch {
+        // Ignore clipboard rejection in restricted contexts
+      }
+    },
+    [onNotify, t.common.copied]
+  );
+
+  const handleCopySegment = useCallback(
+    (value: string) => {
+      void copyText(value);
+    },
+    [copyText]
+  );
+
+  const handleStartEdit = useCallback((segmentId: string, rawText: string) => {
+    setEditingSegId(segmentId);
+    setDraftText(rawText);
+  }, []);
+
+  const handleCancelEdit = useCallback(() => {
+    setEditingSegId(null);
+  }, []);
+
+  const activeRevisionId = activeRevision?.revision_id ?? null;
+  const handleSaveEdit = useCallback(
+    (segmentId: string, text: string) => {
+      if (!activeRevisionId) return;
+      onSaveDerivedEdit(activeRevisionId, segmentId, text);
+      setEditingSegId(null);
+    },
+    [activeRevisionId, onSaveDerivedEdit]
+  );
+
+  const handleSeekSegment = useCallback(
+    (ms: number) => {
+      seekTo(ms);
+    },
+    [seekTo]
+  );
+
+  const handleWaveformSeek = useCallback(
+    (ms: number, autoplay = false) => {
+      seekTo(ms, autoplay);
+    },
+    [seekTo]
+  );
 
   if (!session) {
     return (
@@ -363,14 +728,6 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     Boolean(activeRevision) &&
     !generatingSummary &&
     (templateId !== "custom" || customPrompt.trim().length > 0);
-
-  const resolveSpeakerLabel = (speakerId: string | null, speakerKind: string): string | null => {
-    if (speakerId && speakerId.trim() && speakerId.toLowerCase() !== "unknown") {
-      return speakerId.trim();
-    }
-    if (speakerKind === "self") return t.detail.speakerSelf;
-    return null;
-  };
 
   return (
     <div className="stack">
@@ -590,7 +947,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
               playing={playing}
               disabled={!audioDataUrl}
               ariaLabel={t.detail.audioTimeline}
-              onSeek={(ms, autoplay = false) => seekTo(ms, autoplay)}
+              onSeek={handleWaveformSeek}
             />
           )}
 
@@ -769,172 +1126,39 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                 <div className="empty-state">{t.home.noHits}</div>
               ) : transcriptView === "document" ? (
                 /* Continuous Readable Document Mode */
-                <div className="transcript-document">
-                  {filteredSegments.map((seg) => {
-                    const active = seg.segment_id === activeSegmentId;
-                    const text = (seg.edited ?? seg.verbatim).trim();
-                    if (!text) return null;
-                    return (
-                      <span
-                        key={seg.segment_id}
-                        ref={active ? (el) => { activeSegRef.current = el; } : undefined}
-                        role="button"
-                        tabIndex={0}
-                        className={`doc-segment${active ? " active" : ""}`}
-                        onClick={() => seekTo(seg.start_ms)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            seekTo(seg.start_ms);
-                          }
-                        }}
-                        title={`${formatMsShort(seg.start_ms)} · ${t.detail.jumpToSegment}`}
-                      >
-                        <HighlightText text={text} query={transcriptQuery} />{" "}
-                      </span>
-                    );
-                  })}
-                </div>
+                <TranscriptDocument
+                  segments={filteredSegments}
+                  activeSegmentId={activeSegmentId}
+                  query={transcriptQuery}
+                  jumpLabel={t.detail.jumpToSegment}
+                  activeRef={activeSegRef}
+                  onSeek={handleSeekSegment}
+                />
               ) : (
                 /* Compact High-Density Timeline Mode */
-                <div className="transcript-list">
-                  {filteredSegments.map((seg, idx) => {
-                    const active = seg.segment_id === activeSegmentId;
-                    const isEditing = editingSegId === seg.segment_id;
-                    const rawText = seg.edited ?? seg.verbatim;
-                    const displayText = rawText.trim();
-                    const speakerLabel = resolveSpeakerLabel(seg.speaker_id, seg.speaker_kind);
-                    const prevSeg = idx > 0 ? filteredSegments[idx - 1] : null;
-                    const prevSpeaker = prevSeg
-                      ? resolveSpeakerLabel(prevSeg.speaker_id, prevSeg.speaker_kind)
-                      : null;
-                    const showSpeakerHeader = Boolean(speakerLabel && speakerLabel !== prevSpeaker);
-
-                    return (
-                      <div
-                        key={seg.segment_id}
-                        ref={active ? (el) => { activeSegRef.current = el; } : undefined}
-                        className={`transcript-row${active ? " highlighted" : ""}${isEditing ? " is-editing" : ""}`}
-                      >
-                        <button
-                          type="button"
-                          className="ts-chip ts-chip-compact mono tabular-nums"
-                          onClick={() => seekTo(seg.start_ms)}
-                          title={t.detail.jumpToSegment}
-                        >
-                          {formatMsShort(seg.start_ms)}
-                        </button>
-
-                        <div className="transcript-row-body">
-                          {showSpeakerHeader && (
-                            <div className="transcript-speaker-tag">{speakerLabel}</div>
-                          )}
-
-                          {isEditing ? (
-                            <div className="stack-xs panel-transition">
-                              <TextArea
-                                fullWidth
-                                autoAdjustHeight
-                                rows={2}
-                                value={draftText}
-                                onChange={(e) => setDraftText(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                                    e.preventDefault();
-                                    onSaveDerivedEdit(
-                                      activeRevision.revision_id,
-                                      seg.segment_id,
-                                      draftText
-                                    );
-                                    setEditingSegId(null);
-                                  } else if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    setEditingSegId(null);
-                                  }
-                                }}
-                              />
-                              <div className="row-between">
-                                <span className="muted">{t.detail.saveHint}</span>
-                                <div className="row">
-                                  <Button
-                                    styleType="outlined"
-                                    size="small"
-                                    onClick={() => setEditingSegId(null)}
-                                  >
-                                    {t.detail.cancel}
-                                  </Button>
-                                  <Button
-                                    styleType="filled"
-                                    size="small"
-                                    onClick={() => {
-                                      onSaveDerivedEdit(
-                                        activeRevision.revision_id,
-                                        seg.segment_id,
-                                        draftText
-                                      );
-                                      setEditingSegId(null);
-                                    }}
-                                  >
-                                    {t.detail.saveRevision}
-                                  </Button>
-                                </div>
-                              </div>
-                            </div>
-                          ) : (
-                            <>
-                              <div className="transcript-text">
-                                <HighlightText text={displayText} query={transcriptQuery} />
-                                {seg.edited && (
-                                  <StatusBadge
-                                    tone="primary"
-                                    size="small"
-                                    className="transcript-edited-badge"
-                                  >
-                                    {t.detail.editedBadge}
-                                  </StatusBadge>
-                                )}
-                              </div>
-                              {seg.edited && seg.edited !== seg.verbatim && (
-                                <div className="transcript-verbatim muted">
-                                  {t.detail.verbatimLabel}
-                                  {seg.verbatim.trim()}
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
-
-                        {!isEditing && (
-                          <div className="transcript-row-actions">
-                            <IconButton
-                              shape="rectangle"
-                              styleType="ghost"
-                              size="small"
-                              className="sd-icon-btn-compact"
-                              icon={<SymIcon name="copy" size="xs" />}
-                              onClick={() => void copyText(displayText)}
-                              title={t.detail.copySegment}
-                              aria-label={t.detail.copySegment}
-                            />
-                            <IconButton
-                              shape="rectangle"
-                              styleType="ghost"
-                              size="small"
-                              className="sd-icon-btn-compact"
-                              icon={<SymIcon name="edit" size="xs" />}
-                              onClick={() => {
-                                setEditingSegId(seg.segment_id);
-                                setDraftText(rawText);
-                              }}
-                              title={t.detail.editSegment}
-                              aria-label={t.detail.editSegment}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                <TranscriptTimeline
+                  segments={filteredSegments}
+                  activeSegmentId={activeSegmentId}
+                  editingSegId={editingSegId}
+                  draftText={draftText}
+                  query={transcriptQuery}
+                  selfSpeakerLabel={t.detail.speakerSelf}
+                  jumpLabel={t.detail.jumpToSegment}
+                  editedBadge={t.detail.editedBadge}
+                  verbatimLabel={t.detail.verbatimLabel}
+                  saveHint={t.detail.saveHint}
+                  cancelLabel={t.detail.cancel}
+                  saveLabel={t.detail.saveRevision}
+                  copyLabel={t.detail.copySegment}
+                  editLabel={t.detail.editSegment}
+                  activeRef={activeSegRef}
+                  onSeek={handleSeekSegment}
+                  onCopy={handleCopySegment}
+                  onStartEdit={handleStartEdit}
+                  onDraftChange={setDraftText}
+                  onSaveEdit={handleSaveEdit}
+                  onCancelEdit={handleCancelEdit}
+                />
               )}
             </>
           )}
