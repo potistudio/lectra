@@ -113,11 +113,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         if (!q) return true;
         const courseName =
           courses.find((c) => c.course_id === s.course_id)?.name.toLowerCase() ?? "";
-        return (
-          s.title.toLowerCase().includes(q) ||
-          courseName.includes(q) ||
-          s.tags.some((tg) => tg.toLowerCase().includes(q))
-        );
+        return s.title.toLowerCase().includes(q) || courseName.includes(q);
       })
       .slice(0, q ? 5 : 4);
 

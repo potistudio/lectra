@@ -6,7 +6,7 @@ import {
   Download, ExternalLink, FileText, FileUp, Filter, Folder, FolderPlus, Globe,
   HardDrive, House, Info, Key, List, Lock, MessageCircle, Mic, Moon, Music, Pause, Pencil,
   Play, Plus, Radio, RefreshCw, RotateCcw, RotateCw, Search, Send, Server, Settings, Shield,
-  ShieldCheck, SlidersHorizontal, Sparkles, Square, Star, Sun, Terminal, Trash2,
+  ShieldCheck, SlidersHorizontal, Sparkles, Square, Star, Sun, Terminal, Timer, Trash2,
   TriangleAlert, Video, Volume2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 
@@ -29,6 +29,7 @@ const icons = {
   "chevron-down": ChevronDown,
   "chevron-up": ChevronUp,
   clock: Clock,
+  timer: Timer,
   close: X,
   "close-circle": CircleX,
   cloud: Cloud,
