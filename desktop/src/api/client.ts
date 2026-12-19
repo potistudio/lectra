@@ -2482,6 +2482,14 @@ export const desktopApi = {
     }
     window.open(url, "_blank", "noopener,noreferrer");
   },
+
+  async testZoomAutoJoin(url: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("test_zoom_auto_join", { url });
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
 };
 
 const EMPTY_TIMETABLE_SUMMARY: TimetableSummary = {

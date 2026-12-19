@@ -285,11 +285,11 @@ while ((Get-Date) -lt $deadline) {
             try { $bName = $b.Current.Name } catch { continue }
             if ([string]::IsNullOrWhiteSpace($bName)) { continue }
 
-            if (Match-Any $bName @('join without video', 'ビデオなしで参加')) {
+            if (Match-Any $bName @('join without video', 'ビデオなしで参加', 'ビデオをオフにして参加')) {
                 $joinWithoutVideoBtn = $b
-            } elseif (Match-Any $bName @('join with video', 'ビデオ付きで参加')) {
+            } elseif (Match-Any $bName @('join with video', 'ビデオ付きで参加', 'ビデオをオンにして参加')) {
                 $joinWithVideoBtn = $b
-            } elseif (Match-Any $bName @('join with computer audio', 'コンピューターオーディオに参加', 'コンピューター オーディオに参加', 'コンピュータオーディオに参加')) {
+            } elseif (Match-Any $bName @('join with computer audio', 'コンピューターオーディオに参加', 'コンピューター オーディオに参加', 'コンピュータオーディオに参加', 'コンピューターでオーディオに参加', 'コンピュータでオーディオに参加')) {
                 $joinAudioBtn = $b
             } elseif (Match-Exact $bName @('join', '参加', 'ミーティングに参加', 'join meeting')) {
                 $genericJoinBtn = $b
@@ -426,6 +426,7 @@ mod tests {
         assert_eq!(to_zoom_direct_url("https://evil-zoom.us.example.com/j/1234567890"), None);
         assert!(!is_zoom_url("https://evil-zoom.us.example.com/j/1234567890"));
         assert!(is_zoom_url("https://us06web.zoom.us/j/1234567890"));
+        assert!(is_zoom_url("https://zoom.us/test"));
     }
 
     #[test]

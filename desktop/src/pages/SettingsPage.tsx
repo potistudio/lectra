@@ -210,7 +210,34 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const [retentionRunning, setRetentionRunning] = useState(false);
   const [retentionResult, setRetentionResult] = useState<string | null>(null);
+  const [zoomTestUrl, setZoomTestUrl] = useState("https://zoom.us/test");
+  const [zoomTesting, setZoomTesting] = useState(false);
+  const [zoomTestFeedback, setZoomTestFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
   const hasServer = settings.serverUrl.trim().length > 0;
+
+  const runZoomAutoJoinTest = async (url: string, fromTimetable = false) => {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    setZoomTesting(true);
+    setZoomTestFeedback(null);
+    try {
+      if (fromTimetable) {
+        await desktopApi.openTimetableUrl(trimmed);
+      } else {
+        await desktopApi.testZoomAutoJoin(trimmed);
+      }
+      setZoomTestFeedback({ ok: true, text: t.timetable.autoJoinTestLaunched });
+    } catch (err) {
+      setZoomTestFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setZoomTesting(false);
+    }
+  };
 
   const runRetentionNow = async () => {
     setRetentionRunning(true);
@@ -599,7 +626,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             .filter(Boolean)
                             .join(" · ");
                           return (
-                            <div key={course.title} className="switch-row">
+                            <div key={course.title} className="row-between switch-row">
                               <Switch
                                 label={course.title}
                                 helperText={meta || undefined}
@@ -620,6 +647,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                                   });
                                 }}
                               />
+                              <Button
+                                type="button"
+                                styleType="ghost"
+                                size="small"
+                                disabled={zoomTesting}
+                                leftIcon={<SymIcon name="external-link" size="xs" />}
+                                onClick={() => void runZoomAutoJoinTest(course.online_url, true)}
+                              >
+                                {t.timetable.autoJoinTestCourse}
+                              </Button>
                             </div>
                           );
                         })}
@@ -705,6 +742,43 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </div>
               </div>
             )}
+
+            <div className="card-subtle stack-xs">
+              <div className="section-label">{t.timetable.autoJoinTestTitle}</div>
+              <div className="muted">{t.timetable.autoJoinTestHint}</div>
+              <div className="row">
+                <div className="sd-field-flex">
+                  <TextField
+                    fullWidth
+                    className="mono"
+                    value={zoomTestUrl}
+                    onChange={(e) => setZoomTestUrl(e.target.value)}
+                    placeholder="https://zoom.us/test"
+                    aria-label={t.timetable.autoJoinTestTitle}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  styleType="outlined"
+                  size="medium"
+                  disabled={zoomTesting || !zoomTestUrl.trim()}
+                  leftIcon={<SymIcon name="external-link" size="xs" />}
+                  onClick={() => void runZoomAutoJoinTest(zoomTestUrl, false)}
+                >
+                  {t.timetable.autoJoinTestBtn}
+                </Button>
+              </div>
+              {zoomTestFeedback && (
+                <div className="row">
+                  <StatusBadge
+                    tone={zoomTestFeedback.ok ? "positive" : "negative"}
+                    size="small"
+                  >
+                    {zoomTestFeedback.text}
+                  </StatusBadge>
+                </div>
+              )}
+            </div>
           </section>
 
           {showMacPermissions && (

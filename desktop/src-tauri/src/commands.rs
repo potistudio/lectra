@@ -1939,4 +1939,21 @@ pub async fn open_timetable_url(app: AppHandle, url: String) -> Result<(), Strin
     .await
 }
 
+/// Explicitly test Zoom auto-join (launch + pre-join dialog confirmation) with a Zoom URL
+/// such as `https://zoom.us/test` or a personal meeting link.
+#[tauri::command]
+pub async fn test_zoom_auto_join(app: AppHandle, url: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        let clean = crate::timetable::sanitize_online_url(Some(&url))
+            .ok_or_else(|| "有効な Zoom URL（https:// / zoommtg://）を入力してください".to_string())?;
+        if !crate::zoom_join::is_zoom_url(&clean) {
+            return Err("テスト実行できるのは Zoom の URL（zoom.us / zoom.com / zoommtg://）のみです".to_string());
+        }
+        let app_settings = s.get_app_settings()?;
+        let prefs = crate::zoom_join::ZoomJoinPrefs::from_settings(&app_settings);
+        crate::zoom_join::join_online_class(&clean, prefs)
+    })
+    .await
+}
+
 include!("maintenance.rs");

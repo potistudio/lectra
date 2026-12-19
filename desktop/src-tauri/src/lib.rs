@@ -264,6 +264,7 @@ pub fn run() {
             commands::import_timetable_json,
             commands::clear_timetable,
             commands::open_timetable_url,
+            commands::test_zoom_auto_join,
         ])
         .build(tauri::generate_context!());
     match result {
