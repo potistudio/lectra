@@ -347,40 +347,44 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     <SymIcon name="timer" size="sm" />
                     {formatMsShort(session.duration_ms)}
                   </span>
-                  <IconButton
-                    shape="rectangle"
-                    styleType="ghost"
-                    size="small"
-                    disabled={isRecordingSession}
-                    icon={<SymIcon name="download" size="xs" />}
-                    title={t.library.exportSession}
-                    aria-label={t.library.exportSession}
-                    onClick={() => onExportSession(session.session_id)}
-                  />
-                  <IconButton
-                    shape="rectangle"
-                    styleType="ghost"
-                    size="small"
-                    disabled={isRecordingSession}
-                    icon={<SymIcon name="edit" size="xs" />}
-                    onClick={() => {
-                      setRenamingSessionId(session.session_id);
-                      setRenameDraft(session.title);
-                    }}
-                    title={t.library.renameSession}
-                    aria-label={t.library.renameSession}
-                  />
-                  <IconButton
-                    shape="rectangle"
-                    styleType="ghost"
-                    size="small"
-                    disabled={isRecordingSession}
-                    className="sd-btn-ghost-danger"
-                    icon={<SymIcon name="trash" size="xs" />}
-                    onClick={() => setPendingDelete(session)}
-                    title={t.library.deleteAction}
-                    aria-label={t.library.deleteAction}
-                  />
+                  <div className="library-action-buttons">
+                    <IconButton
+                      shape="rectangle"
+                      styleType="ghost"
+                      size="small"
+                      className="sd-icon-btn-compact"
+                      disabled={isRecordingSession}
+                      icon={<SymIcon name="download" size="xs" />}
+                      title={t.library.exportSession}
+                      aria-label={t.library.exportSession}
+                      onClick={() => onExportSession(session.session_id)}
+                    />
+                    <IconButton
+                      shape="rectangle"
+                      styleType="ghost"
+                      size="small"
+                      className="sd-icon-btn-compact"
+                      disabled={isRecordingSession}
+                      icon={<SymIcon name="edit" size="xs" />}
+                      onClick={() => {
+                        setRenamingSessionId(session.session_id);
+                        setRenameDraft(session.title);
+                      }}
+                      title={t.library.renameSession}
+                      aria-label={t.library.renameSession}
+                    />
+                    <IconButton
+                      shape="rectangle"
+                      styleType="ghost"
+                      size="small"
+                      disabled={isRecordingSession}
+                      className="sd-icon-btn-compact sd-btn-ghost-danger"
+                      icon={<SymIcon name="trash" size="xs" />}
+                      onClick={() => setPendingDelete(session)}
+                      title={t.library.deleteAction}
+                      aria-label={t.library.deleteAction}
+                    />
+                  </div>
                 </div>
               </div>
             </article>

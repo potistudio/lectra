@@ -2271,7 +2271,18 @@
     cursor: not-allowed;
   }
 
-  .library-actions button svg {
+  .library-actions {
+    gap: var(--spacing-sd-system-dimension-spacing-extra-small);
+  }
+
+  .library-action-buttons {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-three-extra-small);
+    margin-right: calc(-1 * var(--spacing-sd-system-dimension-spacing-two-extra-small));
+  }
+
+  .library-actions button.sd-icon-btn-compact svg {
     width: var(--spacing-sd-system-dimension-spacing-medium);
     height: var(--spacing-sd-system-dimension-spacing-medium);
   }
