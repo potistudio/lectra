@@ -602,6 +602,33 @@ class LlamaCppLLMAdapter(_ChatSummarizer):
         return "".join(content)
 
 
+def _is_openai_reasoning_model(model_lower: str) -> bool:
+    return model_lower.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6"))
+
+
+def _normalize_history(history: list[dict] | None) -> list[dict]:
+    """Drop empty turns and enforce alternating user/assistant roles ending with assistant
+    (so the subsequent user turn is valid for strict providers like Anthropic and Gemini)."""
+    if not history:
+        return []
+    cleaned: list[dict] = []
+    for turn in history:
+        role = turn.get("role")
+        content = str(turn.get("content") or "").strip()
+        if role not in ("user", "assistant") or not content:
+            continue
+        if not cleaned and role != "user":
+            continue
+        if cleaned and cleaned[-1]["role"] == role:
+            cleaned[-1] = {"role": role, "content": f"{cleaned[-1]['content']}\n\n{content}"}
+        else:
+            cleaned.append({"role": role, "content": content})
+    # Drop trailing orphan user turn so appending the new user turn never creates user->user.
+    if cleaned and cleaned[-1]["role"] == "user":
+        cleaned.pop()
+    return cleaned
+
+
 class CloudLLMAdapter(_ChatSummarizer):
     is_cloud = True
     max_chars = CLOUD_MAX_CHARS
@@ -636,26 +663,60 @@ class CloudLLMAdapter(_ChatSummarizer):
 
     def test_connection(self) -> None:
         model = self.model_id
+        model_lower = model.lower()
         if self.provider_name == "gemini":
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}:generateContent"
             headers = {"x-goog-api-key": self._key}
-            body = {"contents": [{"parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}}
+            base_body = {
+                "contents": [{"parts": [{"text": "Reply OK"}]}],
+                "generationConfig": {"maxOutputTokens": 32},
+            }
+            if model_lower.startswith(("gemini-3", "gemini-4")):
+                body = {
+                    **base_body,
+                    "generationConfig": {
+                        "maxOutputTokens": 32,
+                        "thinkingConfig": {"thinkingLevel": "low"},
+                    },
+                }
+                try:
+                    self.transport(url, headers, body, 25)
+                    return
+                except LLMProviderError as exc:
+                    if "http 400" not in str(exc).lower():
+                        raise
+            self.transport(url, headers, base_body, 25)
+            return
+
+        body: dict = {"model": model, "messages": [{"role": "user", "content": "Reply OK"}]}
+        if self.provider_name == "anthropic":
+            url = "https://api.anthropic.com/v1/messages"
+            headers = {"x-api-key": self._key, "anthropic-version": "2023-06-01"}
+            body["max_tokens"] = 16
+            self.transport(url, headers, body, 20)
+        elif self.provider_name == "openai":
+            url = "https://api.openai.com/v1/chat/completions"
+            headers = {"Authorization": f"Bearer {self._key}"}
+            body["max_completion_tokens"] = 32
+            if _is_openai_reasoning_model(model_lower):
+                try:
+                    self.transport(url, headers, {**body, "reasoning_effort": "low"}, 25)
+                    return
+                except LLMProviderError as exc:
+                    if "http 400" not in str(exc).lower():
+                        raise
+            self.transport(url, headers, body, 20)
+        elif self.provider_name == "openrouter":
+            url = "https://openrouter.ai/api/v1/chat/completions"
+            headers = {"Authorization": f"Bearer {self._key}"}
+            body["max_tokens"] = 32
+            self.transport(url, headers, body, 20)
         else:
-            body = {"model": model, "messages": [{"role": "user", "content": "Reply OK"}]}
-            if self.provider_name == "anthropic":
-                url = "https://api.anthropic.com/v1/messages"
-                headers = {"x-api-key": self._key, "anthropic-version": "2023-06-01"}
-                body["max_tokens"] = 8
-            elif self.provider_name == "openai":
-                url = "https://api.openai.com/v1/chat/completions"
-                headers = {"Authorization": f"Bearer {self._key}"}
-                body["max_completion_tokens"] = 8
-            else:
-                raise LLMProviderError("Unsupported provider")
-        self.transport(url, headers, body, 15)
+            raise LLMProviderError("Unsupported provider")
 
     def _chat(self, system: str, user: str, on_delta: DeltaSink | None = None, *, history: list[dict] | None = None) -> str:
-        messages = [{"role": "system", "content": system}, *(history or []), {"role": "user", "content": user}]
+        clean_history = _normalize_history(history)
+        messages = [{"role": "system", "content": system}, *clean_history, {"role": "user", "content": user}]
         p = self.provider_name
         if p in ("openai", "openrouter"):
             url = (
@@ -664,9 +725,26 @@ class CloudLLMAdapter(_ChatSummarizer):
                 else "https://openrouter.ai/api/v1/chat/completions"
             )
             headers = {"Authorization": f"Bearer {self._key}"}
-            body = {"model": self.model_id, "messages": messages}
+            body: dict = {"model": self.model_id, "messages": messages}
+            use_low_effort = p == "openai" and _is_openai_reasoning_model(self.model_id.lower())
             if self.stream_transport is not None:
+                if use_low_effort:
+                    try:
+                        return self._stream_openai(url, headers, {**body, "reasoning_effort": "low"}, on_delta)
+                    except LLMProviderError as exc:
+                        msg = str(exc).lower()
+                        if "http 400" in msg and "reasoning" in msg:
+                            return self._stream_openai(url, headers, body, on_delta)
+                        raise
                 return self._stream_openai(url, headers, body, on_delta)
+            if use_low_effort:
+                try:
+                    resp = self.transport(url, headers, {**body, "reasoning_effort": "low"}, CLOUD_TIMEOUT_S)
+                    return str(resp["choices"][0]["message"]["content"] or "")
+                except LLMProviderError as exc:
+                    msg = str(exc).lower()
+                    if "http 400" not in msg or "reasoning" not in msg:
+                        raise
             resp = self.transport(url, headers, body, CLOUD_TIMEOUT_S)
             return str(resp["choices"][0]["message"]["content"] or "")
         if p == "anthropic":

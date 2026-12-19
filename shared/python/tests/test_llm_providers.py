@@ -465,3 +465,55 @@ def test_gemini4_uses_low_thinking_level_with_fallback():
     assert out == "answer"
     assert seen[0]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low", "includeThoughts": True}
     assert seen[1]["generationConfig"]["thinkingConfig"] == {"includeThoughts": True}
+
+
+def test_openrouter_test_connection_succeeds():
+    calls: list[tuple[str, dict]] = []
+
+    def transport(url, headers, body, timeout):
+        calls.append((url, body))
+        return {"choices": [{"message": {"content": "OK"}}]}
+
+    adapter = CloudLLMAdapter("openrouter", "google/gemini-2.5-flash", "key", transport=transport)
+    adapter.test_connection()
+    assert calls[0][0] == "https://openrouter.ai/api/v1/chat/completions"
+    assert calls[0][1]["max_tokens"] == 32
+
+
+def test_openai_reasoning_model_uses_low_effort_with_fallback():
+    seen: list[dict] = []
+
+    def stream_transport(url, headers, body, timeout, on_json):
+        seen.append(body)
+        if len(seen) == 1:
+            raise LLMProviderError("HTTP 400: reasoning_effort unsupported")
+        on_json({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})
+
+    adapter = CloudLLMAdapter("openai", "gpt-5-mini", "key", stream_transport=stream_transport)
+    assert adapter.chat("sys", "usr") == "ok"
+    assert seen[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in seen[1]
+
+
+def test_anthropic_history_drops_empty_turns_and_keeps_alternation():
+    seen: list[dict] = []
+
+    def stream_transport(url, headers, body, timeout, on_json):
+        seen.append(body)
+        on_json({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "ok"}})
+
+    adapter = CloudLLMAdapter("anthropic", "claude-sonnet-4-5", "key", stream_transport=stream_transport)
+    history = [
+        {"role": "assistant", "content": "leading stray"},
+        {"role": "user", "content": "q1"},
+        {"role": "assistant", "content": ""},  # cancelled/failed turn
+        {"role": "user", "content": "q2"},
+        {"role": "assistant", "content": "a2"},
+        {"role": "user", "content": "orphan q3"},
+    ]
+    assert adapter.chat("sys", "current q", history=history) == "ok"
+    roles = [m["role"] for m in seen[0]["messages"]]
+    assert roles == ["user", "assistant", "user"]
+    assert seen[0]["messages"][0]["content"] == "q1\n\nq2"
+    assert seen[0]["messages"][1]["content"] == "a2"
+    assert seen[0]["messages"][2]["content"] == "current q"
