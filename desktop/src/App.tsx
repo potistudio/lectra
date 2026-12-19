@@ -19,6 +19,7 @@ import {
   LocalSettingsState,
   ModelItem,
   PermissionActionResult,
+  PrivacySettingsKind,
   RevisionInfo,
   SelfTestResult,
   SessionAudio,
@@ -49,7 +50,11 @@ import { ExportPage } from "./pages/ExportPage";
 import { HomePage } from "./pages/HomePage";
 import { JobsPage } from "./pages/JobsPage";
 import { LibraryPage } from "./pages/LibraryPage";
-import { OnboardingPage } from "./pages/OnboardingPage";
+import {
+  OnboardingPage,
+  clearOnboardingResumeState,
+  readOnboardingResumeState,
+} from "./pages/OnboardingPage";
 import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useLiveTranscript } from "./hooks/useLiveTranscript";
@@ -91,7 +96,9 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
 export const App: React.FC = () => {
   const [settingsReady, setSettingsReady] = useState(false);
   const [settings, setSettings] = useState<LocalSettingsState>(DEFAULT_SETTINGS);
-  const [reopenedOnboarding, setReopenedOnboarding] = useState(false);
+  const [reopenedOnboarding, setReopenedOnboarding] = useState(
+    () => Boolean(readOnboardingResumeState()?.reopened)
+  );
   const [page, setPage] = useState<PageId>("home");
   const [locale, setLocale] = useState<Locale>("ja");
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -133,6 +140,8 @@ export const App: React.FC = () => {
     models_dir: "",
     disk_free_gb: 0,
     audio_permission_ok: false,
+    screen_recording_permission_ok: false,
+    accessibility_permission_ok: false,
     zoom_sdk_ready: false,
     worker_available: false,
     recording_ready: true,
@@ -706,7 +715,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleOpenPrivacySettings = async (kind: "microphone" | "audio_capture" | "screen_recording") => {
+  const handleOpenPrivacySettings = async (kind: PrivacySettingsKind) => {
     try {
       await desktopApi.openPrivacySettings(kind);
     } catch (err) {
@@ -1006,10 +1015,18 @@ export const App: React.FC = () => {
                 }}
                 onSelfTestModel={(id) => void handleSelfTestModel(id)}
                 onUpdateSettings={(patch) => void persistSettings(patch)}
-                onCloseReopen={settings.onboardingCompleted ? () => setReopenedOnboarding(false) : undefined}
+                onCloseReopen={
+                  settings.onboardingCompleted
+                    ? () => {
+                        clearOnboardingResumeState();
+                        setReopenedOnboarding(false);
+                      }
+                    : undefined
+                }
                 onComplete={async () => {
                   try {
                     const saved = await desktopApi.completeOnboarding();
+                    clearOnboardingResumeState();
                     setSettings(saved);
                     setReopenedOnboarding(false);
                     setPage("home");
@@ -1575,6 +1592,7 @@ export const App: React.FC = () => {
               locale={locale}
               zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
               showMacPermissions={precheck.is_macos}
+              accessibilityPermissionOk={precheck.accessibility_permission_ok}
               settings={settings}
               models={models}
               selfTestByModel={selfTestByModel}

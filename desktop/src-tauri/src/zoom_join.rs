@@ -282,9 +282,169 @@ fn spawn_confirm_watcher(prefs: ZoomJoinPrefs) {
         });
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn spawn_confirm_watcher(prefs: ZoomJoinPrefs) {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Never trigger an unexpected macOS permission error when Accessibility isn't granted yet.
+    if !crate::permissions::accessibility_permission_granted() {
+        return;
+    }
+
+    static WATCHER_RUNNING: AtomicBool = AtomicBool::new(false);
+    if WATCHER_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    let mic_arg = if prefs.mic_muted { "mute" } else { "unmute" };
+    let video_arg = if prefs.video_off { "off" } else { "on" };
+
+    let _ = std::thread::Builder::new()
+        .name("lectra-zoom-confirm-mac".into())
+        .spawn(move || {
+            let _ = Command::new("/usr/bin/osascript")
+                .args(["-e", MACOS_ZOOM_CONFIRM_APPLESCRIPT, mic_arg, video_arg, "45"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            WATCHER_RUNNING.store(false, Ordering::SeqCst);
+        });
+}
+
+#[cfg(target_os = "macos")]
+const MACOS_ZOOM_CONFIRM_APPLESCRIPT: &str = r#"
+on containsAny(txt, patterns)
+    repeat with p in patterns
+        if txt contains (p as text) then return true
+    end repeat
+    return false
+end containsAny
+
+on clickMatching(winRef, micPref, videoPref, adjustedPreview)
+    set didAdjust to false
+    set didJoin to false
+    set didAudio to false
+    set allBtns to {}
+    try
+        set allBtns to entire contents of winRef
+    end try
+    repeat with el in allBtns
+        try
+            if role of el is "AXButton" then
+                set bName to ""
+                try
+                    set bName to (name of el) as text
+                end try
+                if bName is "" then
+                    try
+                        set bName to (description of el) as text
+                    end try
+                end if
+                if bName is not "" then
+                    -- Computer audio confirmation dialog
+                    if my containsAny(bName, {"Join with Computer Audio", "コンピューターオーディオに参加", "コンピューター オーディオに参加", "コンピュータオーディオに参加", "コンピューターでオーディオに参加", "コンピュータでオーディオに参加"}) then
+                        click el
+                        set didAudio to true
+                    -- Legacy video preview dialog
+                    else if videoPref is "off" and my containsAny(bName, {"Join without Video", "ビデオなしで参加", "ビデオをオフにして参加"}) then
+                        click el
+                        set didJoin to true
+                    else if videoPref is "on" and my containsAny(bName, {"Join with Video", "ビデオ付きで参加", "ビデオをオンにして参加"}) then
+                        click el
+                        set didJoin to true
+                    -- Unified preview mic/video toggles before clicking Join
+                    else if not adjustedPreview then
+                        if micPref is "mute" and my containsAny(bName, {"オーディオ,オフにする", "現在ミュートを解除", "Audio, turn off", "currently unmuted", "Mute", "ミュート"}) and not my containsAny(bName, {"Unmute", "解除", "オンにする"}) then
+                            click el
+                            set didAdjust to true
+                        else if micPref is "unmute" and my containsAny(bName, {"オーディオ,オンにする", "現在ミュートしています", "Audio, turn on", "currently muted", "Unmute", "ミュート解除", "ミュートを解除"}) then
+                            click el
+                            set didAdjust to true
+                        else if videoPref is "off" and my containsAny(bName, {"ビデオ,オフにする", "ビデオがオン", "Video, turn off", "Stop Video", "ビデオの停止", "ビデオを停止"}) then
+                            click el
+                            set didAdjust to true
+                        else if videoPref is "on" and my containsAny(bName, {"ビデオ,オンにする", "ビデオがオフ", "Video, turn on", "Start Video", "ビデオの開始", "ビデオを開始"}) then
+                            click el
+                            set didAdjust to true
+                        end if
+                    end if
+                end if
+            end if
+        end try
+    end repeat
+    if (not didJoin) and (not didAdjust) then
+        repeat with el in allBtns
+            try
+                if role of el is "AXButton" then
+                    set bName to ""
+                    try
+                        set bName to (name of el) as text
+                    end try
+                    if bName is in {"Join", "Join Meeting", "参加", "ミーティングに参加"} then
+                        click el
+                        set didJoin to true
+                        exit repeat
+                    end if
+                end if
+            end try
+        end repeat
+    end if
+    return {didAdjust, didJoin, didAudio}
+end clickMatching
+
+on run argv
+    set micPref to item 1 of argv
+    set videoPref to item 2 of argv
+    set timeoutSec to (item 3 of argv) as integer
+    set startEpoch to (current date)
+    set adjustedPreview to false
+    set joinedAudio to false
+    set settleCount to 0
+
+    repeat
+        if ((current date) - startEpoch) > timeoutSec then exit repeat
+        tell application "System Events"
+            if exists process "zoom.us" then
+                tell process "zoom.us"
+                    set sawDialog to false
+                    repeat with w in windows
+                        set wTitle to ""
+                        try
+                            set wTitle to (name of w) as text
+                        end try
+                        if wTitle is not "Zoom Workplace" and wTitle is not "Zoom" then
+                            set res to my clickMatching(w, micPref, videoPref, adjustedPreview)
+                            if item 1 of res then
+                                set adjustedPreview to true
+                                set sawDialog to true
+                            end if
+                            if item 2 of res then set sawDialog to true
+                            if item 3 of res then
+                                set joinedAudio to true
+                                set sawDialog to true
+                            end if
+                        end if
+                    end repeat
+                    if (not sawDialog) and joinedAudio then
+                        set settleCount to settleCount + 1
+                        if settleCount >= 6 then exit repeat
+                    end if
+                end tell
+            end if
+        end tell
+        delay 0.5
+    end repeat
+end run
+"#;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn spawn_confirm_watcher(_prefs: ZoomJoinPrefs) {
-    // MSAA dialog auto-confirmation is implemented on Windows only.
+    // Dialog auto-confirmation is implemented on Windows (MSAA) and macOS (Accessibility).
 }
 
 /// Native Windows MSAA (`IAccessible` / `oleacc.dll`) watcher for Zoom pre-join & audio dialogs.

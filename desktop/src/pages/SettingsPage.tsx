@@ -6,6 +6,7 @@ import {
   AsrRuntimeVariant,
   LocalSettingsState,
   ModelItem,
+  PrivacySettingsKind,
   SelfTestResult,
   TimetableSummary,
   desktopApi,
@@ -42,8 +43,10 @@ const moonshineOptions = [
 interface SettingsPageProps {
   /** Zoom audio can be recorded on this OS (auto start / mic track need it). */
   zoomCaptureSupported: boolean;
-  /** Show the macOS privacy panes (microphone dialog, audio capture, screen recording). */
+  /** Show the macOS privacy panes (microphone dialog, audio capture, screen recording, accessibility). */
   showMacPermissions: boolean;
+  /** macOS Accessibility trust state (true on non-macOS). */
+  accessibilityPermissionOk?: boolean;
   locale: Locale;
   settings: LocalSettingsState;
   models: ModelItem[];
@@ -74,7 +77,7 @@ interface SettingsPageProps {
   onDeleteModel: (modelId: string) => void;
   onSelfTestModel: (modelId: string) => void;
   onRequestMicPermission: () => void;
-  onOpenPrivacySettings: (kind: "microphone" | "audio_capture" | "screen_recording") => void;
+  onOpenPrivacySettings: (kind: PrivacySettingsKind) => void;
   onOpenOnboarding: () => void;
   timetableSummary: TimetableSummary | null;
   onImportTimetableFile: () => void;
@@ -86,6 +89,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   locale,
   zoomCaptureSupported,
   showMacPermissions,
+  accessibilityPermissionOk = true,
   settings,
   models,
   moonshineModels,
@@ -673,11 +677,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <Switch
                 label={t.timetable.autoJoinConfirmLabel}
                 helperText={
-                  zoomCaptureSupported
-                    ? t.timetable.autoJoinConfirmHint
+                  zoomCaptureSupported || showMacPermissions
+                    ? showMacPermissions && !accessibilityPermissionOk
+                      ? t.timetable.autoJoinConfirmMacNeedPerm
+                      : t.timetable.autoJoinConfirmHint
                     : t.timetable.autoJoinConfirmUnsupported
                 }
-                disabled={!timetableSummary?.loaded || !zoomCaptureSupported}
+                disabled={!timetableSummary?.loaded || (!zoomCaptureSupported && !showMacPermissions)}
                 checked={settings.zoomJoinAutoConfirm}
                 onCheckedChange={(details) =>
                   onUpdateSettings({ zoomJoinAutoConfirm: details.checked })
@@ -685,8 +691,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               />
             </div>
 
-            {zoomCaptureSupported && settings.zoomJoinAutoConfirm && (
+            {(zoomCaptureSupported || showMacPermissions) && settings.zoomJoinAutoConfirm && (
               <div className="card-subtle stack-sm">
+                {showMacPermissions && !accessibilityPermissionOk && (
+                  <>
+                    <div className="row-between">
+                      <span className="muted">{t.timetable.autoJoinConfirmMacNeedPerm}</span>
+                      <Button
+                        type="button"
+                        styleType="outlined"
+                        size="small"
+                        leftIcon={<SymIcon name="external-link" size="xs" />}
+                        onClick={() => onOpenPrivacySettings("accessibility")}
+                      >
+                        {isJa ? "アクセシビリティ設定を開く" : "Accessibility Settings"}
+                      </Button>
+                    </div>
+                    <Divider color="light" />
+                  </>
+                )}
                 <div className="row-between">
                   <span className="section-label">{t.timetable.autoJoinMicLabel}</span>
                   <div
@@ -821,6 +844,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   onClick={() => onOpenPrivacySettings("screen_recording")}
                 >
                   {isJa ? "画面収録の設定" : "Screen Recording Settings"}
+                </Button>
+                <Button
+                  styleType="outlined"
+                  size="small"
+                  leftIcon={<SymIcon name="external-link" size="xs" />}
+                  onClick={() => onOpenPrivacySettings("accessibility")}
+                >
+                  {isJa ? "アクセシビリティ設定" : "Accessibility Settings"}
                 </Button>
               </div>
             </section>

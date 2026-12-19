@@ -1749,6 +1749,10 @@ pub struct EnvironmentPrecheck {
     pub free_disk_bytes: Option<u64>,
     pub models_dir_writable: bool,
     pub audio_permission: String,
+    #[serde(default)]
+    pub screen_recording_permission: bool,
+    #[serde(default)]
+    pub accessibility_permission: bool,
     pub zoom_sdk_available: bool,
     pub zoom_manual_fallback: bool,
     pub worker_available: bool,
@@ -1919,6 +1923,8 @@ pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck 
         free_disk_bytes: free,
         models_dir_writable: models_writable.is_ok(),
         audio_permission,
+        screen_recording_permission: crate::permissions::screen_recording_permission_granted(),
+        accessibility_permission: crate::permissions::accessibility_permission_granted(),
         zoom_sdk_available: inp.zoom_sdk_available,
         zoom_manual_fallback: !inp.zoom_sdk_available,
         worker_available,

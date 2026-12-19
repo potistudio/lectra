@@ -501,14 +501,22 @@ export interface ModelItem {
   error?: string | null;
 }
 
+export type PrivacySettingsKind =
+  | "microphone"
+  | "audio_capture"
+  | "screen_recording"
+  | "accessibility";
+
 export interface EnvironmentPrecheck {
   platform_label: string;
-  /** macOS-only permission panes (mic dialog, audio capture, screen recording) apply. */
+  /** macOS-only permission panes (mic dialog, audio capture, screen recording, accessibility) apply. */
   is_macos: boolean;
   recommended_tier_hint: string;
   models_dir: string;
   disk_free_gb: number;
   audio_permission_ok: boolean;
+  screen_recording_permission_ok: boolean;
+  accessibility_permission_ok: boolean;
   zoom_sdk_ready: boolean;
   worker_available: boolean;
   recording_ready: boolean;
@@ -2059,6 +2067,8 @@ export const desktopApi = {
         models_dir: string;
         free_disk_bytes?: number | null;
         audio_permission: string;
+        screen_recording_permission?: boolean;
+        accessibility_permission?: boolean;
         zoom_sdk_available: boolean;
         worker_available: boolean;
         recording_ready: boolean;
@@ -2071,6 +2081,8 @@ export const desktopApi = {
         models_dir: res.models_dir,
         disk_free_gb: res.free_disk_bytes ? res.free_disk_bytes / 1_000_000_000 : 0,
         audio_permission_ok: res.audio_permission === "granted",
+        screen_recording_permission_ok: Boolean(res.screen_recording_permission),
+        accessibility_permission_ok: Boolean(res.accessibility_permission),
         zoom_sdk_ready: Boolean(res.zoom_sdk_available),
         worker_available: Boolean(res.worker_available),
         recording_ready: Boolean(res.recording_ready),
@@ -2084,6 +2096,8 @@ export const desktopApi = {
       models_dir: "(browser demo)",
       disk_free_gb: 64.5,
       audio_permission_ok: true,
+      screen_recording_permission_ok: true,
+      accessibility_permission_ok: true,
       zoom_sdk_ready: false,
       worker_available: true,
       recording_ready: true,
@@ -2393,7 +2407,7 @@ export const desktopApi = {
     };
   },
 
-  async openPrivacySettings(kind: "microphone" | "audio_capture" | "screen_recording"): Promise<void> {
+  async openPrivacySettings(kind: PrivacySettingsKind): Promise<void> {
     if (isTauriRuntime()) {
       await tauriInvoke("open_privacy_settings", { kind });
     }

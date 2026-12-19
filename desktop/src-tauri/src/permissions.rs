@@ -36,7 +36,12 @@ pub struct PermissionActionResult {
 }
 
 /// Privacy pane kinds accepted by `open_privacy_settings` (the allowlist).
-pub const PRIVACY_SETTINGS_KINDS: &[&str] = &["microphone", "audio_capture", "screen_recording"];
+pub const PRIVACY_SETTINGS_KINDS: &[&str] = &[
+    "microphone",
+    "audio_capture",
+    "screen_recording",
+    "accessibility",
+];
 
 /// Allowlisted System Settings URLs for a pane kind, best first (later entries are fallbacks).
 /// Unknown kinds are rejected; a URL can never be supplied by the caller.
@@ -47,15 +52,43 @@ pub fn privacy_settings_urls(kind: &str) -> Result<&'static [&'static str], Stri
         "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
     ];
     const SCREEN: &[&str] = &["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
+    const ACCESSIBILITY: &[&str] = &["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
     match kind {
         "microphone" => Ok(MIC),
         "audio_capture" => Ok(AUDIO_CAPTURE),
         "screen_recording" => Ok(SCREEN),
+        "accessibility" => Ok(ACCESSIBILITY),
         other => Err(format!(
             "unknown privacy settings kind '{}' (allowed: {})",
             other.chars().take(64).collect::<String>(),
             PRIVACY_SETTINGS_KINDS.join(", ")
         )),
+    }
+}
+
+/// Passive read of macOS Accessibility trust (required for Zoom pre-join dialog automation).
+/// Never shows a system prompt. Returns `true` on non-macOS platforms.
+pub fn accessibility_permission_granted() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::accessibility_permission_granted()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// Passive read of macOS Screen Recording access (used for Zoom window title & system audio).
+/// Never shows a system prompt. Returns `true` on non-macOS platforms.
+pub fn screen_recording_permission_granted() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::screen_recording_permission_granted()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
     }
 }
 
@@ -223,6 +256,26 @@ mod macos {
         static AVMediaTypeAudio: *const c_void;
     }
 
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+    }
+
+    pub fn accessibility_permission_granted() -> bool {
+        // SAFETY: pure read-only CoreFoundation/Accessibility query; never shows UI.
+        unsafe { AXIsProcessTrusted() }
+    }
+
+    pub fn screen_recording_permission_granted() -> bool {
+        // SAFETY: pure read-only CoreGraphics preflight check (macOS 10.15+); never shows UI.
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+
     #[link(name = "objc")]
     extern "C" {
         fn objc_getClass(name: *const c_char) -> *mut c_void;
@@ -265,6 +318,7 @@ mod tests {
         assert!(ac[0].ends_with("Privacy_AudioCapture"));
         assert!(ac[1].ends_with("Privacy_ScreenCapture"), "fallback to screen capture");
         assert!(privacy_settings_urls("screen_recording").unwrap()[0].ends_with("Privacy_ScreenCapture"));
+        assert!(privacy_settings_urls("accessibility").unwrap()[0].ends_with("Privacy_Accessibility"));
         for k in PRIVACY_SETTINGS_KINDS {
             for url in privacy_settings_urls(k).unwrap() {
                 assert!(url.starts_with("x-apple.systempreferences:com.apple.preference.security?Privacy_"));

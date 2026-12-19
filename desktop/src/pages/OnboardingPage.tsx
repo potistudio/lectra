@@ -9,6 +9,7 @@ import {
   LocalSettingsState,
   ModelItem,
   PermissionActionResult,
+  PrivacySettingsKind,
   SelfTestResult,
   defaultLlmFor,
 } from "../api/client";
@@ -49,7 +50,7 @@ interface OnboardingPageProps {
   onChangeTheme: (theme: "light" | "dark") => void;
   onRefreshPrecheck: () => void;
   onRequestMicPermission: () => void;
-  onOpenPrivacySettings: (kind: "microphone" | "audio_capture" | "screen_recording") => void;
+  onOpenPrivacySettings: (kind: PrivacySettingsKind) => void;
   onDownloadModel: (
     modelId: string,
     quantization?: string,
@@ -67,6 +68,44 @@ interface OnboardingPageProps {
 }
 
 type Step = 1 | 2 | 3 | 4 | 5;
+
+const ONBOARDING_RESUME_KEY = "lectra.onboardingResume.v1";
+
+export interface OnboardingResumeState {
+  step: Step;
+  reopened?: boolean;
+  profileTouched?: boolean;
+  asrQuantByModel?: Record<string, string>;
+}
+
+export function readOnboardingResumeState(): OnboardingResumeState | null {
+  try {
+    const raw = window.localStorage.getItem(ONBOARDING_RESUME_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OnboardingResumeState>;
+    const step = parsed.step;
+    if (step !== 1 && step !== 2 && step !== 3 && step !== 4 && step !== 5) return null;
+    return {
+      step,
+      reopened: Boolean(parsed.reopened),
+      profileTouched: Boolean(parsed.profileTouched),
+      asrQuantByModel:
+        parsed.asrQuantByModel && typeof parsed.asrQuantByModel === "object"
+          ? parsed.asrQuantByModel
+          : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearOnboardingResumeState(): void {
+  try {
+    window.localStorage.removeItem(ONBOARDING_RESUME_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   locale,
@@ -106,13 +145,40 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   onComplete,
   onCloseReopen,
 }) => {
-  const [step, setStep] = useState<Step>(1);
+  const savedResume = readOnboardingResumeState();
+  const [step, setStep] = useState<Step>(savedResume?.step ?? 1);
   const [showCustomModels, setShowCustomModels] = useState(false);
-  const [profileTouched, setProfileTouched] = useState(false);
-  const [asrQuantByModel, setAsrQuantByModel] = useState<Record<string, string>>({});
+  const [profileTouched, setProfileTouched] = useState(Boolean(savedResume?.profileTouched));
+  const [asrQuantByModel, setAsrQuantByModel] = useState<Record<string, string>>(
+    savedResume?.asrQuantByModel ?? {}
+  );
   const [summarySetupActive, setSummarySetupActive] = useState(false);
   const isJa = locale === "ja";
   const t = getMessages(locale);
+
+  // Persist onboarding step so if macOS restarts the app after granting Screen Recording /
+  // Accessibility permissions, the wizard resumes cleanly from the exact same step.
+  useEffect(() => {
+    try {
+      const payload: OnboardingResumeState = {
+        step,
+        reopened: Boolean(onCloseReopen),
+        profileTouched,
+        asrQuantByModel,
+      };
+      window.localStorage.setItem(ONBOARDING_RESUME_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [step, onCloseReopen, profileTouched, asrQuantByModel]);
+
+  // Re-check macOS permissions automatically when returning from System Settings.
+  useEffect(() => {
+    if (!precheck.is_macos || step !== 1) return;
+    const onFocus = () => onRefreshPrecheck();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [precheck.is_macos, step, onRefreshPrecheck]);
 
   const selectedProfile: AiProfile = settings.aiProfile;
   const installedCount = models.filter((m) => m.state === "installed").length;
@@ -305,6 +371,18 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             )}
           </div>
 
+          {precheck.is_macos && (
+            <Banner
+              type="information"
+              title={isJa ? "macOS の権限について" : "macOS Permissions"}
+              description={
+                isJa
+                  ? "権限を許可する際に macOS から「終了して再度開く」を求められても、再起動後はこの画面からそのまま再開できます。"
+                  : "If macOS asks to Quit & Reopen after granting a permission, setup will automatically resume from this step."
+              }
+            />
+          )}
+
           <div className="grid-2">
             {precheck.is_macos && (
               <>
@@ -357,8 +435,13 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                     <span className="section-label">
                       {isJa ? "システム音声・画面収録" : "System Audio & Screen Recording"}
                     </span>
-                    <StatusBadge tone="neutral" size="small">
-                      {precheck.platform_label}
+                    <StatusBadge
+                      tone={precheck.screen_recording_permission_ok ? "positive" : "notice"}
+                      size="small"
+                    >
+                      {precheck.screen_recording_permission_ok
+                        ? t.onboarding.micGranted
+                        : t.onboarding.micUnchecked}
                     </StatusBadge>
                   </div>
                   <div className="muted">
@@ -382,6 +465,38 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                       onClick={() => onOpenPrivacySettings("screen_recording")}
                     >
                       {isJa ? "画面収録の設定" : "Screen Recording Settings"}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="card-subtle stack-sm">
+                  <div className="row-between">
+                    <span className="row section-label">
+                      <SymIcon name="shield" size="sm" className="sd-icon-primary" />
+                      {isJa ? "アクセシビリティ（Zoom 自動参加）" : "Accessibility (Zoom Auto-Join)"}
+                    </span>
+                    <StatusBadge
+                      tone={precheck.accessibility_permission_ok ? "positive" : "notice"}
+                      size="small"
+                    >
+                      {precheck.accessibility_permission_ok
+                        ? t.onboarding.micGranted
+                        : t.onboarding.micUnchecked}
+                    </StatusBadge>
+                  </div>
+                  <div className="muted">
+                    {isJa
+                      ? "Zoom の参加確認画面を自動で進めるために使います。"
+                      : "Used to automatically confirm Zoom pre-join dialogs."}
+                  </div>
+                  <div className="row">
+                    <Button
+                      styleType="outlined"
+                      size="small"
+                      leftIcon={<SymIcon name="external-link" size="xs" />}
+                      onClick={() => onOpenPrivacySettings("accessibility")}
+                    >
+                      {isJa ? "アクセシビリティ設定を開く" : "Open Accessibility Settings"}
                     </Button>
                   </div>
                 </div>
