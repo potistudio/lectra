@@ -21,8 +21,20 @@ import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieCont
 type SettingsTab = "general" | "models" | "integrations" | "storage" | "about";
 
 const moonshineOptions = [
-  { value: "moonshine-tiny-ja", label: "Moonshine Tiny", bytes: 32_319_961 },
-  { value: "moonshine-small-ja", label: "Moonshine Small", bytes: 121_803_780 },
+  {
+    value: "moonshine-tiny-ja",
+    label: "Moonshine Tiny",
+    bytes: 32_319_961,
+    peakMemoryBytes: 120_000_000,
+    cerPercent: 19.7,
+  },
+  {
+    value: "moonshine-small-ja",
+    label: "Moonshine Small",
+    bytes: 121_803_780,
+    peakMemoryBytes: 320_000_000,
+    cerPercent: 17.2,
+  },
 ];
 
 interface SettingsPageProps {
@@ -133,19 +145,45 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     [t.settings.cohere2bOption, t.settings.cohereNanoOption]
   );
 
-  const liveModels = moonshineOptions.map<ModelItem>(({ value, label, bytes }) => {
-    const installed = moonshineModels.includes(value);
-    const progress = moonshineProgress[value];
-    return {
-      model_id: value, display_name: label, category: "asr", runtime: "Moonshine · CPU",
-      recommended_profile: "", is_default_recommended: false,
-      total_bytes: bytes, downloaded_bytes: Math.round(bytes * (progress ?? (installed ? 1 : 0))),
-      progress: progress ?? (installed ? 1 : 0),
-      state: progress !== undefined ? (progress >= 1 ? "verifying" : "downloading")
-        : installed ? "installed" : "not_installed",
-      selected_quantization: "", available_quantizations: [],
-    };
-  });
+  const liveModels = moonshineOptions.map<ModelItem>(
+    ({ value, label, bytes, peakMemoryBytes, cerPercent }) => {
+      const installed = moonshineModels.includes(value);
+      const progress = moonshineProgress[value];
+      return {
+        model_id: value,
+        display_name: label,
+        category: "asr",
+        runtime: "Moonshine · CPU",
+        recommended_profile: "",
+        is_default_recommended: false,
+        total_bytes: bytes,
+        downloaded_bytes: Math.round(bytes * (progress ?? (installed ? 1 : 0))),
+        progress: progress ?? (installed ? 1 : 0),
+        state:
+          progress !== undefined
+            ? progress >= 1
+              ? "verifying"
+              : "downloading"
+            : installed
+              ? "installed"
+              : "not_installed",
+        selected_quantization: "quantized",
+        available_quantizations: [
+          {
+            id: "quantized",
+            label: "標準（量子化）",
+            approx_bytes: bytes,
+            is_default: true,
+            peak_memory_bytes: peakMemoryBytes,
+            wer_percent: null,
+            cer_percent: cerPercent,
+            same_as_reference_percent: null,
+            source_note: "Moonshine AI 日本語ストリーミング評価 (CER)",
+          },
+        ],
+      };
+    }
+  );
 
   const executionTargetOptions = useMemo(
     () => [

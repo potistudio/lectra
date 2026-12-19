@@ -206,15 +206,25 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                 </div>
               )}
 
-              {/* Quantization Selector */}
-              {model.state !== "installed" &&
-                !isBusy &&
-                model.available_quantizations.length > 1 && (
+              {/* Quantization Selector or Read-Only Specs Table (e.g. Moonshine) */}
+              {!isBusy &&
+                (model.available_quantizations.length > 1
+                  ? model.state !== "installed"
+                  : model.available_quantizations.length === 1 &&
+                    model.available_quantizations.some(
+                      (q) =>
+                        q.peak_memory_bytes !== null ||
+                        q.cer_percent !== undefined ||
+                        q.wer_percent !== null ||
+                        q.benchmark_score !== undefined
+                    )) && (
                   <QuantizationSelector
                     locale={locale}
                     modelId={model.model_id}
+                    category={model.category}
                     options={model.available_quantizations}
                     value={currentQuant}
+                    readOnly={model.available_quantizations.length === 1}
                     onChange={(quantId) =>
                       setSelectedQuant((prev) => ({ ...prev, [model.model_id]: quantId }))
                     }
@@ -358,6 +368,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                     <QuantizationSelector
                       locale={locale}
                       modelId={`${model.model_id}-reinstall`}
+                      category={model.category}
                       options={model.available_quantizations}
                       value={currentQuant}
                       onChange={(quantId) =>

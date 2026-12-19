@@ -64,8 +64,14 @@ pub struct QuantizationVariant {
     pub peak_memory_bytes: Option<u64>,
     /// Overall WER (%) published for this quantization (`None` = not published).
     pub wer_percent: Option<f64>,
+    /// Overall CER (%) published for Japanese/character-based ASR (`None` = not published).
+    pub cer_percent: Option<f64>,
     /// Share of outputs identical to the fp32 reference (%) (`None` = not published).
     pub same_as_reference_percent: Option<f64>,
+    /// Published primary benchmark score for LLMs (e.g. MMLU-Pro, 0..100).
+    pub benchmark_score: Option<f64>,
+    /// Published secondary benchmark score for LLMs (e.g. GPQA Diamond, 0..100).
+    pub secondary_score: Option<f64>,
     /// Where the numbers come from (shown next to them in the UI).
     pub source_note: Option<&'static str>,
     /// Hugging Face repository (`DirectDownload` models).
@@ -120,6 +126,7 @@ pub const DEFAULT_HF_ENDPOINT: &str = "https://huggingface.co";
 /// Source note for the Cohere Transcribe GGUF numbers (DESIGN-crispasr §3.1).
 const CSTR_NOTE: &str = "配布者(cstr)による計測。第三者検証ではない";
 const CSTR_NOTE_NANO_Q4: &str = "配布者(cstr)による計測。第三者検証ではない。WER は未公表（CER 0.72%）";
+const LLM_BENCHMARK_NOTE: &str = "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)";
 
 /// Pinned single-file GGUF quantization of a Cohere Transcribe repository (run by CrispASR).
 #[allow(clippy::too_many_arguments)]
@@ -141,7 +148,10 @@ const fn gguf(
         approx_bytes: bytes,
         peak_memory_bytes: Some(peak_memory_bytes),
         wer_percent,
+        cer_percent: None,
         same_as_reference_percent,
+        benchmark_score: None,
+        secondary_score: None,
         source_note: Some(source_note),
         repo_id: Some(repo),
         primary_file: file,
@@ -151,6 +161,7 @@ const fn gguf(
 
 /// Pinned single-file GGUF of an instruction-tuned LLM, run by the built-in llama.cpp runtime.
 /// Peak memory ≈ weights + the 16K-token KV cache and compute buffers.
+#[allow(clippy::too_many_arguments)]
 const fn llm_gguf(
     id: &'static str,
     label: &'static str,
@@ -158,6 +169,8 @@ const fn llm_gguf(
     repo: &'static str,
     file: &'static str,
     sha256: &'static str,
+    benchmark_score: f64,
+    secondary_score: f64,
 ) -> QuantizationVariant {
     QuantizationVariant {
         id,
@@ -165,8 +178,11 @@ const fn llm_gguf(
         approx_bytes: bytes,
         peak_memory_bytes: Some(bytes + 1_500 * MB),
         wer_percent: None,
+        cer_percent: None,
         same_as_reference_percent: None,
-        source_note: None,
+        benchmark_score: Some(benchmark_score),
+        secondary_score: Some(secondary_score),
+        source_note: Some(LLM_BENCHMARK_NOTE),
         repo_id: Some(repo),
         primary_file: file,
         primary_sha256: Some(sha256),
@@ -227,8 +243,8 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::DirectDownload,
             default_quantization: "q4_k_m",
             quantizations: &[
-                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 5_680_522_464, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"),
-                llm_gguf("q8_0", "Q8_0 (高精度)", 9_527_502_048, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q8_0.gguf", "809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4"),
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 5_680_522_464, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", 82.5, 81.7),
+                llm_gguf("q8_0", "Q8_0 (高精度)", 9_527_502_048, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q8_0.gguf", "809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4", 82.5, 81.7),
             ],
             reference_url: Some("https://huggingface.co/Qwen/Qwen3.5-9B"),
             notes: "Standard built-in summarizer (llama.cpp). Highest Japanese score of the small open models on Nejumi Leaderboard 4 (Sep 2026). Apache 2.0. 16GB RAM / 8GB+ VRAM.",
@@ -244,8 +260,8 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::DirectDownload,
             default_quantization: "q4_k_m",
             quantizations: &[
-                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 2_740_937_888, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
-                llm_gguf("q8_0", "Q8_0 (高精度)", 4_482_403_488, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q8_0.gguf", "10cc391b403021dd11c614679d2fd92f611c3681d29e29651b717316965d61e1"),
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 2_740_937_888, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", 79.1, 76.2),
+                llm_gguf("q8_0", "Q8_0 (高精度)", 4_482_403_488, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q8_0.gguf", "10cc391b403021dd11c614679d2fd92f611c3681d29e29651b717316965d61e1", 79.1, 76.2),
             ],
             reference_url: Some("https://huggingface.co/Qwen/Qwen3.5-4B"),
             notes: "Lightweight built-in summarizer (llama.cpp) for 8GB machines. Best Japanese score among models under 5B on Nejumi Leaderboard 4 (Sep 2026). Apache 2.0.",
@@ -261,8 +277,8 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::DirectDownload,
             default_quantization: "q4_k_m",
             quantizations: &[
-                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 4_977_171_584, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_K_M.gguf", "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87"),
-                llm_gguf("q8_0", "Q8_0 (高精度)", 8_192_953_472, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q8_0.gguf", "f8854aa4480df62585a279e7ca0a881554fc18a41c59c4f62642d16a2ae47012"),
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 4_977_171_584, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_K_M.gguf", "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87", 69.4, 58.6),
+                llm_gguf("q8_0", "Q8_0 (高精度)", 8_192_953_472, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q8_0.gguf", "f8854aa4480df62585a279e7ca0a881554fc18a41c59c4f62642d16a2ae47012", 69.4, 58.6),
             ],
             reference_url: Some("https://huggingface.co/google/gemma-4-E4B-it"),
             notes: "Fastest built-in summarizer (llama.cpp); natural Japanese prose. Slightly lower Japanese benchmark score than Qwen 3.5. Apache 2.0.",
@@ -278,8 +294,8 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::DirectDownload,
             default_quantization: "q4_k_m",
             quantizations: &[
-                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 7_121_861_440, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q4_K_M.gguf", "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42"),
-                llm_gguf("q5_k_m", "Q5_K_M (高精度)", 8_413_576_000, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q5_K_M.gguf", "32c554c7d1338a23837ae39b3db482213a4a642f96df3b2619f516a2375d16cd"),
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 7_121_861_440, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q4_K_M.gguf", "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42", 77.2, 78.8),
+                llm_gguf("q5_k_m", "Q5_K_M (高精度)", 8_413_576_000, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q5_K_M.gguf", "32c554c7d1338a23837ae39b3db482213a4a642f96df3b2619f516a2375d16cd", 77.2, 78.8),
             ],
             reference_url: Some("https://huggingface.co/google/gemma-4-12b-it"),
             notes: "Higher-quality built-in summarizer (llama.cpp) for long lectures; needs a GPU with 12GB+ VRAM or 16GB+ unified memory. Apache 2.0.",
@@ -346,8 +362,17 @@ pub struct QuantizationOption {
     pub peak_memory_bytes: Option<u64>,
     /// Published overall WER in percent (`None` = not published).
     pub wer_percent: Option<f64>,
+    /// Published overall CER in percent (`None` = not published).
+    #[serde(default)]
+    pub cer_percent: Option<f64>,
     /// Published share of outputs identical to the fp32 reference, in percent.
     pub same_as_reference_percent: Option<f64>,
+    /// Published primary benchmark score for LLMs (e.g. MMLU-Pro, 0..100).
+    #[serde(default)]
+    pub benchmark_score: Option<f64>,
+    /// Published secondary benchmark score for LLMs (e.g. GPQA Diamond, 0..100).
+    #[serde(default)]
+    pub secondary_score: Option<f64>,
     /// Provenance of the numbers above (publisher-measured, not third-party verified).
     pub source_note: Option<String>,
 }
@@ -422,7 +447,10 @@ impl ModelStatus {
                     is_default: q.id == entry.default_quantization,
                     peak_memory_bytes: q.peak_memory_bytes,
                     wer_percent: q.wer_percent,
+                    cer_percent: q.cer_percent,
                     same_as_reference_percent: q.same_as_reference_percent,
+                    benchmark_score: q.benchmark_score,
+                    secondary_score: q.secondary_score,
                     source_note: q.source_note.map(Into::into),
                 })
                 .collect(),
