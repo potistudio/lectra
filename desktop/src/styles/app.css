@@ -1210,6 +1210,21 @@
     border-bottom: none;
   }
 
+  .switch-row-with-action {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sd-system-dimension-spacing-medium);
+    flex-wrap: nowrap;
+  }
+
+  .switch-row-with-action > .sd-field-flex > label {
+    width: 100%;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--spacing-sd-system-dimension-spacing-medium);
+  }
+
   .empty-state {
     text-align: center;
     padding: var(--spacing-sd-system-dimension-spacing-three-extra-large) var(--spacing-sd-system-dimension-spacing-medium);

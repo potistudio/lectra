@@ -626,27 +626,29 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             .filter(Boolean)
                             .join(" · ");
                           return (
-                            <div key={course.title} className="row-between switch-row">
-                              <Switch
-                                label={course.title}
-                                helperText={meta || undefined}
-                                checked={enabled}
-                                onCheckedChange={(details) => {
-                                  const next = details.checked
-                                    ? settings.timetableAutoJoinExcludedCourses.filter(
-                                        (name) => name !== course.title
-                                      )
-                                    : Array.from(
-                                        new Set([
-                                          ...settings.timetableAutoJoinExcludedCourses,
-                                          course.title,
-                                        ])
-                                      );
-                                  onUpdateSettings({
-                                    timetableAutoJoinExcludedCourses: next,
-                                  });
-                                }}
-                              />
+                            <div key={course.title} className="switch-row switch-row-with-action">
+                              <div className="sd-field-flex">
+                                <Switch
+                                  label={course.title}
+                                  helperText={meta || undefined}
+                                  checked={enabled}
+                                  onCheckedChange={(details) => {
+                                    const next = details.checked
+                                      ? settings.timetableAutoJoinExcludedCourses.filter(
+                                          (name) => name !== course.title
+                                        )
+                                      : Array.from(
+                                          new Set([
+                                            ...settings.timetableAutoJoinExcludedCourses,
+                                            course.title,
+                                          ])
+                                        );
+                                    onUpdateSettings({
+                                      timetableAutoJoinExcludedCourses: next,
+                                    });
+                                  }}
+                                />
+                              </div>
                               <Button
                                 type="button"
                                 styleType="ghost"
