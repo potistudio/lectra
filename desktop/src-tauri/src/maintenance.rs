@@ -217,7 +217,7 @@ pub async fn test_cloud_llm_connection(
         let start = std::time::Instant::now();
         let en = locale.as_deref() == Some("en");
         let result = (|| -> Result<(), String> {
-            if !matches!(provider.as_str(), "gemini" | "openai" | "anthropic" | "openrouter")
+            if !crate::settings::CLOUD_PROVIDERS.contains(&provider.as_str())
                 || base_url.as_deref().is_some_and(|v| !v.trim().is_empty())
             {
                 return Err((if en {

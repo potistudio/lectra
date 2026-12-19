@@ -307,7 +307,7 @@ const LLM_SUMMARY_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 /// it has no `Debug` impl so it cannot end up in a log line.
 #[derive(Clone)]
 pub struct SummaryTarget {
-    /// `local-extractive` | `llamacpp` (built-in) | `openai` | `anthropic` | `gemini` | `openrouter`.
+    /// `local-extractive` | `llamacpp` (built-in) | `openai` | `anthropic` | `gemini` | `openrouter` | `cerebras`.
     pub provider: String,
     pub model_id: Option<String>,
     /// Loopback URL of the local server (`llamacpp`).

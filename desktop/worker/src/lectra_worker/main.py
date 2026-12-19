@@ -9,7 +9,7 @@ calls or native-library output can never corrupt a response line.
 
 Summaries record the provider and model that actually ran. ``summarize`` params choose the
 summarizer: ``provider`` = ``local-extractive`` (default) | ``llamacpp`` (built-in server:
-``model_id``, loopback ``base_url``, ``api_key``) | ``openai`` / ``anthropic`` / ``gemini`` / ``openrouter`` (``model_id``,
+``model_id``, loopback ``base_url``, ``api_key``) | ``openai`` / ``anthropic`` / ``gemini`` / ``openrouter`` / ``cerebras`` (``model_id``,
 ``api_key``; refused unless ``policy.cloud_ai_allowed``). An LLM failure is reported as
 ``LLM_UNAVAILABLE``; the worker never silently substitutes another summarizer.
 

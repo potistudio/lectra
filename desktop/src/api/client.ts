@@ -277,14 +277,15 @@ export type SummaryEngine = "builtin" | "cloud" | "extractive";
 
 /** Default built-in summary LLM (GGUF run by llama.cpp). */
 export const defaultLlmFor = (light: boolean): string => (light ? "qwen3.5-4b-gguf" : "qwen3.5-9b-gguf");
-export type CloudProvider = "openai" | "anthropic" | "gemini" | "openrouter";
-export const CLOUD_PROVIDERS: CloudProvider[] = ["openai", "anthropic", "gemini", "openrouter"];
+export type CloudProvider = "openai" | "anthropic" | "gemini" | "openrouter" | "cerebras";
+export const CLOUD_PROVIDERS: CloudProvider[] = ["openai", "anthropic", "gemini", "openrouter", "cerebras"];
 /** Starting model id per provider; the user can type any model the provider offers. */
 export const DEFAULT_CLOUD_MODEL: Record<CloudProvider, string> = {
   openai: "gpt-4.1-mini",
   anthropic: "claude-sonnet-5-5",
   gemini: "gemini-2.5-flash",
   openrouter: "openai/gpt-4.1-mini",
+  cerebras: "qwen-3.8-27b",
 };
 
 export type LlmRuntimeState =

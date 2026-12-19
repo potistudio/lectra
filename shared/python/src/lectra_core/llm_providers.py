@@ -45,12 +45,13 @@ from .schema import Citation, Segment, Summary, TranscriptRevision
 # (url, headers, json body, timeout seconds) -> parsed JSON response
 Transport = Callable[[str, dict[str, str], dict, float], dict]
 
-CLOUD_PROVIDERS = ("openai", "anthropic", "gemini", "openrouter")
+CLOUD_PROVIDERS = ("openai", "anthropic", "gemini", "openrouter", "cerebras")
 
 # Characters of transcript sent in one request. Longer lectures are summarized part by part and
 # the partial notes are merged in a final request (the [S<n>] markers stay valid throughout).
 LOCAL_MAX_CHARS = 12_000
 CLOUD_MAX_CHARS = 200_000
+CEREBRAS_MAX_CHARS = 90_000
 LOCAL_TIMEOUT_S = 900.0
 CLOUD_TIMEOUT_S = 300.0
 
@@ -276,6 +277,9 @@ def _build_post_request(url: str, headers: dict[str, str], body: dict) -> urllib
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
+    # Explicit User-Agent avoids Cloudflare WAF blocks against default Python-urllib headers.
+    if not any(k.lower() == "user-agent" for k in headers):
+        req.add_header("User-Agent", "Lectra/1.0")
     for k, v in headers.items():
         req.add_header(k, v)
     return req
@@ -646,6 +650,7 @@ class CloudLLMAdapter(_ChatSummarizer):
         self.provider_name = provider
         self.model_id = model_id
         self._key = api_key
+        self.max_chars = CEREBRAS_MAX_CHARS if provider == "cerebras" else CLOUD_MAX_CHARS
         self.transport = transport
         self.stream_transport = stream_transport or (http_post_ndjson if transport is http_post_json else None)
 
@@ -707,6 +712,11 @@ class CloudLLMAdapter(_ChatSummarizer):
             headers = {"Authorization": f"Bearer {self._key}"}
             body["max_tokens"] = 32
             self.transport(url, headers, body, 20)
+        elif self.provider_name == "cerebras":
+            url = "https://api.cerebras.ai/v1/chat/completions"
+            headers = {"Authorization": f"Bearer {self._key}"}
+            body["max_completion_tokens"] = 64
+            self.transport(url, headers, body, 20)
         else:
             raise LLMProviderError("Unsupported provider")
 
@@ -714,28 +724,33 @@ class CloudLLMAdapter(_ChatSummarizer):
         clean_history = _normalize_history(history)
         messages = [{"role": "system", "content": system}, *clean_history, {"role": "user", "content": user}]
         p = self.provider_name
-        if p in ("openai", "openrouter"):
-            url = (
-                "https://api.openai.com/v1/chat/completions"
-                if p == "openai"
-                else "https://openrouter.ai/api/v1/chat/completions"
-            )
+        if p in ("openai", "openrouter", "cerebras"):
+            url = {
+                "openai": "https://api.openai.com/v1/chat/completions",
+                "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+                "cerebras": "https://api.cerebras.ai/v1/chat/completions",
+            }[p]
             headers = {"Authorization": f"Bearer {self._key}"}
             body: dict = {"model": self.model_id, "messages": messages}
-            use_low_effort = p == "openai" and _is_openai_reasoning_model(self.model_id.lower())
+            extra: dict = {}
+            if p == "openai" and _is_openai_reasoning_model(self.model_id.lower()):
+                extra = {"reasoning_effort": "low"}
+            elif p == "cerebras":
+                # Return reasoning separately in delta.reasoning / message.reasoning when supported.
+                extra = {"reasoning_format": "parsed"}
             if self.stream_transport is not None:
-                if use_low_effort:
+                if extra:
                     try:
-                        return self._stream_openai(url, headers, {**body, "reasoning_effort": "low"}, on_delta)
+                        return self._stream_openai(url, headers, {**body, **extra}, on_delta)
                     except LLMProviderError as exc:
                         msg = str(exc).lower()
                         if "http 400" in msg and "reasoning" in msg:
                             return self._stream_openai(url, headers, body, on_delta)
                         raise
                 return self._stream_openai(url, headers, body, on_delta)
-            if use_low_effort:
+            if extra:
                 try:
-                    resp = self.transport(url, headers, {**body, "reasoning_effort": "low"}, CLOUD_TIMEOUT_S)
+                    resp = self.transport(url, headers, {**body, **extra}, CLOUD_TIMEOUT_S)
                     return str(resp["choices"][0]["message"]["content"] or "")
                 except LLMProviderError as exc:
                     msg = str(exc).lower()

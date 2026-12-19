@@ -160,7 +160,7 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
 }
 
 pub const AI_PROFILES: &[&str] = &["local_standard", "local_light", "cloud_api", "recording_only", "custom"];
-pub const CLOUD_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "openrouter"];
+pub const CLOUD_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "openrouter", "cerebras"];
 pub const SUMMARY_ENGINES: &[&str] = &["builtin", "cloud", "extractive"];
 
 /// Model ids are short identifiers (catalog ids, provider model names), never secrets.

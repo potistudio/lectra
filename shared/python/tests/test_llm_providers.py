@@ -554,3 +554,46 @@ def test_anthropic_history_drops_empty_turns_and_keeps_alternation():
     assert seen[0]["messages"][0]["content"] == "q1\n\nq2"
     assert seen[0]["messages"][1]["content"] == "a2"
     assert seen[0]["messages"][2]["content"] == "current q"
+
+
+def test_cerebras_streams_parsed_reasoning_and_tests_connection():
+    seen_stream: list[tuple[str, dict]] = []
+    deltas: list[tuple[str, str]] = []
+
+    def stream_transport(url, headers, body, timeout, on_json):
+        seen_stream.append((url, body))
+        on_json({"choices": [{"delta": {"reasoning": "思考中"}}]})
+        on_json({"choices": [{"delta": {"content": "## 概要\n- 要点"}, "finish_reason": "stop"}]})
+
+    seen_probe: list[tuple[str, dict]] = []
+
+    def transport(url, headers, body, timeout):
+        seen_probe.append((url, body))
+        return {"choices": [{"message": {"content": "OK"}}]}
+
+    adapter = CloudLLMAdapter("cerebras", "qwen-3.8-27b", "csk-test", transport=transport, stream_transport=stream_transport)
+    assert adapter.max_chars == llm_providers.CEREBRAS_MAX_CHARS
+    out = adapter.chat("sys", "usr", on_delta=lambda t, c: deltas.append((t, c)))
+    assert out == "## 概要\n- 要点"
+    assert seen_stream[0][0] == "https://api.cerebras.ai/v1/chat/completions"
+    assert seen_stream[0][1]["reasoning_format"] == "parsed"
+    assert any(t == "思考中" for t, _ in deltas)
+
+    adapter.test_connection()
+    assert seen_probe[0][0] == "https://api.cerebras.ai/v1/chat/completions"
+    assert seen_probe[0][1]["max_completion_tokens"] == 64
+
+
+def test_cerebras_falls_back_when_reasoning_format_unsupported():
+    seen: list[dict] = []
+
+    def stream_transport(url, headers, body, timeout, on_json):
+        seen.append(body)
+        if len(seen) == 1:
+            raise LLMProviderError("HTTP 400: reasoning_format not supported for this model")
+        on_json({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})
+
+    adapter = CloudLLMAdapter("cerebras", "llama3.1-8b", "csk-test", stream_transport=stream_transport)
+    assert adapter.chat("sys", "usr") == "ok"
+    assert seen[0]["reasoning_format"] == "parsed"
+    assert "reasoning_format" not in seen[1]

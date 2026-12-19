@@ -22,6 +22,7 @@ const PROVIDER_LABEL: Record<CloudProvider, string> = {
   anthropic: "Anthropic API",
   gemini: "Google Gemini API",
   openrouter: "OpenRouter",
+  cerebras: "Cerebras",
 };
 
 const CLOUD_MODEL_PRESETS: Record<CloudProvider, string[]> = {
@@ -29,6 +30,7 @@ const CLOUD_MODEL_PRESETS: Record<CloudProvider, string[]> = {
   openai: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini"],
   anthropic: ["claude-sonnet-4-5", "claude-3-5-haiku-latest"],
   openrouter: ["google/gemini-2.5-flash", "openai/gpt-4.1-mini", "anthropic/claude-sonnet-4-5"],
+  cerebras: ["qwen-3.8-27b", "gpt-oss-120b", "inkling-2-small"],
 };
 
 interface SummaryEngineCardProps {

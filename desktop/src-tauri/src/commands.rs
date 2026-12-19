@@ -1476,6 +1476,7 @@ pub(crate) fn help_link_url(id: &str) -> Option<&'static str> {
         "anthropic_keys" => "https://console.anthropic.com/settings/keys",
         "gemini_keys" => "https://aistudio.google.com/apikey",
         "openrouter_keys" => "https://openrouter.ai/settings/keys",
+        "cerebras_keys" => "https://cloud.cerebras.ai/",
         _ => return None,
     })
 }
