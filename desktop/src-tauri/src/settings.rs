@@ -103,6 +103,12 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
             "timetable_auto_join_lead_minutes must be 0..=30".into(),
         ));
     }
+    if !matches!(settings.zoom_join_mic.as_str(), "mute" | "unmute") {
+        return Err(StorageError::Invalid("zoom_join_mic must be mute or unmute".into()));
+    }
+    if !matches!(settings.zoom_join_video.as_str(), "off" | "on") {
+        return Err(StorageError::Invalid("zoom_join_video must be off or on".into()));
+    }
     if let Some(url) = &settings.server_url {
         let lower = url.to_ascii_lowercase();
         if !(lower.starts_with("http://") || lower.starts_with("https://")) {
@@ -258,6 +264,9 @@ mod tests {
         assert!(s.zoom_auto_stop);
         assert!(!s.timetable_auto_join, "auto join must be off by default (Default Deny)");
         assert_eq!(s.timetable_auto_join_lead_minutes, 5);
+        assert!(s.zoom_join_auto_confirm);
+        assert_eq!(s.zoom_join_mic, "mute");
+        assert_eq!(s.zoom_join_video, "off");
         assert_eq!(s.retention_days, 365);
         assert_eq!(s.live_asr_model_id, "cohere-transcribe-2.0-nano");
     }

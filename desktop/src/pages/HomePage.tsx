@@ -83,10 +83,12 @@ export const HomePage: React.FC<HomePageProps> = ({
   const isJa = locale === "ja";
   const [title, setTitle] = useState("");
   const [courseId, setCourseId] = useState<string>("");
-  const [audioSource, setAudioSource] = useState<RecordingAudioSource>("mic");
+  const zoomCaptureSupported = zoomStatus?.audio_capture_supported ?? false;
+  const [audioSource, setAudioSource] = useState<RecordingAudioSource>(
+    zoomCaptureSupported ? "zoom" : "mic"
+  );
   const [audioSourceTouched, setAudioSourceTouched] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
-  const zoomCaptureSupported = zoomStatus?.audio_capture_supported ?? false;
   const isRecording = recordingState === "recording";
   const isPaused = recordingState === "paused";
   const isActive = isRecording || isPaused;
@@ -106,12 +108,12 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const sourceOptions = useMemo(
     () => [
-      { value: "mic", label: t.home.sourceMic },
       {
         value: "zoom",
         label: zoomCaptureSupported ? t.home.sourceZoom : t.home.sourceZoomUnsupported,
         disabled: !zoomCaptureSupported,
       },
+      { value: "mic", label: t.home.sourceMic },
     ],
     [zoomCaptureSupported, t.home.sourceMic, t.home.sourceZoom, t.home.sourceZoomUnsupported]
   );
@@ -136,12 +138,12 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
   }, [zoomStatus, zoomAutoFillTitle, timetableMatch, courses, isActive]);
 
-  // Switch to Zoom audio once a meeting is detected, unless the user picked a source themselves.
+  // Default to Zoom audio whenever the OS supports Zoom process capture, unless the user changed it.
   useEffect(() => {
-    if (!audioSourceTouched && !isActive && zoomStatus?.in_meeting && zoomCaptureSupported) {
+    if (!audioSourceTouched && !isActive && zoomCaptureSupported) {
       setAudioSource("zoom");
     }
-  }, [zoomStatus, zoomCaptureSupported, audioSourceTouched, isActive]);
+  }, [zoomCaptureSupported, audioSourceTouched, isActive]);
 
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

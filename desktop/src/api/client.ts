@@ -247,6 +247,9 @@ export interface LocalSettingsState {
   timetableAutoStart: boolean;
   timetableAutoJoin: boolean;
   timetableAutoJoinLeadMinutes: number;
+  zoomJoinAutoConfirm: boolean;
+  zoomJoinMic: "mute" | "unmute";
+  zoomJoinVideo: "off" | "on";
   zoomGraceSeconds: number;
   captureMic: boolean;
   defaultAsrModel: string;
@@ -699,6 +702,9 @@ let demoSettings: LocalSettingsState = {
   timetableAutoStart: false,
   timetableAutoJoin: false,
   timetableAutoJoinLeadMinutes: 5,
+  zoomJoinAutoConfirm: true,
+  zoomJoinMic: "mute",
+  zoomJoinVideo: "off",
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
@@ -862,6 +868,10 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     timetableAutoStart: Boolean(raw.timetable_auto_start ?? false),
     timetableAutoJoin: Boolean(raw.timetable_auto_join ?? false),
     timetableAutoJoinLeadMinutes: Number(raw.timetable_auto_join_lead_minutes ?? 5),
+    zoomJoinAutoConfirm:
+      raw.zoom_join_auto_confirm !== undefined ? Boolean(raw.zoom_join_auto_confirm) : true,
+    zoomJoinMic: raw.zoom_join_mic === "unmute" ? "unmute" : "mute",
+    zoomJoinVideo: raw.zoom_join_video === "on" ? "on" : "off",
     zoomGraceSeconds: Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000),
     captureMic: Boolean(raw.microphone_enabled ?? false),
     defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
@@ -894,6 +904,9 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     timetable_auto_start: s.timetableAutoStart,
     timetable_auto_join: s.timetableAutoJoin,
     timetable_auto_join_lead_minutes: s.timetableAutoJoinLeadMinutes,
+    zoom_join_auto_confirm: s.zoomJoinAutoConfirm,
+    zoom_join_mic: s.zoomJoinMic,
+    zoom_join_video: s.zoomJoinVideo,
     reconnect_grace_ms: s.zoomGraceSeconds * 1000,
     asr_model_id: s.defaultAsrModel,
     live_asr_model_id: s.liveAsrModel,

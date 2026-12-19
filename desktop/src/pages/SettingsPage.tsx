@@ -508,6 +508,82 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 />
               </div>
             )}
+
+            <div className="switch-row">
+              <Switch
+                label={t.timetable.autoJoinConfirmLabel}
+                helperText={
+                  zoomCaptureSupported
+                    ? t.timetable.autoJoinConfirmHint
+                    : t.timetable.autoJoinConfirmUnsupported
+                }
+                disabled={!timetableSummary?.loaded || !zoomCaptureSupported}
+                checked={settings.zoomJoinAutoConfirm}
+                onCheckedChange={(details) =>
+                  onUpdateSettings({ zoomJoinAutoConfirm: details.checked })
+                }
+              />
+            </div>
+
+            {zoomCaptureSupported && settings.zoomJoinAutoConfirm && (
+              <div className="card-subtle stack-sm">
+                <div className="row-between">
+                  <span className="section-label">{t.timetable.autoJoinMicLabel}</span>
+                  <div
+                    className="segmented-control"
+                    role="group"
+                    aria-label={t.timetable.autoJoinMicLabel}
+                  >
+                    <button
+                      type="button"
+                      className={`segmented-btn${settings.zoomJoinMic === "mute" ? " active" : ""}`}
+                      disabled={!timetableSummary?.loaded}
+                      onClick={() => onUpdateSettings({ zoomJoinMic: "mute" })}
+                      aria-pressed={settings.zoomJoinMic === "mute"}
+                    >
+                      {t.timetable.autoJoinMicMute}
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn${settings.zoomJoinMic === "unmute" ? " active" : ""}`}
+                      disabled={!timetableSummary?.loaded}
+                      onClick={() => onUpdateSettings({ zoomJoinMic: "unmute" })}
+                      aria-pressed={settings.zoomJoinMic === "unmute"}
+                    >
+                      {t.timetable.autoJoinMicUnmute}
+                    </button>
+                  </div>
+                </div>
+                <Divider color="light" />
+                <div className="row-between">
+                  <span className="section-label">{t.timetable.autoJoinVideoLabel}</span>
+                  <div
+                    className="segmented-control"
+                    role="group"
+                    aria-label={t.timetable.autoJoinVideoLabel}
+                  >
+                    <button
+                      type="button"
+                      className={`segmented-btn${settings.zoomJoinVideo === "off" ? " active" : ""}`}
+                      disabled={!timetableSummary?.loaded}
+                      onClick={() => onUpdateSettings({ zoomJoinVideo: "off" })}
+                      aria-pressed={settings.zoomJoinVideo === "off"}
+                    >
+                      {t.timetable.autoJoinVideoOff}
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn${settings.zoomJoinVideo === "on" ? " active" : ""}`}
+                      disabled={!timetableSummary?.loaded}
+                      onClick={() => onUpdateSettings({ zoomJoinVideo: "on" })}
+                      aria-pressed={settings.zoomJoinVideo === "on"}
+                    >
+                      {t.timetable.autoJoinVideoOn}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
           {showMacPermissions && (

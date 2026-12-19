@@ -1906,7 +1906,10 @@ pub async fn open_timetable_url(app: AppHandle, url: String) -> Result<(), Strin
         if !data.contains_online_url(&url) {
             return Err("時間割に登録されていない URL は開けません".to_string());
         }
-        crate::timetable::open_online_url(&url)
+        let app_settings = settings::load_app_settings(&store).map_err(err)?;
+        drop(store);
+        let prefs = crate::zoom_join::ZoomJoinPrefs::from_settings(&app_settings);
+        crate::zoom_join::join_online_class(&url, prefs)
     })
     .await
 }

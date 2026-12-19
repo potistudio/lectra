@@ -24,6 +24,7 @@ pub mod secrets;
 pub mod storage_location;
 pub mod timetable;
 pub mod zoom_auto;
+pub mod zoom_join;
 pub mod zoom_window;
 
 #[cfg(test)]

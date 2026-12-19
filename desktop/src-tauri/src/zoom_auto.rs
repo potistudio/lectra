@@ -63,7 +63,8 @@ pub fn run_loop(app: AppHandle) {
                 if let Some(m) = join_match {
                     if let Some(url) = m.online_url.as_deref() {
                         timetable_joiner.mark_attempted(&m.occurrence_key);
-                        let event = match crate::timetable::open_online_url(url) {
+                        let prefs = crate::zoom_join::ZoomJoinPrefs::from_settings(&settings);
+                        let event = match crate::zoom_join::join_online_class(url, prefs) {
                             Ok(()) => AutoEvent {
                                 kind: "joined",
                                 source: "timetable",
