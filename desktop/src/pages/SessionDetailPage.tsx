@@ -946,6 +946,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         <section key="summary" className="card stack panel-transition">
           <div className="summary-controls-grid">
             <SerendieSelect
+              size="medium"
               items={summaryTemplates}
               value={templateId}
               onChange={setTemplateId}

@@ -39,8 +39,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   onDeleteSession,
 }) => {
   const t = getMessages(locale);
+  const date = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }), [locale]);
+  const time = useMemo(() => new Intl.DateTimeFormat(locale, {
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }), [locale]);
   const [courseFilter, setCourseFilter] = useState<string>("all");
-  const [tagFilter, setTagFilter] = useState<string>("all");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
   const [query, setQuery] = useState("");
   const [showAddCourse, setShowAddCourse] = useState(false);
@@ -49,19 +52,6 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [pendingDelete, setPendingDelete] = useState<SessionMetadata | null>(null);
-
-  const allTags = useMemo(
-    () => Array.from(new Set(sessions.flatMap((s) => s.tags))).sort(),
-    [sessions]
-  );
-
-  const tagOptions = useMemo(
-    () => [
-      { value: "all", label: t.library.allTags },
-      ...allTags.map((tg) => ({ value: tg, label: `#${tg}` })),
-    ],
-    [allTags, t.library.allTags]
-  );
 
   const sortOptions = useMemo(
     () => [
@@ -74,21 +64,13 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   );
 
   const hasActiveFilters =
-    courseFilter !== "all" || tagFilter !== "all" || query.trim().length > 0;
+    courseFilter !== "all" || query.trim().length > 0;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const matched = sessions.filter((s) => {
       if (courseFilter !== "all" && s.course_id !== courseFilter) return false;
-      if (tagFilter !== "all" && !s.tags.includes(tagFilter)) return false;
-      if (
-        q &&
-        !s.title.toLowerCase().includes(q) &&
-        !s.tags.some((tg) => tg.toLowerCase().includes(q))
-      ) {
-        return false;
-      }
-      return true;
+      return !q || s.title.toLowerCase().includes(q);
     });
 
     const sorted = [...matched];
@@ -106,7 +88,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       }
     });
     return sorted;
-  }, [sessions, courseFilter, tagFilter, query, sortMode, locale]);
+  }, [sessions, courseFilter, query, sortMode, locale]);
 
   const handleAddCourse = (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,7 +109,6 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
   const resetFilters = () => {
     setCourseFilter("all");
-    setTagFilter("all");
     setQuery("");
   };
 
@@ -145,16 +126,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               leftContent={<SymIcon name="magnifying-glass" size="sm" className="sd-icon-muted" />}
             />
           </div>
-          {allTags.length > 0 && (
-            <SerendieSelect
-              className="sd-select-sm"
-              items={tagOptions}
-              value={tagFilter}
-              onChange={setTagFilter}
-              ariaLabel={t.library.allTags}
-            />
-          )}
           <SerendieSelect
+            size="medium"
             className="sd-select-sm"
             items={sortOptions}
             value={sortMode}
@@ -164,8 +137,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           <Button
             type="button"
             styleType={showAddCourse ? "filled" : "outlined"}
-            size="small"
-            leftIcon={<SymIcon name="folder-plus" size="xs" />}
+            size="medium"
+            leftIcon={<SymIcon name="folder-plus" size="sm" />}
             onClick={() => setShowAddCourse((prev) => !prev)}
           >
             {t.library.addCourseBtn}
@@ -255,6 +228,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             recordingSessionId === session.session_id &&
             (recordingState === "recording" || recordingState === "paused");
           const isRenaming = !isRecordingSession && renamingSessionId === session.session_id;
+          const start = new Date(session.started_at);
+          const end = session.ended_at ? new Date(session.ended_at) : null;
+          const sync = session.policy.server_sync_allowed;
+          const storageLabel = sync ? t.library.syncedBadge : t.library.localBadge;
           return (
             <article
               key={session.session_id}
@@ -325,17 +302,61 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
                 <div className="row" onClick={(e) => e.stopPropagation()}>
                   <span className="muted mono tabular-nums">
-                    {session.started_at.slice(0, 10)} · {formatMsShort(session.duration_ms)}
+                    {date.format(start)} {time.format(start)}
+                    {session.source !== "file" && end && (
+                      <> – {date.format(start) !== date.format(end) && date.format(end) + " "}{time.format(end)}</>
+                    )}
                   </span>
-                  <Button
-                    styleType="outlined"
+                  <span role="img" title={storageLabel} aria-label={storageLabel}>
+                    <SymIcon name={sync ? "cloud" : "hard-drive"} size="sm" />
+                  </span>
+                  {session.policy.mcp_allowed && (
+                    <StatusBadge tone="primary" size="small">
+                      {t.library.mcpBadge}
+                    </StatusBadge>
+                  )}
+                </div>
+              </div>
+
+              <div className="row">
+                {isRecordingSession ? (
+                  <StatusBadge
+                    tone={recordingState === "recording" ? "negative" : "notice"}
+                    size="small"
+                    pulse={recordingState === "recording"}
+                  >
+                    {recordingState === "recording" ? t.status.recording : t.status.paused}
+                  </StatusBadge>
+                ) : (
+                  <StatusBadge
+                    tone={session.current_revision_id ? "positive" : "neutral"}
+                    size="small"
+                  >
+                    {session.current_revision_id
+                      ? t.library.transcribedBadge
+                      : t.library.untranscribedBadge}
+                  </StatusBadge>
+                )}
+                {course && (
+                  <StatusBadge tone="primary" size="small">
+                    {course.name}
+                  </StatusBadge>
+                )}
+                <div className="row ml-auto library-actions" onClick={(e) => e.stopPropagation()}>
+                  <span className="row muted tabular-nums" title={t.library.duration}>
+                    <SymIcon name="timer" size="sm" />
+                    {formatMsShort(session.duration_ms)}
+                  </span>
+                  <IconButton
+                    shape="rectangle"
+                    styleType="ghost"
                     size="small"
                     disabled={isRecordingSession}
-                    leftIcon={<SymIcon name="download" size="xs" />}
+                    icon={<SymIcon name="download" size="xs" />}
+                    title={t.library.exportSession}
+                    aria-label={t.library.exportSession}
                     onClick={() => onExportSession(session.session_id)}
-                  >
-                    {t.library.exportSession}
-                  </Button>
+                  />
                   <IconButton
                     shape="rectangle"
                     styleType="ghost"
@@ -361,52 +382,6 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     aria-label={t.library.deleteAction}
                   />
                 </div>
-              </div>
-
-              <div className="row">
-                {course && (
-                  <StatusBadge tone="primary" size="small">
-                    {course.name}
-                  </StatusBadge>
-                )}
-                {isRecordingSession ? (
-                  <StatusBadge
-                    tone={recordingState === "recording" ? "negative" : "notice"}
-                    size="small"
-                    pulse={recordingState === "recording"}
-                  >
-                    {recordingState === "recording" ? t.status.recording : t.status.paused}
-                  </StatusBadge>
-                ) : (
-                  <StatusBadge
-                    tone={session.current_revision_id ? "positive" : "neutral"}
-                    size="small"
-                  >
-                    {session.current_revision_id
-                      ? t.library.transcribedBadge
-                      : t.library.untranscribedBadge}
-                  </StatusBadge>
-                )}
-                {session.tags.map((tg) => (
-                  <StatusBadge key={tg} tone="neutral" size="small">
-                    #{tg}
-                  </StatusBadge>
-                ))}
-                <StatusBadge
-                  tone={session.policy.server_sync_allowed ? "positive" : "neutral"}
-                  size="small"
-                  icon={session.policy.server_sync_allowed ? "radio" : "lock"}
-                  className="ml-auto"
-                >
-                  {session.policy.server_sync_allowed
-                    ? t.library.syncedBadge
-                    : t.library.localBadge}
-                </StatusBadge>
-                {session.policy.mcp_allowed && (
-                  <StatusBadge tone="primary" size="small">
-                    {t.library.mcpBadge}
-                  </StatusBadge>
-                )}
               </div>
             </article>
           );

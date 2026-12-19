@@ -339,13 +339,17 @@ export const HomePage: React.FC<HomePageProps> = ({
             />
             <div className="grid-2">
               <SerendieSelect
+                size="medium"
+                label={t.home.courseLabel}
                 items={courseOptions}
                 value={courseId}
                 disabled={isActive}
                 onChange={setCourseId}
-                ariaLabel="Course"
+                ariaLabel={t.home.courseLabel}
               />
               <SerendieSelect
+                size="medium"
+                label={t.home.audioSourceLabel}
                 items={sourceOptions}
                 value={audioSource}
                 disabled={isActive}
@@ -353,10 +357,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                   setAudioSourceTouched(true);
                   setAudioSource(val as RecordingAudioSource);
                 }}
-                ariaLabel={t.home.audioSource}
+                ariaLabel={t.home.audioSourceLabel}
               />
             </div>
-            <div className="row recorder-actions">
+            <div className={isActive ? "row recorder-actions recorder-actions-active" : "row recorder-actions recorder-actions-idle"}>
               {!isActive ? (
                 <>
                   <Button

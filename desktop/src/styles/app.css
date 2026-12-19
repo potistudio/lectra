@@ -551,6 +551,7 @@
   .content-scroll {
     flex: 1;
     overflow-y: auto;
+    scrollbar-gutter: stable both-edges;
     padding: var(--spacing-sd-system-dimension-spacing-extra-large) var(--spacing-sd-system-dimension-spacing-extra-large) var(--spacing-sd-system-dimension-spacing-three-extra-large);
   }
 
@@ -801,6 +802,10 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--spacing-sd-system-dimension-spacing-medium);
+  }
+
+  .recorder-actions-idle {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .recorder-actions > :only-child {
@@ -1334,6 +1339,7 @@
   .onboarding-body {
     flex: 1;
     overflow-y: auto;
+    scrollbar-gutter: stable both-edges;
     padding: var(--spacing-sd-system-dimension-spacing-extra-large) var(--spacing-sd-system-dimension-spacing-extra-large) var(--spacing-sd-system-dimension-spacing-four-extra-large);
   }
 
@@ -2216,7 +2222,7 @@
   .library-toolbar-row {
     display: flex;
     align-items: center;
-    gap: var(--spacing-sd-system-dimension-spacing-extra-small);
+    gap: var(--spacing-sd-system-dimension-spacing-small);
     flex-wrap: wrap;
   }
 
@@ -2447,6 +2453,7 @@
   .runtime-meta-grid,
   .recorder-active-grid,
   .recorder-actions,
+  .recorder-actions-idle,
   .library-filter-grid,
   .library-course-grid,
   .summary-controls-grid {
