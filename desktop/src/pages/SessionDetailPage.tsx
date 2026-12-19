@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Course,
   Segment,
   SessionMetadata,
   Summary,
@@ -14,7 +15,7 @@ import {
   TextArea,
   TextField,
 } from "@serendie/ui";
-import type { GenerationProgress, SessionAudio } from "../api/client";
+import type { GenerationProgress, RevisionInfo, SessionAudio } from "../api/client";
 import { GenerationProgressCard } from "../components/GenerationProgressCard";
 import { Locale, getMessages } from "../i18n";
 import { HighlightText } from "../components/HighlightText";
@@ -370,9 +371,11 @@ const TranscriptDocument = React.memo<TranscriptDocumentProps>(
 
 interface SessionDetailPageProps {
   locale: Locale;
+  courses: Course[];
   sessions: SessionMetadata[];
   session: SessionMetadata | null;
-  revisions: TranscriptRevision[];
+  revisionInfos: RevisionInfo[];
+  activeRevision: TranscriptRevision | null;
   summaries: Summary[];
   sessionAudio: SessionAudio | null;
   loading: boolean;
@@ -389,10 +392,12 @@ interface SessionDetailPageProps {
   onSelectSession: (sessionId: string) => void;
   onExport: () => void;
   onRenameSession: (title: string) => void;
+  onUpdateCourse: (courseId: string | null) => void;
   onTranscribe: () => void;
   onSaveDerivedEdit: (parentRevId: string, segmentId: string, text: string) => void;
   onRestoreRevision: (revisionId: string) => void;
   onGenerateSummary: (templateId: string, customPrompt?: string) => void;
+  onCancelSummary: () => void;
   onDeleteSummary: (summaryId: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -410,9 +415,11 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   locale,
+  courses,
   sessions,
   session,
-  revisions,
+  revisionInfos,
+  activeRevision,
   summaries,
   sessionAudio,
   loading,
@@ -428,10 +435,12 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   onSelectSession,
   onExport,
   onRenameSession,
+  onUpdateCourse,
   onTranscribe,
   onSaveDerivedEdit,
   onRestoreRevision,
   onGenerateSummary,
+  onCancelSummary,
   onDeleteSummary,
   onNotify,
 }) => {
@@ -518,26 +527,54 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
     };
   }, [sessionAudio]);
 
-  const activeRevision = useMemo(() => {
-    if (!session || revisions.length === 0) return null;
-    return (
-      revisions.find((r) => r.revision_id === session.current_revision_id) ??
-      revisions[revisions.length - 1]
-    );
-  }, [session, revisions]);
+  const courseOptions = useMemo(
+    () => [
+      { value: "", label: t.detail.unassignedCourse },
+      ...courses.map((c) => ({
+        value: c.course_id,
+        label: c.code ? `${c.code} · ${c.name}` : c.name,
+      })),
+    ],
+    [courses, t.detail.unassignedCourse]
+  );
 
   const originalRevision = useMemo(
-    () => revisions.find((r) => r.parent_revision_id === null) ?? revisions[0] ?? null,
-    [revisions]
+    () => revisionInfos.find((r) => r.parent_revision_id === null) ?? revisionInfos[0] ?? null,
+    [revisionInfos]
+  );
+
+  const revTimeFormatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }),
+    [locale]
   );
 
   const revisionOptions = useMemo(
     () =>
-      revisions.map((r, idx) => ({
-        value: r.revision_id,
-        label: `Rev #${idx + 1} · ${r.origin} (${r.created_at.slice(11, 19)})`,
-      })),
-    [revisions]
+      revisionInfos.map((r, idx) => {
+        const num = String(idx + 1);
+        const originLabel =
+          r.parent_revision_id === null || r.origin === "asr"
+            ? t.detail.revOriginOriginal
+            : r.origin === "manual"
+              ? t.detail.revOriginManual.replace("{num}", num)
+              : r.origin === "clean"
+                ? t.detail.revOriginClean.replace("{num}", num)
+                : t.detail.revOriginServer.replace("{num}", num);
+        const parsed = new Date(r.created_at);
+        const localTime = Number.isNaN(parsed.getTime()) ? "" : revTimeFormatter.format(parsed);
+        return {
+          value: r.revision_id,
+          label: localTime ? `${originLabel} (${localTime})` : originLabel,
+        };
+      }),
+    [revisionInfos, revTimeFormatter, t.detail]
   );
 
   const totalMs = audioDurationMs || Math.max(session?.duration_ms ?? 0, 1);
@@ -858,6 +895,14 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           </div>
 
           <div className="row">
+            <SerendieSelect
+              size="small"
+              className="sd-select-sm"
+              items={courseOptions}
+              value={session.course_id ?? ""}
+              onChange={(val) => onUpdateCourse(val || null)}
+              ariaLabel={t.detail.courseLabel}
+            />
             <Button
               styleType="filled"
               size="small"
@@ -991,7 +1036,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           />
         </Tabs>
 
-        {revisions.length > 1 && tab === "transcript" && (
+        {revisionInfos.length > 1 && tab === "transcript" && (
           <SerendieSelect
             className="sd-select-lg"
             items={revisionOptions}
@@ -1217,6 +1262,8 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
               isCloud={summaryIsCloud}
               providerName={summaryProvider}
               modelId={summaryModelId}
+              onCancel={onCancelSummary}
+              cancelLabel={t.detail.stopGeneration}
             />
           )}
 

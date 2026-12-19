@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ProgressIndicator } from "@serendie/ui";
+import { Button, ProgressIndicator } from "@serendie/ui";
 import { CLOUD_PROVIDERS, type GenerationProgress } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { SymIcon } from "./SerendieControls";
@@ -12,6 +12,8 @@ interface GenerationProgressCardProps {
   isCloud?: boolean;
   providerName?: string;
   modelId?: string;
+  onCancel?: () => void;
+  cancelLabel?: string;
 }
 
 const PROVIDER_DISPLAY: Record<string, string> = {
@@ -72,6 +74,8 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
   isCloud: defaultIsCloud = false,
   providerName: defaultProvider,
   modelId: defaultModelId,
+  onCancel,
+  cancelLabel,
 }) => {
   const t = getMessages(locale).generation;
   const [elapsed, setElapsed] = useState(0);
@@ -183,7 +187,20 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
           <span className="text-strong">{stageLabel}</span>
           {resolvedModelId && <span className="muted mono">{resolvedModelId}</span>}
         </span>
-        <span className="muted mono tabular-nums">{t.elapsed.replace("{s}", String(elapsed))}</span>
+        <div className="row">
+          <span className="muted mono tabular-nums">{t.elapsed.replace("{s}", String(elapsed))}</span>
+          {onCancel && (
+            <Button
+              type="button"
+              styleType="outlined"
+              size="small"
+              leftIcon={<SymIcon name="stop" size="xs" />}
+              onClick={onCancel}
+            >
+              {cancelLabel ?? (locale === "ja" ? "停止" : "Stop")}
+            </Button>
+          )}
+        </div>
       </div>
       <ProgressIndicator
         type="linear"

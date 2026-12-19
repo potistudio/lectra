@@ -293,14 +293,16 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 ? t.onboarding.envCheckTitle
                 : t.onboarding.envCheckTitleNoPermissions}
             </h3>
-            <Button
-              styleType="outlined"
-              size="small"
-              leftIcon={<SymIcon name="refresh" size="xs" />}
-              onClick={onRefreshPrecheck}
-            >
-              {isJa ? "再チェック" : "Re-check"}
-            </Button>
+            {precheck.is_macos && (
+              <Button
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name="refresh" size="xs" />}
+                onClick={onRefreshPrecheck}
+              >
+                {isJa ? "再チェック" : "Re-check"}
+              </Button>
+            )}
           </div>
 
           <div className="grid-2">

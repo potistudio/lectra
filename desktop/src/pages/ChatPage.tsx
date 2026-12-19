@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Course, formatMsShort } from "@lectra/schema";
-import { Banner, Button, Divider, IconButton, TextField } from "@serendie/ui";
+import { Banner, Button, Divider, IconButton } from "@serendie/ui";
 import {
   ChatCitation,
   ChatSessionSummary,
@@ -102,7 +102,6 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   const [historyOpen, setHistoryOpen] = useState(true);
   const [courseFilter, setCourseFilter] = useState("all");
   const [provider, setProvider] = useState<"local" | "cloud">(defaultProvider);
-  const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
@@ -248,12 +247,11 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     [t.chat.modelLocal, t.chat.modelCloud]
   );
 
-  const sendQuestion = async (rawQuestion: string) => {
+  const sendQuestion = useCallback(async (rawQuestion: string) => {
     const q = rawQuestion.trim();
     if (!q || sending) return;
 
     setSending(true);
-    setInput("");
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: "user", content: q };
     setMessages((prev) => [...prev, userMsg]);
 
@@ -285,7 +283,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         requestId,
         q,
         courseFilter === "all" ? null : courseFilter,
-        provider
+        provider,
+        sessionId,
+        locale
       );
       let note: ChatMessage["note"];
       let content = out.answer;
@@ -319,11 +319,16 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           : [out.provider, out.model_id].filter(Boolean).join(" · "),
       };
     } catch (err) {
+      const errStr = String(err);
+      const isCancelled = errStr.toLowerCase().includes("cancel");
       assistantMsg = {
         id: crypto.randomUUID(),
         role: "assistant",
         content: "",
-        note: { type: "warning", text: t.chat.failed.replace("{reason}", String(err)) },
+        note: {
+          type: isCancelled ? "information" : "warning",
+          text: isCancelled ? t.chat.cancelled : t.chat.failed.replace("{reason}", errStr),
+        },
       };
     } finally {
       pendingRequest.current = null;
@@ -339,12 +344,13 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         // Non-fatal
       }
     }
-  };
+  }, [activeChatId, courseFilter, locale, provider, refreshSessions, sending, t.chat]);
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await sendQuestion(input);
-  };
+  const handleCancelGeneration = useCallback(() => {
+    const reqId = pendingRequest.current;
+    if (!reqId) return;
+    void desktopApi.cancelChatStream(reqId);
+  }, []);
 
   return (
     <div className={`chat-workspace${historyOpen ? "" : " is-history-collapsed"}`}>
@@ -461,7 +467,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                 <div className="chat-bubble chat-bubble-assistant stack-xs">
                   <div className="row section-label">
                     <SymIcon name="sparkles" size="xs" className="sd-icon-primary" />
-                    <span>Lectra RAG</span>
+                    <span>{t.chat.assistantName}</span>
                   </div>
                   <div className="text-body">{t.chat.welcome}</div>
                 </div>
@@ -491,7 +497,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                     {m.role === "assistant" && (
                       <SymIcon name="sparkles" size="xs" className="sd-icon-primary" />
                     )}
-                    <span>{m.role === "user" ? t.chat.you : "Lectra RAG"}</span>
+                    <span>{m.role === "user" ? t.chat.you : t.chat.assistantName}</span>
                     {m.modelLabel && <span className="muted mono">{m.modelLabel}</span>}
                   </div>
                   {m.note && <Banner type={m.note.type} title={t.chat.noteTitle} description={m.note.text} />}
@@ -547,7 +553,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               <div className="chat-bubble chat-bubble-assistant stack-xs">
                 <div className="row section-label">
                   <SymIcon name="sparkles" size="xs" className="sd-icon-primary" />
-                  <span>Lectra RAG</span>
+                  <span>{t.chat.assistantName}</span>
                 </div>
                 <GenerationProgressCard
                   locale={locale}
@@ -555,6 +561,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                   isCloud={provider === "cloud"}
                   providerName={provider === "cloud" ? cloudProvider : "llamacpp"}
                   modelId={provider === "cloud" ? cloudModelId : localModelId}
+                  onCancel={handleCancelGeneration}
+                  cancelLabel={t.chat.stopGeneration}
                 />
               </div>
             )}
@@ -562,31 +570,107 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           </div>
         </div>
 
-        <div className="stack-sm">
-          <Divider color="light" />
-          <form className="row chat-input-row" onSubmit={(e) => void handleSend(e)}>
-            <div className="sd-field-flex">
-              <TextField
-                fullWidth
-                value={input}
-                disabled={sending}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder={t.chat.placeholder}
-              />
-            </div>
-            <Button
-              type="submit"
-              styleType="filled"
-              size="medium"
-              isLoading={sending}
-              disabled={!input.trim() || sending}
-              leftIcon={<SymIcon name="send" size="sm" />}
-            >
-              {sending ? t.chat.sending : t.chat.send}
-            </Button>
-          </form>
-        </div>
+        <ChatComposer
+          placeholder={t.chat.placeholder}
+          sendLabel={t.chat.send}
+          stopLabel={t.chat.stopGeneration}
+          sending={sending}
+          onSend={sendQuestion}
+          onCancel={handleCancelGeneration}
+        />
       </section>
     </div>
   );
 };
+
+interface ChatComposerProps {
+  placeholder: string;
+  sendLabel: string;
+  stopLabel: string;
+  sending: boolean;
+  onSend: (question: string) => Promise<void>;
+  onCancel: () => void;
+}
+
+/**
+ * Isolated multiline composer so typing does not re-render the chat message history.
+ * Supports Enter to send (guarding IME composition) and Shift+Enter for newlines.
+ */
+const ChatComposer: React.FC<ChatComposerProps> = React.memo(
+  ({ placeholder, sendLabel, stopLabel, sending, onSend, onCancel }) => {
+    const [draft, setDraft] = useState("");
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+    const adjustHeight = () => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    };
+
+    const submit = () => {
+      const q = draft.trim();
+      if (!q || sending) return;
+      setDraft("");
+      if (textareaRef.current) {
+        textareaRef.current.style.height = "auto";
+      }
+      void onSend(q);
+    };
+
+    return (
+      <div className="stack-sm">
+        <Divider color="light" />
+        <form
+          className="row chat-input-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <div className="sd-field-flex">
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              className="chat-composer-textarea"
+              value={draft}
+              disabled={sending}
+              placeholder={placeholder}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                adjustHeight();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+            />
+          </div>
+          {sending ? (
+            <Button
+              type="button"
+              styleType="outlined"
+              size="medium"
+              leftIcon={<SymIcon name="stop" size="sm" />}
+              onClick={onCancel}
+            >
+              {stopLabel}
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              styleType="filled"
+              size="medium"
+              disabled={!draft.trim()}
+              leftIcon={<SymIcon name="send" size="sm" />}
+            >
+              {sendLabel}
+            </Button>
+          )}
+        </form>
+      </div>
+    );
+  }
+);

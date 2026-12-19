@@ -8,6 +8,7 @@ import {
   ModelItem,
   SelfTestResult,
   TimetableSummary,
+  desktopApi,
   isTauriRuntime,
 } from "../api/client";
 import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
@@ -16,9 +17,10 @@ import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
 import { SummaryEngineCard } from "../components/SummaryEngineCard";
+import { formatDownloadBytes } from "../components/QuantizationSelector";
 import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
 
-type SettingsTab = "general" | "models" | "integrations" | "storage" | "about";
+type SettingsTab = "general" | "models" | "storage" | "about";
 
 const moonshineOptions = [
   {
@@ -206,6 +208,31 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     [t.timetable.autoJoinLeadAtStart, t.timetable.autoJoinLeadMinutesBefore]
   );
 
+  const [retentionRunning, setRetentionRunning] = useState(false);
+  const [retentionResult, setRetentionResult] = useState<string | null>(null);
+  const hasServer = settings.serverUrl.trim().length > 0;
+
+  const runRetentionNow = async () => {
+    setRetentionRunning(true);
+    setRetentionResult(null);
+    try {
+      const report = await desktopApi.runAudioRetentionCleanup();
+      if (report.sessions_cleaned > 0) {
+        setRetentionResult(
+          t.settings.retentionCleaned
+            .replace("{sessions}", String(report.sessions_cleaned))
+            .replace("{size}", formatDownloadBytes(report.bytes_freed))
+        );
+      } else {
+        setRetentionResult(t.settings.retentionNoExpired);
+      }
+    } catch (err) {
+      setRetentionResult(String(err));
+    } finally {
+      setRetentionRunning(false);
+    }
+  };
+
   return (
     <div className="stack">
       <Tabs
@@ -215,7 +242,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           if (
             details.value === "general" ||
             details.value === "models" ||
-            details.value === "integrations" ||
             details.value === "storage" ||
             details.value === "about"
           ) {
@@ -225,7 +251,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       >
         <TabItem title={isJa ? "一般・録音" : "General & Recording"} value="general" />
         <TabItem title={isJa ? "AI・モデル" : "AI & Models"} value="models" />
-        <TabItem title={isJa ? "連携" : "Integrations"} value="integrations" />
         <TabItem title={isJa ? "ストレージ" : "Storage"} value="storage" />
         <TabItem title={t.settings.about} value="about" />
       </Tabs>
@@ -656,7 +681,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <SymIcon name="cpu" size="sm" className="sd-icon-primary" />
               {t.settings.modelsTitle}
             </h2>
-            <div className="grid-3">
+            <div className={hasServer ? "grid-3" : "grid-2"}>
               <SerendieSelect
                 id="settings-default-asr-model"
                 label={t.settings.defaultAsrModelLabel}
@@ -675,17 +700,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 value={settings.liveAsrModel}
                 onChange={(val) => onUpdateSettings({ liveAsrModel: val })}
               />
-              <SerendieSelect
-                id="settings-asr-target"
-                label={t.settings.asrTargetLabel}
-                items={executionTargetOptions}
-                value={settings.asrTarget}
-                onChange={(val) =>
-                  onUpdateSettings({
-                    asrTarget: val as LocalSettingsState["asrTarget"],
-                  })
-                }
-              />
+              {hasServer && (
+                <SerendieSelect
+                  id="settings-asr-target"
+                  label={t.settings.asrTargetLabel}
+                  items={executionTargetOptions}
+                  value={settings.asrTarget}
+                  onChange={(val) =>
+                    onUpdateSettings({
+                      asrTarget: val as LocalSettingsState["asrTarget"],
+                    })
+                  }
+                />
+              )}
             </div>
           </section>
 
@@ -701,24 +728,28 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               onUpdateSettings={onUpdateSettings}
               onDownloadModel={(id) => onDownloadModel(id)}
             />
-            <Divider color="light" />
-            <div className="row-between">
-              <label htmlFor="settings-summary-target" className="section-label">
-                {t.settings.summaryTargetLabel}
-              </label>
-              <SerendieSelect
-                id="settings-summary-target"
-                className="sd-select-md"
-                items={executionTargetOptions}
-                value={settings.summaryTarget}
-                onChange={(val) =>
-                  onUpdateSettings({
-                    summaryTarget: val as LocalSettingsState["summaryTarget"],
-                  })
-                }
-                ariaLabel={t.settings.summaryTargetLabel}
-              />
-            </div>
+            {hasServer && (
+              <>
+                <Divider color="light" />
+                <div className="row-between">
+                  <label htmlFor="settings-summary-target" className="section-label">
+                    {t.settings.summaryTargetLabel}
+                  </label>
+                  <SerendieSelect
+                    id="settings-summary-target"
+                    className="sd-select-md"
+                    items={executionTargetOptions}
+                    value={settings.summaryTarget}
+                    onChange={(val) =>
+                      onUpdateSettings({
+                        summaryTarget: val as LocalSettingsState["summaryTarget"],
+                      })
+                    }
+                    ariaLabel={t.settings.summaryTargetLabel}
+                  />
+                </div>
+              </>
+            )}
           </section>
 
           <section className="card stack">
@@ -743,39 +774,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
-      {/* Tab 3: Integrations & Optional Server */}
-      {tab === "integrations" && (
-        <div key="integrations" className="grid-2 panel-transition">
-          <section className="card stack">
-            <h2 className="card-title">
-              <SymIcon name="cloud" size="sm" className="sd-icon-primary" />
-              {t.settings.googleTitle}
-            </h2>
-            <div className="row">
-              <StatusBadge tone="neutral">{isJa ? "準備中" : "Coming soon"}</StatusBadge>
-            </div>
-          </section>
-
-          <section className="card stack">
-            <h2 className="card-title">
-              <SymIcon name="server" size="sm" className="sd-icon-primary" />
-              {t.settings.serverTitle}
-            </h2>
-            <TextField
-              fullWidth
-              className="mono"
-              value={settings.serverUrl}
-              onChange={(e) => onUpdateSettings({ serverUrl: e.target.value })}
-              placeholder="https://lectra.home.lan:8765"
-            />
-            <div className="row">
-              <StatusBadge tone="neutral">{isJa ? "準備中" : "Coming soon"}</StatusBadge>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* Tab 4: Storage & Setup */}
+      {/* Tab 3: Storage & Retention */}
       {tab === "storage" && (
         <div key="storage" className="stack panel-transition">
           <StorageLocationsCard locale={locale} />
@@ -785,9 +784,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               {t.settings.privacyTitle}
             </h2>
             <div className="row-between">
-              <label htmlFor="settings-retention-select" className="section-label">
-                {t.settings.retentionLabel}
-              </label>
+              <div className="stack-xs">
+                <label htmlFor="settings-retention-select" className="section-label">
+                  {t.settings.retentionLabel}
+                </label>
+                <div className="muted">{t.settings.retentionHint}</div>
+              </div>
               <div className="row">
                 <SerendieSelect
                   id="settings-retention-select"
@@ -795,6 +797,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   items={retentionOptions}
                   value={retentionSelectValue}
                   onChange={(val) => {
+                    setRetentionResult(null);
                     if (val === "custom") {
                       setCustomRetentionMode(true);
                       return;
@@ -824,6 +827,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           if (input.value === "" || !input.validity.valid) {
                             input.value = settings.retentionDays ? String(settings.retentionDays) : "";
                           } else if (input.valueAsNumber !== settings.retentionDays) {
+                            setRetentionResult(null);
                             onUpdateSettings({ retentionDays: input.valueAsNumber });
                           }
                         }}
@@ -832,8 +836,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     <span className="muted">{t.settings.retentionDaysUnit}</span>
                   </div>
                 )}
+                {settings.retentionDays > 0 && (
+                  <Button
+                    styleType="outlined"
+                    size="small"
+                    disabled={retentionRunning}
+                    onClick={() => void runRetentionNow()}
+                  >
+                    {retentionRunning ? t.settings.retentionRunning : t.settings.retentionRunNow}
+                  </Button>
+                )}
               </div>
             </div>
+            {retentionResult && <div className="muted">{retentionResult}</div>}
           </section>
         </div>
       )}

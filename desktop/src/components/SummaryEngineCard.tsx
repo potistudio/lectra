@@ -4,6 +4,7 @@ import {
   CLOUD_PROVIDERS,
   CloudKeyStatus,
   CloudProvider,
+  CloudTestResult,
   DEFAULT_CLOUD_MODEL,
   LocalSettingsState,
   ModelItem,
@@ -21,6 +22,13 @@ const PROVIDER_LABEL: Record<CloudProvider, string> = {
   anthropic: "Anthropic API",
   gemini: "Google Gemini API",
   openrouter: "OpenRouter",
+};
+
+const CLOUD_MODEL_PRESETS: Record<CloudProvider, string[]> = {
+  gemini: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+  openai: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini"],
+  anthropic: ["claude-sonnet-4-5", "claude-3-5-haiku-latest"],
+  openrouter: ["google/gemini-2.5-flash", "openai/gpt-4.1-mini", "anthropic/claude-sonnet-4-5"],
 };
 
 interface SummaryEngineCardProps {
@@ -51,6 +59,8 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   const [keys, setKeys] = useState<CloudKeyStatus[]>([]);
   const [keyDraft, setKeyDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<CloudTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const runtime = useLlmRuntime();
@@ -86,7 +96,30 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
 
   const chooseProvider = (next: CloudProvider) => {
     setKeyDraft("");
+    setTestResult(null);
     onUpdateSettings({ cloudProvider: next, cloudModelId: DEFAULT_CLOUD_MODEL[next] });
+  };
+
+  const runConnectionTest = async () => {
+    const modelId = (settings.cloudModelId || DEFAULT_CLOUD_MODEL[provider]).trim();
+    if (!modelId) return;
+    setTesting(true);
+    setTestResult(null);
+    setError(null);
+    try {
+      const res = await desktopApi.testCloudLlmConnection(provider, modelId, null, locale);
+      setTestResult(res);
+    } catch (e) {
+      setTestResult({
+        ok: false,
+        provider,
+        model_id: modelId,
+        latency_ms: 0,
+        message: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setTesting(false);
+    }
   };
 
   const saveKey = async () => {
@@ -263,9 +296,33 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
               label={t.modelId}
               className="mono"
               value={settings.cloudModelId}
-              onChange={(e) => onUpdateSettings({ cloudModelId: e.target.value })}
+              onChange={(e) => {
+                setTestResult(null);
+                onUpdateSettings({ cloudModelId: e.target.value });
+              }}
               placeholder={DEFAULT_CLOUD_MODEL[provider]}
             />
+          </div>
+
+          <div className="row" role="group" aria-label={t.modelPresetsLabel}>
+            <span className="muted">{t.modelPresetsLabel}:</span>
+            {CLOUD_MODEL_PRESETS[provider].map((presetModel) => {
+              const active = settings.cloudModelId === presetModel;
+              return (
+                <button
+                  key={presetModel}
+                  type="button"
+                  className={`toggle-chip mono${active ? " active" : ""}`}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setTestResult(null);
+                    onUpdateSettings({ cloudModelId: presetModel });
+                  }}
+                >
+                  {presetModel}
+                </button>
+              );
+            })}
           </div>
 
           <div className="stack-xs">
@@ -300,15 +357,26 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                 {t.save}
               </Button>
               {keyConfigured && (
-                <Button
-                  type="button"
-                  styleType="outlined"
-                  size="medium"
-                  disabled={busy}
-                  onClick={() => void removeKey()}
-                >
-                  {t.remove}
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    styleType="outlined"
+                    size="medium"
+                    disabled={busy || testing}
+                    onClick={() => void runConnectionTest()}
+                  >
+                    {testing ? t.testingConnection : t.testConnection}
+                  </Button>
+                  <Button
+                    type="button"
+                    styleType="outlined"
+                    size="medium"
+                    disabled={busy || testing}
+                    onClick={() => void removeKey()}
+                  >
+                    {t.remove}
+                  </Button>
+                </>
               )}
               <Button
                 type="button"
@@ -321,6 +389,15 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
               </Button>
             </div>
             <div className="muted">{t.keyNote}</div>
+            {testResult && (
+              <div className="row">
+                <StatusBadge tone={testResult.ok ? "positive" : "negative"} size="small" tabular>
+                  {testResult.ok
+                    ? t.testSuccess.replace("{ms}", String(testResult.latency_ms))
+                    : t.testFailed.replace("{message}", testResult.message)}
+                </StatusBadge>
+              </div>
+            )}
           </div>
         </div>
       )}

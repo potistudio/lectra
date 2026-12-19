@@ -18,7 +18,7 @@ import {
   StatusBadge,
   SymIcon,
 } from "../components/SerendieControls";
-import { LiveWaveform } from "../components/LiveWaveform";
+import { RecordingElapsedClock, RecordingLiveWaveform } from "../components/RecordingMonitor";
 
 interface HomePageProps {
   locale: Locale;
@@ -28,8 +28,8 @@ interface HomePageProps {
   recordingState: RecordingState;
   recordingSessionId: string | null;
   waitingForZoom: boolean;
-  elapsedMs: number;
-  meterLevels: number[];
+  elapsedBaseMs: number;
+  recordingStartedAtMs: number | null;
   livePanel?: React.ReactNode;
   searchQuery: string;
   searchHits: SearchHit[];
@@ -58,8 +58,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   recordingState,
   recordingSessionId,
   waitingForZoom,
-  elapsedMs,
-  meterLevels,
+  elapsedBaseMs,
+  recordingStartedAtMs,
   livePanel,
   searchQuery,
   searchHits,
@@ -440,9 +440,14 @@ export const HomePage: React.FC<HomePageProps> = ({
             <div className="recorder-meter-box panel-transition">
               <div className="stack-xs recorder-elapsed-col">
                 <div className="muted">{isJa ? "録音時間" : "Elapsed"}</div>
-                <div className="metric-display mono tabular-nums">{formatMsShort(elapsedMs)}</div>
+                <RecordingElapsedClock
+                  recordingState={recordingState}
+                  elapsedBaseMs={elapsedBaseMs}
+                  startedAtMs={recordingStartedAtMs}
+                  className="metric-display mono tabular-nums"
+                />
               </div>
-              <LiveWaveform levels={meterLevels} active={isRecording} paused={isPaused} />
+              <RecordingLiveWaveform recordingState={recordingState} />
             </div>
           )}
         </div>

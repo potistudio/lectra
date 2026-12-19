@@ -7,19 +7,19 @@ import {
   SessionMetadata,
   Summary,
   TranscriptRevision,
-  formatMsShort,
 } from "@lectra/schema";
 import { Button, SerendieProvider, Toast, toaster } from "@serendie/ui";
 import {
   AsrRuntimeDetection,
   AsrRuntimeStatus,
   AsrRuntimeVariant,
-  EMPTY_METER_LEVELS,
+  DeletedSessionItem,
   LIVE_ASR_MODEL_ID,
   EnvironmentPrecheck,
   LocalSettingsState,
   ModelItem,
   PermissionActionResult,
+  RevisionInfo,
   SelfTestResult,
   SessionAudio,
   TimetableSummary,
@@ -30,11 +30,13 @@ import {
   onSummaryProgress,
   GenerationProgress,
   onZoomAutoRecord,
+  onZoomDetectionUpdated,
 } from "./api/client";
 import { Locale, getMessages } from "./i18n";
 import { BrandMark } from "./components/BrandMark";
 import { CommandPalette } from "./components/CommandPalette";
 import { LiveTranscriptPanel } from "./components/LiveTranscriptPanel";
+import { RecordingElapsedClock } from "./components/RecordingMonitor";
 import {
   DangerButton,
   DismissibleBanner,
@@ -97,8 +99,10 @@ export const App: React.FC = () => {
 
   const [courses, setCourses] = useState<Course[]>([]);
   const [sessions, setSessions] = useState<SessionMetadata[]>([]);
+  const [deletedSessions, setDeletedSessions] = useState<DeletedSessionItem[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-  const [revisions, setRevisions] = useState<TranscriptRevision[]>([]);
+  const [revisionInfos, setRevisionInfos] = useState<RevisionInfo[]>([]);
+  const [activeRevision, setActiveRevision] = useState<TranscriptRevision | null>(null);
   const [summaries, setSummaries] = useState<Summary[]>([]);
   const [sessionAudio, setSessionAudio] = useState<SessionAudio | null>(null);
   const [audioLoading, setAudioLoading] = useState(false);
@@ -114,8 +118,8 @@ export const App: React.FC = () => {
   const liveActive = recordingState === "recording" || recordingState === "paused";
   const liveTranscript = useLiveTranscript(liveActive);
   const [zoomReconnectPending, setZoomReconnectPending] = useState(false);
-  const [elapsedMs, setElapsedMs] = useState(0);
-  const [meterLevels, setMeterLevels] = useState(EMPTY_METER_LEVELS);
+  const [elapsedBaseMs, setElapsedBaseMs] = useState(0);
+  const [recordingStartedAtMs, setRecordingStartedAtMs] = useState<number | null>(null);
   const [seekMs, setSeekMs] = useState(0);
 
   const [models, setModels] = useState<ModelItem[]>([]);
@@ -153,12 +157,16 @@ export const App: React.FC = () => {
   const detailReqId = useRef(0);
   const contentScrollRef = useRef<HTMLElement | null>(null);
   const selectedSessionIdRef = useRef<string | null>(null);
+  const sessionsRef = useRef<SessionMetadata[]>([]);
   const sessionAudioId = useRef<string | null>(null);
   const audioReqId = useRef(0);
   const runtimePollTimer = useRef<number | null>(null);
   const autoSelectedOnboardingProfile = useRef(false);
   const elapsedBaseMsRef = useRef(0);
   const recordingSegmentStartRef = useRef<number | null>(null);
+  const searchTimerRef = useRef<number | null>(null);
+  const searchReqIdRef = useRef(0);
+  const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
   const t = getMessages(locale);
   const waitingForZoom =
     zoomReconnectPending && settings.zoomAutoStart && settings.zoomAutoStop && recordingState === "paused";
@@ -171,6 +179,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     selectedSessionIdRef.current = selectedSessionId;
   }, [selectedSessionId]);
+
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
 
   const showToast = useCallback((title: string, type: "success" | "error" | "info" = "success") => {
     toaster.create({
@@ -352,18 +364,28 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const refreshDeletedSessions = useCallback(async () => {
+    try {
+      setDeletedSessions(await desktopApi.listDeletedSessions());
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   const refreshCore = useCallback(async () => {
     try {
-      const [c, s, j, r, activeId, m] = await Promise.all([
+      const [c, s, j, r, activeId, m, del] = await Promise.all([
         desktopApi.listCourses(),
         desktopApi.listSessions(),
         desktopApi.listJobs(),
         desktopApi.getRecordingState(),
         desktopApi.getActiveRecordingSessionId(),
         desktopApi.listModels(),
+        desktopApi.listDeletedSessions().catch(() => [] as DeletedSessionItem[]),
       ]);
       setCourses(c);
       setSessions(s);
+      setDeletedSessions(del);
       setJobs(j);
       setRecordingState(r);
       setRecordingSessionId(r === "idle" ? null : activeId);
@@ -375,6 +397,42 @@ export const App: React.FC = () => {
       showError(err);
     }
   }, [showError]);
+
+  const refreshJobsOnly = useCallback(async () => {
+    try {
+      const nextJobs = await desktopApi.listJobs();
+      setJobs(nextJobs);
+      const nextActive = new Set(
+        nextJobs
+          .filter((j) => j.status === "queued" || j.status === "running")
+          .map((j) => j.job_id)
+      );
+      const hadFinished = [...prevActiveJobIdsRef.current].some((id) => !nextActive.has(id));
+      prevActiveJobIdsRef.current = nextActive;
+      if (hadFinished) {
+        const nextSessions = await desktopApi.listSessions();
+        setSessions(nextSessions);
+      }
+    } catch (err) {
+      showError(err);
+    }
+  }, [showError]);
+
+  // Push-based Zoom window detection from Rust (eliminates redundant 5s frontend polling).
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void onZoomDetectionUpdated((status) => {
+      setZoomStatus(status);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Automatic Zoom recordings start/stop in Rust: reflect them and tell the user what happened.
   useEffect(() => {
@@ -394,7 +452,8 @@ export const App: React.FC = () => {
       } else if (e.kind === "started") {
         elapsedBaseMsRef.current = 0;
         recordingSegmentStartRef.current = null;
-        setElapsedMs(0);
+        setElapsedBaseMs(0);
+        setRecordingStartedAtMs(null);
         if (e.session_id) setSelectedSessionId(e.session_id);
         const tpl = isTimetable ? ttMsgs.autoStarted : msgs.started;
         setNoticeMsg(tpl.replace("{title}", e.message ?? ""));
@@ -404,7 +463,8 @@ export const App: React.FC = () => {
         if (e.kind === "stopped") {
           elapsedBaseMsRef.current = 0;
           recordingSegmentStartRef.current = null;
-          setElapsedMs(0);
+          setElapsedBaseMs(0);
+          setRecordingStartedAtMs(null);
         }
         if (isTimetable && e.kind === "stopped") {
           setNoticeMsg(ttMsgs.autoStopped);
@@ -465,22 +525,26 @@ export const App: React.FC = () => {
     void desktopApi.saveSettings(next).then(setSettings).catch(() => {});
   }, [asrRuntimeDetection, settings, settingsReady]);
 
-  // Periodically check Zoom window title and timetable schedule while idle on Home
+  // Refresh timetable schedule once a minute while idle on Home (Zoom updates arrive via push event).
   useEffect(() => {
     if (!settings.onboardingCompleted || page !== "home" || recordingState !== "idle") return;
     const timer = window.setInterval(() => {
-      void refreshZoom();
       void refreshTimetable();
-    }, 5000);
+    }, 60_000);
     return () => window.clearInterval(timer);
-  }, [settings.onboardingCompleted, page, recordingState, refreshTimetable, refreshZoom]);
+  }, [settings.onboardingCompleted, page, recordingState, refreshTimetable]);
 
   const loadSessionDetail = useCallback(
-    async (sessionId: string | null, opts?: { preservePlayback?: boolean }) => {
+    async (
+      sessionId: string | null,
+      opts?: { preservePlayback?: boolean; skipAudio?: boolean; revisionId?: string }
+    ) => {
       const preservePlayback = Boolean(opts?.preservePlayback);
+      const skipAudio = Boolean(opts?.skipAudio);
       const reqId = ++detailReqId.current;
       if (!sessionId) {
-        setRevisions([]);
+        setRevisionInfos([]);
+        setActiveRevision(null);
         setSummaries([]);
         sessionAudioId.current = null;
         audioReqId.current++;
@@ -491,13 +555,16 @@ export const App: React.FC = () => {
       }
       if (!preservePlayback) {
         setDetailLoading(true);
-        setRevisions([]);
+        setRevisionInfos([]);
+        setActiveRevision(null);
         setSummaries([]);
-        sessionAudioId.current = null;
-        setSessionAudio(null);
+        if (!skipAudio) {
+          sessionAudioId.current = null;
+          setSessionAudio(null);
+        }
       }
-      // Audio is prepared independently: the transcript and summaries never wait for it.
-      if (sessionAudioId.current !== sessionId) {
+      // Audio is prepared independently only on Session Detail (never needed on Export).
+      if (!skipAudio && sessionAudioId.current !== sessionId) {
         sessionAudioId.current = sessionId;
         const audioReq = ++audioReqId.current;
         setAudioLoading(true);
@@ -512,13 +579,30 @@ export const App: React.FC = () => {
           });
       }
       try {
-        const [revs, sums] = await Promise.all([
-          desktopApi.getRevisions(sessionId),
+        // Fetch lightweight revision metadata + summaries first, then load ONLY the active revision's segments.
+        const [infos, sums] = await Promise.all([
+          desktopApi.listRevisionInfos(sessionId),
           desktopApi.listSummaries(sessionId),
         ]);
         if (detailReqId.current !== reqId) return;
-        setRevisions(revs);
+        setRevisionInfos(infos);
         setSummaries(sums);
+
+        const sessionMeta = sessionsRef.current.find((s) => s.session_id === sessionId);
+        const targetRevId =
+          opts?.revisionId ??
+          (sessionMeta?.current_revision_id &&
+          infos.some((i) => i.revision_id === sessionMeta.current_revision_id)
+            ? sessionMeta.current_revision_id
+            : infos[infos.length - 1]?.revision_id ?? null);
+
+        if (targetRevId) {
+          const rev = await desktopApi.getRevision(targetRevId);
+          if (detailReqId.current !== reqId) return;
+          setActiveRevision(rev);
+        } else {
+          setActiveRevision(null);
+        }
       } catch (err) {
         if (detailReqId.current === reqId) showError(err);
       } finally {
@@ -550,9 +634,13 @@ export const App: React.FC = () => {
     let unlisten: (() => void) | null = null;
     let disposed = false;
     void onSessionProcessingUpdated((sessionId) => {
-      void refreshCore();
+      void refreshJobsOnly();
+      void desktopApi.listSessions().then(setSessions).catch(() => {});
       if (showingSession && selectedSessionIdRef.current === sessionId) {
-        void loadSessionDetail(sessionId, { preservePlayback: true });
+        void loadSessionDetail(sessionId, {
+          preservePlayback: true,
+          skipAudio: page === "export",
+        });
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -562,60 +650,37 @@ export const App: React.FC = () => {
       disposed = true;
       unlisten?.();
     };
-  }, [loadSessionDetail, refreshCore, showingSession]);
+  }, [loadSessionDetail, page, refreshJobsOnly, showingSession]);
 
   useEffect(() => {
-    if (showingSession) void loadSessionDetail(selectedSessionId);
-  }, [selectedSessionId, loadSessionDetail, showingSession]);
+    if (showingSession) {
+      void loadSessionDetail(selectedSessionId, { skipAudio: page === "export" });
+    }
+  }, [selectedSessionId, loadSessionDetail, showingSession, page]);
 
+  // Track recording time anchor only on state transitions (clock ticks live inside RecordingElapsedClock).
   useEffect(() => {
     if (recordingState === "idle") {
       elapsedBaseMsRef.current = 0;
       recordingSegmentStartRef.current = null;
-      setElapsedMs(0);
+      setElapsedBaseMs(0);
+      setRecordingStartedAtMs(null);
       return;
     }
-    if (recordingState !== "recording") return;
-    // Measure against wall-clock Date.now() so WebView timer throttling when minimized never drifts.
-    const startedAt = Date.now();
-    recordingSegmentStartRef.current = startedAt;
-    const sync = () => {
-      setElapsedMs(elapsedBaseMsRef.current + Math.max(0, Date.now() - startedAt));
-    };
-    sync();
-    const timer = window.setInterval(sync, 250);
-    return () => {
-      window.clearInterval(timer);
-      if (recordingSegmentStartRef.current !== null) {
-        elapsedBaseMsRef.current += Math.max(0, Date.now() - recordingSegmentStartRef.current);
-        recordingSegmentStartRef.current = null;
-        setElapsedMs(elapsedBaseMsRef.current);
-      }
-    };
+    if (recordingState === "recording") {
+      const startedAt = Date.now();
+      recordingSegmentStartRef.current = startedAt;
+      setRecordingStartedAtMs(startedAt);
+      return () => {
+        if (recordingSegmentStartRef.current !== null) {
+          elapsedBaseMsRef.current += Math.max(0, Date.now() - recordingSegmentStartRef.current);
+          recordingSegmentStartRef.current = null;
+          setElapsedBaseMs(elapsedBaseMsRef.current);
+          setRecordingStartedAtMs(null);
+        }
+      };
+    }
   }, [recordingState]);
-
-  useEffect(() => {
-    if (page !== "home" || recordingState !== "recording") return;
-    let cancelled = false;
-    let timer: number;
-    const poll = async () => {
-      const startedAt = performance.now();
-      try {
-        const levels = await desktopApi.getAudioLevels();
-        if (cancelled) return;
-        setMeterLevels(levels);
-        const waitMs = Math.max(0, 80 - (performance.now() - startedAt));
-        timer = window.setTimeout(poll, waitMs);
-      } catch (err) {
-        if (!cancelled) showError(err);
-      }
-    };
-    void poll();
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [page, recordingState, showError]);
 
   const persistSettings = async (patch: Partial<LocalSettingsState>) => {
     const next = { ...settings, ...patch };
@@ -648,18 +713,36 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSearch = async (q: string) => {
+  const handleSearch = (q: string) => {
     setSearchQuery(q);
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    const reqId = ++searchReqIdRef.current;
     if (!q.trim()) {
       setSearchHits([]);
       return;
     }
-    try {
-      setSearchHits(await desktopApi.searchFulltext(q));
-    } catch (err) {
-      showError(err);
-    }
+    searchTimerRef.current = window.setTimeout(() => {
+      void desktopApi
+        .searchFulltext(q)
+        .then((hits) => {
+          if (searchReqIdRef.current === reqId) setSearchHits(hits);
+        })
+        .catch((err) => {
+          if (searchReqIdRef.current === reqId) showError(err);
+        });
+    }, 180);
   };
+
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current !== null) {
+        window.clearTimeout(searchTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleOpenSession = (sessionId: string, jumpMs = 0) => {
     if (liveActive && recordingSessionId === sessionId) {
@@ -676,16 +759,25 @@ export const App: React.FC = () => {
     setPage("export");
   };
 
-  const handleRenameSession = async (sessionId: string, title: string) => {
-    const trimmed = title.trim();
-    if (!trimmed) return;
+  const handleUpdateSessionMetadata = async (
+    sessionId: string,
+    patch: { title?: string; courseId?: string | null }
+  ) => {
+    if (patch.title !== undefined && !patch.title.trim()) return;
     setErrorMsg(null);
     try {
-      const updated = await desktopApi.renameSession(sessionId, trimmed);
+      const updated = await desktopApi.updateSessionMetadata(sessionId, patch);
       setSessions((prev) => prev.map((s) => (s.session_id === sessionId ? updated : s)));
+      if (patch.courseId !== undefined && patch.title === undefined) {
+        showToast(t.detail.courseUpdated);
+      }
     } catch (err) {
       showError(err);
     }
+  };
+
+  const handleRenameSession = async (sessionId: string, title: string) => {
+    await handleUpdateSessionMetadata(sessionId, { title });
   };
 
   const handleDownloadModel = (
@@ -807,17 +899,23 @@ export const App: React.FC = () => {
 
   const handleStopRecording = useCallback(async () => {
     try {
-      await desktopApi.stopRecording(elapsedMs);
+      const totalElapsed =
+        elapsedBaseMsRef.current +
+        (recordingSegmentStartRef.current !== null
+          ? Math.max(0, Date.now() - recordingSegmentStartRef.current)
+          : 0);
+      await desktopApi.stopRecording(totalElapsed);
       setZoomReconnectPending(false);
       elapsedBaseMsRef.current = 0;
       recordingSegmentStartRef.current = null;
-      setElapsedMs(0);
+      setElapsedBaseMs(0);
+      setRecordingStartedAtMs(null);
       await refreshCore();
       showToast(t.home.recordingSaved, "success");
     } catch (err) {
       showError(err);
     }
-  }, [elapsedMs, refreshCore, showError, showToast, t.home.recordingSaved]);
+  }, [refreshCore, showError, showToast, t.home.recordingSaved]);
 
   // 1. Minimal boot splash
   if (!settingsReady) {
@@ -840,24 +938,6 @@ export const App: React.FC = () => {
         <div className="onboarding-shell">
           <header className="onboarding-header">
             <div className="topbar-title">{t.onboarding.title}</div>
-            <div className="row">
-              <Button
-                styleType="outlined"
-                size="small"
-                leftIcon={<SymIcon name="globe" size="xs" />}
-                onClick={() => void persistSettings({ language: locale === "ja" ? "en" : "ja" })}
-              >
-                {locale === "ja" ? "EN" : "日本語"}
-              </Button>
-              <Button
-                styleType="outlined"
-                size="small"
-                leftIcon={<SymIcon name={theme === "light" ? "moon" : "sun"} size="xs" />}
-                onClick={() => void persistSettings({ theme: theme === "light" ? "dark" : "light" })}
-              >
-                {theme === "light" ? t.common.themeDark : t.common.themeLight}
-              </Button>
-            </div>
           </header>
 
           <main className="onboarding-body">
@@ -949,10 +1029,6 @@ export const App: React.FC = () => {
   const recordingSession = recordingSessionId
     ? sessions.find((s) => s.session_id === recordingSessionId) ?? null
     : null;
-  const activeRevision =
-    revisions.find((r) => r.revision_id === selectedSession?.current_revision_id) ??
-    revisions[revisions.length - 1] ??
-    null;
 
   const navItems: { id: PageId; label: string; icon: SymbolName; badge?: number }[] = [
     { id: "home", label: t.nav.home, icon: "home" },
@@ -1043,9 +1119,12 @@ export const App: React.FC = () => {
                       ? t.status.recording
                       : t.status.paused}
                 </StatusBadge>
-                <span className="mini-recorder-time mono tabular-nums">
-                  {formatMsShort(elapsedMs)}
-                </span>
+                <RecordingElapsedClock
+                  recordingState={recordingState}
+                  elapsedBaseMs={elapsedBaseMs}
+                  startedAtMs={recordingStartedAtMs}
+                  className="mini-recorder-time mono tabular-nums"
+                />
                 {(recordingSession ?? selectedSession) && (
                   <span className="muted mini-recorder-title">
                     {(recordingSession ?? selectedSession)!.title}
@@ -1129,8 +1208,8 @@ export const App: React.FC = () => {
               recordingState={recordingState}
               recordingSessionId={recordingSessionId}
               waitingForZoom={waitingForZoom}
-              elapsedMs={elapsedMs}
-              meterLevels={recordingState === "idle" ? EMPTY_METER_LEVELS : meterLevels}
+              elapsedBaseMs={elapsedBaseMs}
+              recordingStartedAtMs={recordingStartedAtMs}
               livePanel={liveActive && (
                 <LiveTranscriptPanel
                   key={liveTranscript.snapshot?.session_id ?? "pending"}
@@ -1150,15 +1229,15 @@ export const App: React.FC = () => {
               zoomAutoFillTitle={settings.zoomAutoFillTitle}
               timetableMatch={timetableSummary?.current_match ?? null}
               onRefreshZoom={() => void refreshZoom()}
-              onSearchChange={(q) => void handleSearch(q)}
+              onSearchChange={(q) => handleSearch(q)}
               onStartRecording={async (title, courseId, audioSource) => {
                 setErrorMsg(null);
                 try {
                   elapsedBaseMsRef.current = 0;
                   recordingSegmentStartRef.current = null;
-                  setElapsedMs(0);
+                  setElapsedBaseMs(0);
+                  setRecordingStartedAtMs(null);
                   const created = await desktopApi.startManualRecording(title, courseId, audioSource);
-                  setMeterLevels(EMPTY_METER_LEVELS);
                   setSelectedSessionId(created.session_id);
                   await refreshCore();
                 } catch (err) {
@@ -1210,11 +1289,12 @@ export const App: React.FC = () => {
               locale={locale}
               courses={courses}
               sessions={sessions}
+              deletedSessions={deletedSessions}
               recordingState={recordingState}
               recordingSessionId={recordingSessionId}
               onOpenSession={(id) => handleOpenSession(id)}
               onExportSession={(id) => handleOpenExport(id, "library")}
-              onRenameSession={(id, title) => void handleRenameSession(id, title)}
+              onUpdateSessionMetadata={(id, patch) => void handleUpdateSessionMetadata(id, patch)}
               onCreateCourse={async (name, code) => {
                 try {
                   await desktopApi.createCourse(name, code);
@@ -1224,8 +1304,29 @@ export const App: React.FC = () => {
                   showError(err);
                 }
               }}
+              onUpdateCourse={async (courseId, name) => {
+                try {
+                  await desktopApi.updateCourse(courseId, name);
+                  await refreshCore();
+                  showToast(t.library.courseRenamed.replace("{name}", name));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onDeleteCourse={async (courseId) => {
+                try {
+                  await desktopApi.deleteCourse(courseId);
+                  await refreshCore();
+                  showToast(t.library.courseDeleted);
+                } catch (err) {
+                  showError(err);
+                }
+              }}
               onDeleteSession={async (id, mode) => {
                 try {
+                  const target =
+                    sessions.find((s) => s.session_id === id) ??
+                    deletedSessions.find((s) => s.session_id === id);
                   const report = await desktopApi.deleteSession(id, mode);
                   await refreshCore();
                   if (report.residual_copies.length > 0) {
@@ -1233,7 +1334,31 @@ export const App: React.FC = () => {
                       `${report.notice}（同期先に残存: ${report.residual_copies.join(", ")}）`
                     );
                   } else {
-                    showToast(report.notice);
+                    const tpl =
+                      mode === "hard"
+                        ? t.library.deletedPermanentNotice
+                        : t.library.movedToTrashNotice;
+                    showToast(tpl.replace("{title}", target?.title ?? ""));
+                  }
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onRestoreSession={async (id) => {
+                try {
+                  const restored = await desktopApi.restoreSession(id);
+                  await refreshCore();
+                  showToast(t.library.restoredNotice.replace("{title}", restored.title));
+                } catch (err) {
+                  showError(err);
+                }
+              }}
+              onEmptyTrash={async () => {
+                try {
+                  const count = await desktopApi.emptyTrash();
+                  await refreshDeletedSessions();
+                  if (count > 0) {
+                    showToast(t.library.emptyTrashNotice.replace("{count}", String(count)));
                   }
                 } catch (err) {
                   showError(err);
@@ -1245,9 +1370,11 @@ export const App: React.FC = () => {
           {page === "detail" && (
             <SessionDetailPage
               locale={locale}
+              courses={courses}
               sessions={sessions}
               session={selectedSession}
-              revisions={revisions}
+              revisionInfos={revisionInfos}
+              activeRevision={activeRevision}
               summaries={summaries}
               sessionAudio={sessionAudio}
               audioLoading={audioLoading}
@@ -1271,6 +1398,10 @@ export const App: React.FC = () => {
               onRenameSession={async (title) => {
                 if (!selectedSession) return;
                 await handleRenameSession(selectedSession.session_id, title);
+              }}
+              onUpdateCourse={async (courseId) => {
+                if (!selectedSession) return;
+                await handleUpdateSessionMetadata(selectedSession.session_id, { courseId });
               }}
               onTranscribe={async () => {
                 if (!selectedSession) return;
@@ -1297,9 +1428,17 @@ export const App: React.FC = () => {
               onSaveDerivedEdit={async (parentRevId, segId, text) => {
                 if (!selectedSession) return;
                 try {
-                  await desktopApi.saveDerivedEdit(selectedSession.session_id, parentRevId, segId, text);
+                  const created = await desktopApi.saveDerivedEdit(
+                    selectedSession.session_id,
+                    parentRevId,
+                    segId,
+                    text
+                  );
                   await refreshCore();
-                  await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
+                  await loadSessionDetail(selectedSession.session_id, {
+                    preservePlayback: true,
+                    revisionId: created.revision_id,
+                  });
                   showToast(t.detail.revisionSaved);
                 } catch (err) {
                   showError(err);
@@ -1310,7 +1449,10 @@ export const App: React.FC = () => {
                 try {
                   await desktopApi.restoreRevision(selectedSession.session_id, revId);
                   await refreshCore();
-                  await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
+                  await loadSessionDetail(selectedSession.session_id, {
+                    preservePlayback: true,
+                    revisionId: revId,
+                  });
                   showToast(t.detail.revisionRestored);
                 } catch (err) {
                   showError(err);
@@ -1325,6 +1467,10 @@ export const App: React.FC = () => {
                 } catch (err) {
                   showError(err);
                 }
+              }}
+              onCancelSummary={() => {
+                if (!selectedSession) return;
+                void desktopApi.cancelSessionSummary(selectedSession.session_id);
               }}
               onGenerateSummary={async (templateId, customPrompt) => {
                 if (!selectedSession) return;
@@ -1342,7 +1488,11 @@ export const App: React.FC = () => {
                     setNoticeMsg(t.detail.summaryFallback.replace("{reason}", out.fallbackReason));
                   }
                 } catch (err) {
-                  showError(err);
+                  if (String(err).toLowerCase().includes("cancel")) {
+                    showToast(t.detail.summaryCancelled, "info");
+                  } else {
+                    showError(err);
+                  }
                 } finally {
                   setGeneratingSummary(false);
                 }
@@ -1383,11 +1533,21 @@ export const App: React.FC = () => {
               locale={locale}
               jobs={jobs}
               sessions={sessions}
-              onRefresh={() => void refreshCore()}
+              onRefreshJobs={() => void refreshJobsOnly()}
+              onRetryJob={async (jobId) => {
+                try {
+                  await desktopApi.retryJob(jobId);
+                  await refreshJobsOnly();
+                  void desktopApi.listSessions().then(setSessions).catch(() => {});
+                  showToast(t.jobs.retryStarted);
+                } catch (err) {
+                  showError(err);
+                }
+              }}
               onDeleteJob={async (jobId) => {
                 try {
                   await desktopApi.deleteJob(jobId);
-                  await refreshCore();
+                  await refreshJobsOnly();
                 } catch (err) {
                   showError(err);
                 }
@@ -1395,7 +1555,7 @@ export const App: React.FC = () => {
               onClearFinishedJobs={async () => {
                 try {
                   const removed = await desktopApi.clearFinishedJobs();
-                  await refreshCore();
+                  await refreshJobsOnly();
                   if (removed > 0) {
                     showToast(t.jobs.clearedToast.replace("{count}", String(removed)));
                   }

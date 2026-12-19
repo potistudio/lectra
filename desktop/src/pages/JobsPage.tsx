@@ -10,7 +10,8 @@ interface JobsPageProps {
   locale: Locale;
   jobs: Job[];
   sessions: SessionMetadata[];
-  onRefresh: () => void;
+  onRefreshJobs: () => void;
+  onRetryJob: (jobId: string) => Promise<void> | void;
   onDeleteJob: (jobId: string) => void;
   onClearFinishedJobs: () => void;
   onOpenSession: (sessionId: string) => void;
@@ -20,13 +21,15 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   locale,
   jobs,
   sessions,
-  onRefresh,
+  onRefreshJobs,
+  onRetryJob,
   onDeleteJob,
   onClearFinishedJobs,
   onOpenSession,
 }) => {
   const t = getMessages(locale);
   const [filter, setFilter] = useState<JobFilter>("all");
+  const [retryingId, setRetryingId] = useState<string | null>(null);
 
   // Treat any job carrying an error (including legacy fallback-errored rows) as failed.
   const effectiveStatus = (job: Job): Job["status"] =>
@@ -49,14 +52,14 @@ export const JobsPage: React.FC<JobsPageProps> = ({
     [jobs]
   );
 
-  // Auto-refresh while any job is queued or running
+  // Poll jobs list only (not all 6 core IPCs) while any job is queued or running.
   useEffect(() => {
     if (counts.active === 0) return;
     const timer = window.setInterval(() => {
-      onRefresh();
+      onRefreshJobs();
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [counts.active, onRefresh]);
+  }, [counts.active, onRefreshJobs]);
 
   const filtered = useMemo(() => {
     switch (filter) {
@@ -82,6 +85,15 @@ export const JobsPage: React.FC<JobsPageProps> = ({
     { id: "failed", label: t.jobs.filterFailed, count: counts.failed },
   ];
 
+  const handleRetry = async (jobId: string) => {
+    setRetryingId(jobId);
+    try {
+      await onRetryJob(jobId);
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
   return (
     <section className="card stack">
       <div className="card-header card-header-tight">
@@ -104,7 +116,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
             styleType="outlined"
             size="small"
             leftIcon={<SymIcon name="refresh" size="xs" />}
-            onClick={onRefresh}
+            onClick={onRefreshJobs}
           >
             {t.jobs.refresh}
           </Button>
@@ -134,6 +146,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
         <div className="stack-xs">
           {filtered.map((job) => {
             const status = effectiveStatus(job);
+            const isActive = status === "queued" || status === "running";
             const pct = Math.min(100, Math.max(0, Math.round((job.progress ?? 0) * 100)));
             const tone =
               status === "succeeded"
@@ -142,6 +155,8 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                   ? "negative"
                   : "notice";
             const targetSession = sessions.find((s) => s.session_id === job.session_id);
+            const canRetry =
+              job.status === "failed" && (job.kind === "asr" || job.kind === "summarize");
             return (
               <article key={job.job_id} className="card-subtle stack-xs">
                 <div className="row-between">
@@ -150,14 +165,20 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                     <StatusBadge tone={tone} size="small">
                       {t.jobs.statuses[status] ?? status}
                     </StatusBadge>
-                    {job.execution_target && job.execution_target !== "local" && (
-                      <StatusBadge tone="neutral" size="small">
-                        {t.jobs.onServer}
-                      </StatusBadge>
-                    )}
+                    {isActive && <span className="muted mono tabular-nums">{pct}%</span>}
                   </div>
                   <div className="row">
-                    <span className="muted mono tabular-nums">{pct}%</span>
+                    {canRetry && (
+                      <Button
+                        styleType="outlined"
+                        size="small"
+                        leftIcon={<SymIcon name="refresh" size="xs" />}
+                        disabled={retryingId === job.job_id}
+                        onClick={() => void handleRetry(job.job_id)}
+                      >
+                        {retryingId === job.job_id ? t.jobs.retrying : t.jobs.retry}
+                      </Button>
+                    )}
                     {targetSession && (
                       <Button
                         styleType="ghost"
@@ -181,13 +202,15 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                   </div>
                 </div>
 
-                <ProgressIndicator
-                  type="linear"
-                  size="small"
-                  value={pct}
-                  max={100}
-                  className="sd-progress-full"
-                />
+                {isActive && (
+                  <ProgressIndicator
+                    type="linear"
+                    size="small"
+                    value={pct}
+                    max={100}
+                    className="sd-progress-full"
+                  />
+                )}
 
                 {targetSession && <div className="muted">{targetSession.title}</div>}
                 {job.error && (

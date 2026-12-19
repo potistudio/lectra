@@ -63,6 +63,13 @@ export async function onZoomAutoRecord(cb: (e: ZoomAutoRecordEvent) => void): Pr
   return listen<ZoomAutoRecordEvent>("zoom-auto-record", (ev) => cb(ev.payload));
 }
 
+/** Subscribe to Zoom meeting detection updates pushed from the Rust monitor thread. */
+export async function onZoomDetectionUpdated(cb: (d: ZoomWindowStatus) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<ZoomWindowStatus>("zoom-detection-updated", (ev) => cb(ev.payload));
+}
+
 export async function onSessionProcessingUpdated(cb: (sessionId: string) => void): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
@@ -520,6 +527,53 @@ export interface DeletionNotice {
   notice: string;
 }
 
+export type DeletedSessionItem = SessionMetadata & {
+  deleted_at: string;
+};
+
+export interface RevisionInfo {
+  revision_id: string;
+  session_id: string;
+  parent_revision_id: string | null;
+  created_at: string;
+  origin: "asr" | "manual" | "clean" | "server_asr" | string;
+  model_id: string | null;
+  language?: string | null;
+  segment_count?: number;
+}
+
+export interface ExportPreviewChunk {
+  format: ExportOptions["format"];
+  content: string;
+  warnings: string[];
+  suggestedFilename: string;
+  offsetLines: number;
+  returnedLines: number;
+  totalLines: number;
+  totalBytes: number;
+  hasMore: boolean;
+}
+
+export type WriteExportResult =
+  | { status: "written"; path: string; bytes: number }
+  | { status: "exists"; destPath: string }
+  | { status: "cancelled" };
+
+export interface RetentionCleanupReport {
+  retention_days: number;
+  sessions_cleaned: number;
+  files_removed: number;
+  bytes_freed: number;
+}
+
+export interface CloudTestResult {
+  ok: boolean;
+  provider: string;
+  model_id: string;
+  latency_ms: number;
+  message: string;
+}
+
 export interface TranscribeResult {
   job: Job;
   revision: TranscriptRevision | null;
@@ -603,6 +657,8 @@ let demoCourses: Course[] = [
     updated_at: "2026-12-07T00:00:00Z",
   },
 ];
+
+let demoDeletedSessions: DeletedSessionItem[] = [];
 
 let demoSessions: SessionMetadata[] = [
   {
@@ -1056,6 +1112,31 @@ export const desktopApi = {
     return course;
   },
 
+  async updateCourse(courseId: string, name: string): Promise<Course> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<Course>("update_course", { courseId, name });
+    }
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error("Course name is required");
+    const found = demoCourses.find((c) => c.course_id === courseId);
+    if (!found) throw new Error("Course not found");
+    const updated: Course = { ...found, name: trimmed, updated_at: new Date().toISOString() };
+    demoCourses = demoCourses.map((c) => (c.course_id === courseId ? updated : c));
+    return updated;
+  },
+
+  async deleteCourse(courseId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<boolean>("delete_course", { courseId });
+    }
+    const before = demoCourses.length;
+    demoCourses = demoCourses.filter((c) => c.course_id !== courseId);
+    demoSessions = demoSessions.map((s) =>
+      s.course_id === courseId ? { ...s, course_id: null, version: s.version + 1 } : s
+    );
+    return demoCourses.length < before;
+  },
+
   async listSessions(): Promise<SessionMetadata[]> {
     if (isTauriRuntime()) {
       return tauriInvoke<SessionMetadata[]>("list_sessions");
@@ -1063,17 +1144,32 @@ export const desktopApi = {
     return [...demoSessions];
   },
 
-  async renameSession(sessionId: string, title: string): Promise<SessionMetadata> {
+  async updateSessionMetadata(
+    sessionId: string,
+    patch: { title?: string; courseId?: string | null }
+  ): Promise<SessionMetadata> {
     if (isTauriRuntime()) {
-      return tauriInvoke<SessionMetadata>("update_session_metadata", { sessionId, patch: { title } });
+      const rustPatch: Record<string, unknown> = {};
+      if (patch.title !== undefined) rustPatch.title = patch.title;
+      if (patch.courseId === null) {
+        rustPatch.clear_course_id = true;
+      } else if (patch.courseId !== undefined) {
+        rustPatch.course_id = patch.courseId;
+      }
+      return tauriInvoke<SessionMetadata>("update_session_metadata", { sessionId, patch: rustPatch });
     }
-    const trimmed = title.trim();
-    if (!trimmed || [...trimmed].length > 512) throw new Error("Title must be 1–512 characters");
     const session = demoSessions.find((item) => item.session_id === sessionId);
     if (!session) throw new Error("Session not found");
-    const updated = { ...session, title: trimmed, version: session.version + 1 };
+    const nextTitle = patch.title !== undefined ? patch.title.trim() : session.title;
+    if (!nextTitle || [...nextTitle].length > 512) throw new Error("Title must be 1–512 characters");
+    const nextCourseId = patch.courseId !== undefined ? patch.courseId : session.course_id;
+    const updated = { ...session, title: nextTitle, course_id: nextCourseId, version: session.version + 1 };
     demoSessions = demoSessions.map((item) => (item.session_id === sessionId ? updated : item));
     return updated;
+  },
+
+  async renameSession(sessionId: string, title: string): Promise<SessionMetadata> {
+    return desktopApi.updateSessionMetadata(sessionId, { title });
   },
 
   async deleteSession(sessionId: string, mode: "soft" | "hard"): Promise<DeletionNotice> {
@@ -1088,12 +1184,76 @@ export const desktopApi = {
         notice: (report.residual_notices as string[]).join(" "),
       };
     }
+    const target = demoSessions.find((s) => s.session_id === sessionId);
     demoSessions = demoSessions.filter((s) => s.session_id !== sessionId);
+    if (mode === "soft" && target) {
+      demoDeletedSessions = [{ ...target, deleted_at: new Date().toISOString() }, ...demoDeletedSessions];
+    } else {
+      demoDeletedSessions = demoDeletedSessions.filter((s) => s.session_id !== sessionId);
+    }
     return {
       session_id: sessionId,
       mode,
       residual_copies: [],
-      notice: "ローカルセッションを削除しました（ブラウザデモ）。",
+      notice: mode === "hard" ? "完全に削除しました。" : "ゴミ箱に移動しました。",
+    };
+  },
+
+  async listDeletedSessions(): Promise<DeletedSessionItem[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<DeletedSessionItem[]>("list_deleted_sessions");
+    }
+    return [...demoDeletedSessions];
+  },
+
+  async restoreSession(sessionId: string): Promise<SessionMetadata> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<SessionMetadata>("restore_session", { sessionId });
+    }
+    const found = demoDeletedSessions.find((s) => s.session_id === sessionId);
+    if (!found) throw new Error("Deleted session not found");
+    const { deleted_at: _deletedAt, ...rest } = found;
+    demoDeletedSessions = demoDeletedSessions.filter((s) => s.session_id !== sessionId);
+    demoSessions = [rest, ...demoSessions];
+    return rest;
+  },
+
+  async emptyTrash(): Promise<number> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<number>("empty_trash");
+    }
+    const count = demoDeletedSessions.length;
+    demoDeletedSessions = [];
+    return count;
+  },
+
+  async runAudioRetentionCleanup(): Promise<RetentionCleanupReport> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<RetentionCleanupReport>("run_audio_retention_cleanup");
+    }
+    return { retention_days: 0, sessions_cleaned: 0, files_removed: 0, bytes_freed: 0 };
+  },
+
+  async testCloudLlmConnection(
+    provider: string,
+    modelId: string,
+    baseUrl: string | null,
+    locale: string
+  ): Promise<CloudTestResult> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<CloudTestResult>("test_cloud_llm_connection", {
+        provider,
+        modelId,
+        baseUrl: baseUrl?.trim() || null,
+        locale,
+      });
+    }
+    return {
+      ok: true,
+      provider,
+      model_id: modelId,
+      latency_ms: 42,
+      message: locale === "en" ? "Demo connection OK" : "接続テスト成功（デモ）",
     };
   },
 
@@ -1349,6 +1509,32 @@ export const desktopApi = {
     throw new Error("実文字起こしはデスクトップアプリで実行してください。");
   },
 
+  async listRevisionInfos(sessionId: string): Promise<RevisionInfo[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<RevisionInfo[]>("list_revisions", { sessionId });
+    }
+    return (demoRevisions[sessionId] ?? []).map((r) => ({
+      revision_id: r.revision_id,
+      session_id: r.session_id,
+      parent_revision_id: r.parent_revision_id,
+      created_at: r.created_at,
+      origin: r.origin,
+      model_id: r.model_id,
+      segment_count: r.segments.length,
+    }));
+  },
+
+  async getRevision(revisionId: string): Promise<TranscriptRevision> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<TranscriptRevision>("get_transcript_revision", { revisionId });
+    }
+    for (const list of Object.values(demoRevisions)) {
+      const found = list.find((r) => r.revision_id === revisionId);
+      if (found) return found;
+    }
+    throw new Error("Revision not found");
+  },
+
   async getRevisions(sessionId: string): Promise<TranscriptRevision[]> {
     if (isTauriRuntime()) {
       const infos = await tauriInvoke<{ revision_id: string }[]>("list_revisions", { sessionId });
@@ -1500,14 +1686,37 @@ export const desktopApi = {
    * cloud API only for sessions that allow it). Without an LLM the passages are returned as an
    * explicit fallback.
    */
+  async cancelSessionSummary(sessionId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<boolean>("cancel_session_summary", { sessionId });
+    }
+    return false;
+  },
+
+  async cancelChatStream(requestId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<boolean>("cancel_chat_stream", { requestId });
+    }
+    return false;
+  },
+
   async askLectures(
     requestId: string,
     question: string,
     courseId: string | null,
-    provider: "local" | "cloud"
+    provider: "local" | "cloud",
+    chatId?: string | null,
+    locale?: string
   ): Promise<ChatAnswer> {
     if (isTauriRuntime()) {
-      return tauriInvoke<ChatAnswer>("ask_lectures", { requestId, question, courseId, provider });
+      return tauriInvoke<ChatAnswer>("ask_lectures", {
+        requestId,
+        question,
+        courseId,
+        provider,
+        chatId: chatId ?? null,
+        locale: locale ?? "ja",
+      });
     }
     // Browser demo: no LLM. Search each content term and show the passages honestly.
     const terms = (question.toLowerCase().match(/[\u4e00-\u9fff々〆]{2,}|[\u30a0-\u30ffー]{2,}|[a-z0-9]{2,}/g) ?? []);
@@ -1662,6 +1871,89 @@ export const desktopApi = {
     return before - demoJobs.length;
   },
 
+  async retryJob(jobId: string): Promise<Job> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<Job>("retry_job", { jobId });
+    }
+    const found = demoJobs.find((j) => j.job_id === jobId);
+    if (!found) throw new Error("Job not found");
+    const updated: Job = {
+      ...found,
+      status: "succeeded",
+      progress: 1,
+      error: null,
+      updated_at: new Date().toISOString(),
+    };
+    demoJobs = demoJobs.map((j) => (j.job_id === jobId ? updated : j));
+    return updated;
+  },
+
+  async previewExportChunk(
+    session: SessionMetadata,
+    revision: TranscriptRevision | null,
+    summaries: Summary[],
+    options: ExportOptions,
+    offsetLines = 0,
+    limitLines = 200
+  ): Promise<ExportPreviewChunk> {
+    if (isTauriRuntime()) {
+      const res = await tauriInvoke<{
+        format: ExportOptions["format"];
+        content: string;
+        warnings: string[];
+        suggested_filename?: string;
+        offset_lines: number;
+        returned_lines: number;
+        total_lines: number;
+        total_bytes: number;
+        has_more: boolean;
+      }>("preview_export_chunk", {
+        sessionId: session.session_id,
+        options: {
+          format: options.format,
+          include_transcript: options.include_transcript,
+          include_summary: options.include_summary,
+          include_metadata: options.include_metadata,
+          timestamp_style: options.timestamp_style,
+          include_speaker: options.include_speaker,
+          use_edited_if_available: options.use_edited_if_available,
+          remove_fillers: options.remove_fillers,
+          remove_repetitions: options.remove_repetitions,
+          filename_template: options.filename_template,
+        },
+        offsetLines,
+        limitLines,
+      });
+      const fallbackName = `${session.started_at.slice(0, 10)}_${session.title.replace(/[/\\:*?"<>|]/g, "_")}.${options.format}`;
+      return {
+        format: res.format,
+        content: res.content,
+        warnings: res.warnings ?? [],
+        suggestedFilename: res.suggested_filename || fallbackName,
+        offsetLines: res.offset_lines,
+        returnedLines: res.returned_lines,
+        totalLines: res.total_lines,
+        totalBytes: res.total_bytes,
+        hasMore: res.has_more,
+      };
+    }
+    const full = renderDemoExport(session, revision, summaries, options);
+    const lines = full.content ? full.content.split(/\r?\n/) : [];
+    const slice = lines.slice(offsetLines, offsetLines + limitLines);
+    const hasMore = offsetLines + slice.length < lines.length;
+    return {
+      format: full.format,
+      content: slice.join("\n") + (hasMore ? "\n" : ""),
+      warnings: full.warnings,
+      suggestedFilename: full.suggestedFilename,
+      offsetLines,
+      returnedLines: slice.length,
+      totalLines: lines.length,
+      totalBytes: new TextEncoder().encode(full.content).length,
+      hasMore,
+    };
+  },
+
   async previewExport(
     session: SessionMetadata,
     revision: TranscriptRevision | null,
@@ -1700,17 +1992,20 @@ export const desktopApi = {
     return renderDemoExport(session, revision, summaries, options);
   },
 
-  async writeExportFile(
-    session: SessionMetadata,
-    options: ExportOptions,
-    suggestedFilename: string
-  ): Promise<{ path: string; bytes: number } | null> {
+  async pickExportPath(suggestedFilename: string): Promise<string | null> {
     if (!isTauriRuntime()) return null;
-    const destPath = await tauriInvoke<string | null>("pick_export_path", {
+    return tauriInvoke<string | null>("pick_export_path", {
       defaultName: suggestedFilename,
     });
-    if (!destPath) return null;
+  },
 
+  async writeExportFileAtPath(
+    session: SessionMetadata,
+    options: ExportOptions,
+    destPath: string,
+    allowOverwrite: boolean
+  ): Promise<WriteExportResult> {
+    if (!isTauriRuntime()) return { status: "cancelled" };
     const payload = {
       sessionId: session.session_id,
       options: {
@@ -1726,23 +2021,16 @@ export const desktopApi = {
         filename_template: options.filename_template,
       },
       destPath,
-      allowOverwrite: false,
+      allowOverwrite,
     };
 
     try {
       const res = await tauriInvoke<{ path: string; bytes_written: number }>("write_export_file", payload);
-      return { path: res.path, bytes: res.bytes_written };
+      return { status: "written", path: res.path, bytes: res.bytes_written };
     } catch (err) {
       const msg = String(err);
-      if (msg.toLowerCase().includes("already exists") || msg.toLowerCase().includes("overwrite")) {
-        if (!window.confirm(`出力先ファイルが既に存在します:\n${destPath}\n上書きしてもよろしいですか？`)) {
-          return null;
-        }
-        const res = await tauriInvoke<{ path: string; bytes_written: number }>("write_export_file", {
-          ...payload,
-          allowOverwrite: true,
-        });
-        return { path: res.path, bytes: res.bytes_written };
+      if (!allowOverwrite && (msg.toLowerCase().includes("already exists") || msg.toLowerCase().includes("overwrite"))) {
+        return { status: "exists", destPath };
       }
       throw err;
     }
