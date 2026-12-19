@@ -26,12 +26,11 @@ export function useLlmRuntime() {
   const active = isLlmRuntimeActive(status);
   const installedNow = status?.state === "installed";
   useEffect(() => {
-    if (installedNow) return;
-    // Fast while installing; slowly otherwise, since a model download or a summary can start
-    // the install from the backend.
-    const id = window.setInterval(() => void refresh(), active ? 500 : 3000);
+    // Poll only while an install is actively running so cloud API users don't incur idle IPC polling.
+    if (installedNow || (!active && !starting)) return;
+    const id = window.setInterval(() => void refresh(), 500);
     return () => window.clearInterval(id);
-  }, [active, installedNow, refresh]);
+  }, [active, installedNow, starting, refresh]);
 
   const start = useCallback(async () => {
     setError(null);

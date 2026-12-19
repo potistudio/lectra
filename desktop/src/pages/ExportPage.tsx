@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ExportFormat,
   ExportOptions,
@@ -8,9 +8,9 @@ import {
   TranscriptRevision,
 } from "@lectra/schema";
 import { Banner, Button, Switch } from "@serendie/ui";
-import { EXPORT_PRESETS, ExportPreviewResult, desktopApi, isTauriRuntime } from "../api/client";
+import { EXPORT_PRESETS, ExportPreviewChunk, desktopApi, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
-import { SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
+import { ConfirmDialog, SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
 
 interface ExportPageProps {
   locale: Locale;
@@ -45,6 +45,23 @@ const OPTION_KEYS: (keyof ExportOptions)[] = [
   "use_edited_if_available",
 ];
 
+const CHUNK_LINES = 200;
+
+function formatBytesShort(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function buildFallbackFilename(session: SessionMetadata, options: ExportOptions): string {
+  const date = session.started_at.slice(0, 10);
+  const safeTitle = session.title.replace(/[/\\:*?"<>|]/g, "_").trim() || "session";
+  const base = options.filename_template
+    ? options.filename_template.replace("{date}", date).replace("{title}", safeTitle)
+    : `${date}_${safeTitle}`;
+  return `${base}.${options.format}`;
+}
+
 export const ExportPage: React.FC<ExportPageProps> = ({
   locale,
   sessions,
@@ -61,9 +78,23 @@ export const ExportPage: React.FC<ExportPageProps> = ({
   const t = getMessages(locale);
   const [options, setOptions] = useState<ExportOptions>(EXPORT_PRESETS[0].options);
   const [activePresetId, setActivePresetId] = useState<string | null>(EXPORT_PRESETS[0].id);
-  const [preview, setPreview] = useState<ExportPreviewResult | null>(null);
+
+  // Lazy preview: closed by default, loaded incrementally in chunks while scrolled.
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewChunks, setPreviewChunks] = useState<string[]>([]);
+  const [previewMeta, setPreviewMeta] = useState<Omit<ExportPreviewChunk, "content"> | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [overwritePath, setOverwritePath] = useState<string | null>(null);
+
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadedLinesRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const versionRef = useRef(0);
 
   const timestampOptions = useMemo(
     () => [
@@ -80,28 +111,115 @@ export const ExportPage: React.FC<ExportPageProps> = ({
     return sessions.map((s) => ({ value: s.session_id, label: s.title }));
   }, [sessions, t.export.noSessions]);
 
+  const suggestedFilename = useMemo(() => {
+    if (previewMeta?.suggestedFilename) return previewMeta.suggestedFilename;
+    if (!selectedSession) return "";
+    return buildFallbackFilename(selectedSession, options);
+  }, [previewMeta?.suggestedFilename, selectedSession, options]);
+
+  // Fetch initial preview chunk only when preview panel is open (debounced 140ms).
   useEffect(() => {
-    let cancelled = false;
-    if (!selectedSession || detailLoading) {
-      setPreview(null);
+    versionRef.current += 1;
+    const reqVersion = versionRef.current;
+
+    if (!previewOpen || !selectedSession || detailLoading) {
+      setPreviewChunks([]);
+      setPreviewMeta(null);
+      loadedLinesRef.current = 0;
+      setPreviewLoading(false);
       return;
     }
+
     setPreviewLoading(true);
-    void desktopApi
-      .previewExport(selectedSession, revision, summaries, options)
-      .then((res) => {
-        if (!cancelled) setPreview(res);
-      })
-      .catch((err) => {
-        if (!cancelled) onError(t.export.previewError.replace("{error}", String(err)));
-      })
-      .finally(() => {
-        if (!cancelled) setPreviewLoading(false);
-      });
+    const timer = window.setTimeout(() => {
+      void desktopApi
+        .previewExportChunk(selectedSession, revision, summaries, options, 0, CHUNK_LINES)
+        .then((res) => {
+          if (versionRef.current !== reqVersion) return;
+          const { content, ...meta } = res;
+          setPreviewChunks(content ? [content] : []);
+          setPreviewMeta(meta);
+          loadedLinesRef.current = res.offsetLines + res.returnedLines;
+          if (previewScrollRef.current) {
+            previewScrollRef.current.scrollTop = 0;
+          }
+        })
+        .catch((err) => {
+          if (versionRef.current === reqVersion) {
+            onError(t.export.previewError.replace("{error}", String(err)));
+          }
+        })
+        .finally(() => {
+          if (versionRef.current === reqVersion) {
+            setPreviewLoading(false);
+          }
+        });
+    }, 140);
+
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [selectedSession, revision, summaries, options, detailLoading, onError, t.export.previewError]);
+  }, [previewOpen, selectedSession, revision, summaries, options, detailLoading, onError, t.export.previewError]);
+
+  const loadNextChunk = useCallback(async () => {
+    if (
+      !previewOpen ||
+      !selectedSession ||
+      detailLoading ||
+      !previewMeta?.hasMore ||
+      loadingMoreRef.current
+    ) {
+      return;
+    }
+    const reqVersion = versionRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    try {
+      const res = await desktopApi.previewExportChunk(
+        selectedSession,
+        revision,
+        summaries,
+        options,
+        loadedLinesRef.current,
+        CHUNK_LINES
+      );
+      if (versionRef.current !== reqVersion) return;
+      const { content, ...meta } = res;
+      if (content) {
+        setPreviewChunks((prev) => [...prev, content]);
+      }
+      setPreviewMeta(meta);
+      loadedLinesRef.current = res.offsetLines + res.returnedLines;
+    } catch (err) {
+      if (versionRef.current === reqVersion) {
+        onError(t.export.previewError.replace("{error}", String(err)));
+      }
+    } finally {
+      loadingMoreRef.current = false;
+      if (versionRef.current === reqVersion) {
+        setLoadingMore(false);
+      }
+    }
+  }, [previewOpen, selectedSession, detailLoading, previewMeta?.hasMore, revision, summaries, options, onError, t.export.previewError]);
+
+  // Incrementally load subsequent chunks as the user scrolls near the bottom of the preview box.
+  useEffect(() => {
+    if (!previewOpen || !previewMeta?.hasMore) return;
+    const root = previewScrollRef.current;
+    const target = sentinelRef.current;
+    if (!root || !target) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void loadNextChunk();
+        }
+      },
+      { root, rootMargin: "160px" }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [previewOpen, previewMeta?.hasMore, previewChunks.length, loadNextChunk]);
 
   const applyPreset = (presetId: string) => {
     const found = EXPORT_PRESETS.find((p) => p.id === presetId);
@@ -115,46 +233,75 @@ export const ExportPage: React.FC<ExportPageProps> = ({
     setOptions((prev) => ({ ...prev, ...patch }));
   };
 
+  const writeToPath = async (destPath: string, allowOverwrite: boolean) => {
+    if (!selectedSession) return;
+    setExporting(true);
+    try {
+      const res = await desktopApi.writeExportFileAtPath(
+        selectedSession,
+        options,
+        destPath,
+        allowOverwrite
+      );
+      if (res.status === "written") {
+        onNotice(t.export.writtenNotice.replace("{path}", res.path));
+      } else if (res.status === "exists") {
+        setOverwritePath(res.destPath);
+      }
+    } catch (err) {
+      onError(t.export.writeError.replace("{error}", String(err)));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const handleDownload = async () => {
-    if (!preview || !selectedSession || detailLoading) return;
+    if (!selectedSession || detailLoading) return;
     if (isTauriRuntime()) {
       try {
-        const res = await desktopApi.writeExportFile(
-          selectedSession,
-          options,
-          preview.suggestedFilename
-        );
-        if (res) onNotice(t.export.writtenNotice.replace("{path}", res.path));
+        const destPath = await desktopApi.pickExportPath(suggestedFilename);
+        if (!destPath) return;
+        await writeToPath(destPath, false);
       } catch (err) {
         onError(t.export.writeError.replace("{error}", String(err)));
       }
       return;
     }
-    const blob = new Blob([preview.content], { type: "text/plain;charset=utf-8" });
+    const full = await desktopApi.previewExport(selectedSession, revision, summaries, options);
+    const blob = new Blob([full.content], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = preview.suggestedFilename;
+    a.download = full.suggestedFilename;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const handleCopy = async () => {
-    if (!preview) return;
-    await navigator.clipboard.writeText(preview.content);
-    setCopied(true);
-    onNotice(t.export.copied);
-    setTimeout(() => setCopied(false), 1800);
+    if (!selectedSession || detailLoading || copying) return;
+    setCopying(true);
+    try {
+      const full = await desktopApi.previewExport(selectedSession, revision, summaries, options);
+      await navigator.clipboard.writeText(full.content);
+      setCopied(true);
+      onNotice(t.export.copied);
+      setTimeout(() => setCopied(false), 1800);
+    } catch (err) {
+      onError(t.export.previewError.replace("{error}", String(err)));
+    } finally {
+      setCopying(false);
+    }
   };
 
   const previewStats = useMemo(() => {
-    if (!preview) return null;
-    const chars = preview.content.length;
-    const lines = preview.content ? preview.content.split(/\r?\n/).length : 0;
-    return t.export.statsChars
-      .replace("{chars}", chars.toLocaleString(locale === "ja" ? "ja-JP" : "en-US"))
-      .replace("{lines}", lines.toLocaleString(locale === "ja" ? "ja-JP" : "en-US"));
-  }, [locale, preview, t.export.statsChars]);
+    if (!previewMeta) return null;
+    const loc = locale === "ja" ? "ja-JP" : "en-US";
+    return t.export.statsLines
+      .replace("{lines}", previewMeta.totalLines.toLocaleString(loc))
+      .replace("{size}", formatBytesShort(previewMeta.totalBytes));
+  }, [locale, previewMeta, t.export.statsLines]);
+
+  const previewText = useMemo(() => previewChunks.join(""), [previewChunks]);
 
   return (
     <div className="stack">
@@ -197,6 +344,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
             <div className="grid-2">
               {EXPORT_PRESETS.map((preset) => {
                 const selected = activePresetId === preset.id;
+                const localized = t.export.presets[preset.id];
                 return (
                   <button
                     key={preset.id}
@@ -205,8 +353,8 @@ export const ExportPage: React.FC<ExportPageProps> = ({
                     className={`card-interactive stack-xs${selected ? " selected" : ""}`}
                     onClick={() => applyPreset(preset.id)}
                   >
-                    <div className="section-label">{preset.name}</div>
-                    <div className="muted">{preset.description}</div>
+                    <div className="section-label">{localized?.name ?? preset.name}</div>
+                    <div className="muted">{localized?.description ?? preset.description}</div>
                   </button>
                 );
               })}
@@ -260,7 +408,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
                 size="medium"
                 leftIcon={<SymIcon name={copied ? "check" : "copy"} size="sm" />}
                 onClick={() => void handleCopy()}
-                disabled={!preview || detailLoading}
+                disabled={!selectedSession || detailLoading || copying}
               >
                 {copied ? t.export.copied : t.export.copy}
               </Button>
@@ -269,21 +417,31 @@ export const ExportPage: React.FC<ExportPageProps> = ({
                 size="medium"
                 leftIcon={<SymIcon name="download" size="sm" />}
                 onClick={() => void handleDownload()}
-                disabled={!preview || detailLoading || previewLoading}
+                disabled={!selectedSession || detailLoading || exporting}
               >
                 {t.export.download}
               </Button>
             </div>
           </div>
 
-          {preview && (
+          {selectedSession && (
             <div className="row-between muted mono tabular-nums">
-              <span>{preview.suggestedFilename}</span>
-              {previewStats && <span>{previewStats}</span>}
+              <span>{suggestedFilename}</span>
+              <div className="row">
+                {previewStats && <span>{previewStats}</span>}
+                <Button
+                  styleType="ghost"
+                  size="small"
+                  leftIcon={<SymIcon name={previewOpen ? "chevron-up" : "chevron-down"} size="xs" />}
+                  onClick={() => setPreviewOpen((v) => !v)}
+                >
+                  {previewOpen ? t.export.hidePreview : t.export.showPreview}
+                </Button>
+              </div>
             </div>
           )}
 
-          {preview?.warnings.map((w, i) => (
+          {previewMeta?.warnings.map((w, i) => (
             <Banner
               key={i}
               type="warning"
@@ -292,13 +450,50 @@ export const ExportPage: React.FC<ExportPageProps> = ({
             />
           ))}
 
-          <div className="code-preview mono">
-            {detailLoading || previewLoading
-              ? t.export.generating
-              : preview?.content ?? t.export.selectSession}
-          </div>
+          {!selectedSession ? (
+            <div className="card-subtle muted">{t.export.selectSession}</div>
+          ) : !previewOpen ? (
+            <div className="card-subtle row-between">
+              <span className="muted">{t.export.previewHiddenHint}</span>
+              <Button
+                styleType="outlined"
+                size="small"
+                onClick={() => setPreviewOpen(true)}
+              >
+                {t.export.showPreview}
+              </Button>
+            </div>
+          ) : (
+            <div ref={previewScrollRef} className="code-preview mono">
+              {detailLoading || previewLoading ? (
+                t.export.generating
+              ) : (
+                <>
+                  {previewText}
+                  {previewMeta?.hasMore && (
+                    <div ref={sentinelRef} className="muted" style={{ paddingTop: "var(--spacing-sd-system-dimension-spacing-small)" }}>
+                      {loadingMore ? t.export.loadingMore : ""}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </section>
       </div>
+
+      <ConfirmDialog
+        isOpen={overwritePath !== null}
+        title={t.export.overwriteTitle}
+        description={t.export.overwriteConfirm.replace("{path}", overwritePath ?? "")}
+        confirmLabel={t.export.overwriteAction}
+        cancelLabel={t.storage.cancel}
+        onConfirm={() => {
+          const path = overwritePath;
+          if (path) void writeToPath(path, true);
+        }}
+        onClose={() => setOverwritePath(null)}
+      />
     </div>
   );
 };

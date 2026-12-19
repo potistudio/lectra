@@ -149,7 +149,7 @@ interface SummaryMarkdownProps {
   seekLabel?: string;
 }
 
-export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = ({
+export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = React.memo(({
   markdown,
   headerTitle,
   templateId,
@@ -161,8 +161,10 @@ export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = ({
     () => new Map((citations ?? []).map((c) => [c.segment_id, c.start_ms])),
     [citations]
   );
-  const ctx: InlineContext = { onSeek, segmentTimes, seekLabel };
-  const renderInline = (text: string) => renderInlineWith(text, ctx);
+
+  const blocks = useMemo(() => {
+    const ctx: InlineContext = { onSeek, segmentTimes, seekLabel };
+    const renderInline = (text: string) => renderInlineWith(text, ctx);
   const displayMarkdown = stripLeadingDuplicateHeading(markdown, headerTitle, templateId);
   const lines = displayMarkdown.split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
@@ -269,5 +271,8 @@ export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = ({
     );
   }
 
+    return blocks;
+  }, [markdown, headerTitle, templateId, onSeek, segmentTimes, seekLabel]);
+
   return <div className="summary-markdown">{blocks}</div>;
-};
+});

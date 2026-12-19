@@ -19,41 +19,15 @@ export const LiveWaveform: React.FC<LiveWaveformProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sizeRef = useRef({ width: 0, height: 0, dpr: 1 });
+  const colorsRef = useRef({ activeColor: "", pausedColor: "", baselineColor: "" });
   const redraw = useRef(() => {});
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const sizeObserver = new ResizeObserver(() => redraw.current());
-    const themeObserver = new MutationObserver(() => redraw.current());
-    sizeObserver.observe(container);
-    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-panda-theme"] });
-    return () => {
-      sizeObserver.disconnect();
-      themeObserver.disconnect();
-    };
-  }, []);
 
-  useEffect(() => {
-    const container = containerRef.current;
-    const canvas = canvasRef.current;
-    if (!container || !canvas) return;
-
-    const draw = () => {
-      const rect = container.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-
-      const dpr = window.devicePixelRatio || 1;
-      const width = Math.max(1, Math.round(rect.width * dpr));
-      const height = Math.max(1, Math.round(rect.height * dpr));
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-      }
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
+    const syncColors = () => {
       const styles = getComputedStyle(container);
       const activeColor =
         styles.getPropertyValue("--colors-sd-system-color-impression-negative").trim() ||
@@ -63,44 +37,88 @@ export const LiveWaveform: React.FC<LiveWaveformProps> = ({
       const baselineColor =
         styles.getPropertyValue("--colors-sd-system-color-component-outline-bright").trim() ||
         pausedColor;
+      colorsRef.current = { activeColor, pausedColor, baselineColor };
+    };
+
+    const syncSize = () => {
+      const rect = container.getBoundingClientRect();
+      sizeRef.current = {
+        width: rect.width,
+        height: rect.height,
+        dpr: window.devicePixelRatio || 1,
+      };
+    };
+
+    syncColors();
+    syncSize();
+    redraw.current();
+
+    const sizeObserver = new ResizeObserver(() => {
+      syncSize();
+      redraw.current();
+    });
+    const themeObserver = new MutationObserver(() => {
+      syncColors();
+      redraw.current();
+    });
+    sizeObserver.observe(container);
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-panda-theme"],
+    });
+    return () => {
+      sizeObserver.disconnect();
+      themeObserver.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const draw = () => {
+      const { width: cssWidth, height: cssHeight, dpr } = sizeRef.current;
+      if (cssWidth <= 0 || cssHeight <= 0) return;
+
+      const width = Math.max(1, Math.round(cssWidth * dpr));
+      const height = Math.max(1, Math.round(cssHeight * dpr));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const { activeColor, pausedColor, baselineColor } = colorsRef.current;
 
       ctx.save();
       ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, rect.width, rect.height);
+      ctx.clearRect(0, 0, cssWidth, cssHeight);
 
-      const midY = rect.height / 2;
-      const maxHalfH = Math.max(2, rect.height / 2 - 2);
+      const midY = cssHeight / 2;
+      const maxHalfH = Math.max(2, cssHeight / 2 - 2);
 
       // Subtle center baseline so silence is cleanly readable.
       ctx.fillStyle = baselineColor;
-      ctx.fillRect(0, Math.round(midY - 0.5), rect.width, 1);
+      ctx.fillRect(0, Math.round(midY - 0.5), cssWidth, 1);
 
       const count = levels.length;
       if (count > 0) {
-        const step = rect.width / count;
+        const step = cssWidth / count;
         const barWidth = Math.max(1.2, Math.min(3, step * 0.62));
         ctx.fillStyle = active ? activeColor : pausedColor;
         if (paused && !active) {
           ctx.globalAlpha = 0.6;
         }
 
+        // Batch plain fillRect calls (barWidth <= 3px) instead of 128 path allocations per 80ms frame.
         for (let i = 0; i < count; i++) {
           const raw = Math.max(0, Math.min(1, levels[i] ?? 0));
-          // Keep true silence flat on the center line; lift speech gently for readability.
           const shaped = raw < 0.015 ? 0 : Math.pow((raw - 0.015) / 0.985, 0.72);
           const halfH = shaped > 0 ? Math.max(1.5, shaped * maxHalfH) : 0.75;
           const x = i * step + (step - barWidth) / 2;
-          const y = midY - halfH;
-          const h = halfH * 2;
-          const radius = Math.min(barWidth / 2, halfH);
-
-          if (ctx.roundRect) {
-            ctx.beginPath();
-            ctx.roundRect(x, y, barWidth, h, radius);
-            ctx.fill();
-          } else {
-            ctx.fillRect(x, y, barWidth, h);
-          }
+          ctx.fillRect(x, midY - halfH, barWidth, halfH * 2);
         }
       }
 

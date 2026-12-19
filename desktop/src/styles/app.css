@@ -62,9 +62,43 @@
 }
 
 @layer base {
-  *,
-  *::before,
-  *::after {
+  /* Apply Squircle geometry only to interactive / surfaced UI elements, avoiding raster overhead on thousands of plain text & SVG nodes. */
+  button,
+  input,
+  textarea,
+  select,
+  dialog,
+  [role="button"],
+  [role="dialog"],
+  [role="menu"],
+  [role="listbox"],
+  [role="option"],
+  [role="tab"],
+  [role="tablist"],
+  [role="switch"],
+  [data-part],
+  .card,
+  .card-interactive,
+  .card-muted,
+  .card-surface,
+  .nav-item,
+  .session-row,
+  .segment-row,
+  .code-preview,
+  .chat-bubble,
+  .chat-session-item,
+  .playback-bar,
+  .waveform-box,
+  .live-waveform-canvas-wrap,
+  .course-pill,
+  .chip,
+  .pill,
+  .badge,
+  .modal-card,
+  .palette-dialog,
+  .generation-progress-card,
+  .timetable-bar,
+  .dropzone {
     corner-shape: squircle;
   }
 
@@ -2477,6 +2511,36 @@
 
   .shimmer-w-full {
     width: 96%;
+  }
+
+  .chat-composer-textarea {
+    display: block;
+    width: 100%;
+    min-height: var(--spacing-sd-system-dimension-spacing-three-extra-large);
+    max-height: calc(var(--spacing-sd-system-dimension-spacing-six-extra-large) * 2.5);
+    padding: var(--spacing-sd-system-dimension-spacing-extra-small)
+      var(--spacing-sd-system-dimension-spacing-small);
+    border: var(--border-widths-sd-system-dimension-border-thin) solid
+      var(--colors-sd-system-color-component-outline);
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
+    background-color: var(--lectra-panel);
+    color: var(--colors-sd-system-color-component-on-surface);
+    font-family: inherit;
+    font-size: var(--font-sizes-sd-reference-typography-scale-expanded-small);
+    line-height: var(--line-heights-sd-reference-typography-line-height-normal);
+    resize: none;
+    overflow-y: auto;
+    box-sizing: border-box;
+    transition: border-color var(--lectra-motion-fast) ease;
+  }
+
+  .chat-composer-textarea:focus {
+    outline: none;
+    border-color: var(--colors-sd-system-color-impression-primary);
+  }
+
+  .chat-composer-textarea:disabled {
+    opacity: 0.6;
   }
 }
 
