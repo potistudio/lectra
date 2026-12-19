@@ -516,21 +516,117 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
 
             {settings.timetableAutoJoin && (
-              <div className="row-between">
-                <label htmlFor="settings-timetable-join-lead" className="section-label">
-                  {t.timetable.autoJoinLeadLabel}
-                </label>
-                <SerendieSelect
-                  id="settings-timetable-join-lead"
-                  className="sd-select-sm"
-                  items={autoJoinLeadOptions}
-                  value={String(settings.timetableAutoJoinLeadMinutes)}
-                  disabled={!timetableSummary?.loaded}
-                  onChange={(val) =>
-                    onUpdateSettings({ timetableAutoJoinLeadMinutes: Number(val) })
-                  }
-                  ariaLabel={t.timetable.autoJoinLeadLabel}
-                />
+              <div className="stack-sm">
+                <div className="row-between">
+                  <label htmlFor="settings-timetable-join-lead" className="section-label">
+                    {t.timetable.autoJoinLeadLabel}
+                  </label>
+                  <SerendieSelect
+                    id="settings-timetable-join-lead"
+                    className="sd-select-sm"
+                    items={autoJoinLeadOptions}
+                    value={String(settings.timetableAutoJoinLeadMinutes)}
+                    disabled={!timetableSummary?.loaded}
+                    onChange={(val) =>
+                      onUpdateSettings({ timetableAutoJoinLeadMinutes: Number(val) })
+                    }
+                    ariaLabel={t.timetable.autoJoinLeadLabel}
+                  />
+                </div>
+
+                {timetableSummary?.loaded && (
+                  <div className="card-subtle stack-xs">
+                    <div className="row-between">
+                      <div className="row">
+                        <span className="section-label">{t.timetable.autoJoinCoursesLabel}</span>
+                        {timetableSummary.online_courses.length > 0 && (
+                          <StatusBadge tone="neutral" size="small" tabular>
+                            {timetableSummary.online_courses.filter(
+                              (c) => !settings.timetableAutoJoinExcludedCourses.includes(c.title)
+                            ).length}{" "}
+                            / {timetableSummary.online_courses.length}
+                          </StatusBadge>
+                        )}
+                      </div>
+                      {timetableSummary.online_courses.length > 0 && (
+                        <div className="row">
+                          <Button
+                            type="button"
+                            styleType="ghost"
+                            size="small"
+                            onClick={() =>
+                              onUpdateSettings({ timetableAutoJoinExcludedCourses: [] })
+                            }
+                          >
+                            {t.timetable.autoJoinSelectAll}
+                          </Button>
+                          <Button
+                            type="button"
+                            styleType="ghost"
+                            size="small"
+                            onClick={() =>
+                              onUpdateSettings({
+                                timetableAutoJoinExcludedCourses:
+                                  timetableSummary.online_courses.map((c) => c.title),
+                              })
+                            }
+                          >
+                            {t.timetable.autoJoinClearAll}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+
+                    {timetableSummary.online_courses.length === 0 ? (
+                      <div className="muted">{t.timetable.autoJoinNoOnlineCourses}</div>
+                    ) : (
+                      <div className="stack-xs">
+                        {timetableSummary.online_courses.map((course) => {
+                          const enabled = !settings.timetableAutoJoinExcludedCourses.includes(
+                            course.title
+                          );
+                          let host = "";
+                          try {
+                            host = new URL(course.online_url).hostname;
+                          } catch {
+                            host = "";
+                          }
+                          const meta = [
+                            course.schedule_label,
+                            course.terms.join("・"),
+                            host,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ");
+                          return (
+                            <div key={course.title} className="switch-row">
+                              <Switch
+                                label={course.title}
+                                helperText={meta || undefined}
+                                checked={enabled}
+                                onCheckedChange={(details) => {
+                                  const next = details.checked
+                                    ? settings.timetableAutoJoinExcludedCourses.filter(
+                                        (name) => name !== course.title
+                                      )
+                                    : Array.from(
+                                        new Set([
+                                          ...settings.timetableAutoJoinExcludedCourses,
+                                          course.title,
+                                        ])
+                                      );
+                                  onUpdateSettings({
+                                    timetableAutoJoinExcludedCourses: next,
+                                  });
+                                }}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

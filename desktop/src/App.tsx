@@ -71,6 +71,7 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   timetableAutoStart: false,
   timetableAutoJoin: false,
   timetableAutoJoinLeadMinutes: 5,
+  timetableAutoJoinExcludedCourses: [],
   zoomJoinAutoConfirm: true,
   zoomJoinMic: "mute",
   zoomJoinVideo: "off",

@@ -98,6 +98,15 @@ pub struct TimetableMatch {
     pub online_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TimetableOnlineCourse {
+    pub title: String,
+    pub terms: Vec<String>,
+    pub online_url: String,
+    /// Compact schedule label (e.g. `"木4"`, `"火2–3"`).
+    pub schedule_label: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TimetableSummary {
     pub loaded: bool,
@@ -108,6 +117,8 @@ pub struct TimetableSummary {
     pub active_term: Option<String>,
     pub current_match: Option<TimetableMatch>,
     pub next_match: Option<TimetableMatch>,
+    #[serde(default)]
+    pub online_courses: Vec<TimetableOnlineCourse>,
 }
 
 // ------------------------------------------------------------------ raw Komaawase JSON parser
@@ -577,6 +588,70 @@ fn period_bounds(periods: &[TimetablePeriod], start_num: u32, span: u32) -> Opti
     Some((t_start, t_end, p_start.start.clone(), p_end.end.clone()))
 }
 
+fn weekday_short_ja(weekday: u32) -> &'static str {
+    match weekday {
+        1 => "月",
+        2 => "火",
+        3 => "水",
+        4 => "木",
+        5 => "金",
+        6 => "土",
+        7 => "日",
+        _ => "",
+    }
+}
+
+fn format_schedule_label(slots: &[TimetableSlot]) -> String {
+    let mut parts = Vec::new();
+    for slot in slots {
+        let wd = weekday_short_ja(slot.weekday);
+        let end = slot.period + slot.span.saturating_sub(1);
+        let label = if slot.span > 1 {
+            format!("{wd}{}–{}", slot.period, end)
+        } else {
+            format!("{wd}{}", slot.period)
+        };
+        if !parts.contains(&label) {
+            parts.push(label);
+        }
+    }
+    parts.join("・")
+}
+
+/// Collect unique courses with an online URL from `table`, prioritizing courses in `active_terms`.
+fn collect_online_courses(
+    table: &NormalizedTimetable,
+    active_terms: &[String],
+) -> Vec<TimetableOnlineCourse> {
+    let mut seen = HashSet::new();
+    let mut active = Vec::new();
+    let mut other = Vec::new();
+    for course in &table.courses {
+        let Some(url) = course.online_url.as_ref() else {
+            continue;
+        };
+        if !seen.insert(course.title.clone()) {
+            continue;
+        }
+        let item = TimetableOnlineCourse {
+            title: course.title.clone(),
+            terms: course.terms.clone(),
+            online_url: url.clone(),
+            schedule_label: format_schedule_label(&course.slots),
+        };
+        let in_active_term = active_terms.is_empty()
+            || course.terms.is_empty()
+            || course.terms.iter().any(|t| active_terms.contains(t));
+        if in_active_term {
+            active.push(item);
+        } else {
+            other.push(item);
+        }
+    }
+    active.extend(other);
+    active
+}
+
 impl TimetableData {
     /// Resolve the lecture happening at `now` (including `lead_minutes` before class start).
     pub fn resolve_at(&self, now: NaiveDateTime, lead_minutes: i64) -> Option<TimetableMatch> {
@@ -676,11 +751,13 @@ impl TimetableData {
     pub fn summary_at(&self, now: NaiveDateTime, lead_minutes: i64) -> TimetableSummary {
         let today = now.date();
         let table = select_table(self, today);
-        let active_term = table.and_then(|t| {
-            active_terms_for(t, today)
-                .first()
-                .map(|term| term.name.clone())
-        });
+        let active_terms: Vec<String> = table
+            .map(|t| active_terms_for(t, today).into_iter().map(|term| term.name.clone()).collect())
+            .unwrap_or_default();
+        let active_term = active_terms.first().cloned();
+        let online_courses = table
+            .map(|t| collect_online_courses(t, &active_terms))
+            .unwrap_or_default();
         let (current_match, next_match) = self.resolve_current_and_next(now, lead_minutes);
         TimetableSummary {
             loaded: true,
@@ -691,6 +768,7 @@ impl TimetableData {
             active_term,
             current_match,
             next_match,
+            online_courses,
         }
     }
 
@@ -840,5 +918,21 @@ mod tests {
         assert_eq!(sanitize_online_url(Some("https://user:pass@zoom.us/j/1")), None);
         assert_eq!(sanitize_online_url(Some("https://zoom.us/j/1?password=secret")), None);
         assert_eq!(sanitize_online_url(Some("https://zoom.us/j/1 && calc")), None);
+    }
+
+    #[test]
+    fn summary_lists_online_courses_with_schedule_labels() {
+        let data = parse_timetable_json(SAMPLE_KOMAAWASE).unwrap();
+        let summary = data.summary_at(dt("2026-12-17 10:00"), 15);
+        assert_eq!(summary.online_courses.len(), 1);
+        assert_eq!(
+            summary.online_courses[0].title,
+            "法律の起源と現代社会に生きる法律"
+        );
+        assert_eq!(summary.online_courses[0].schedule_label, "木4");
+        assert_eq!(
+            summary.online_courses[0].online_url,
+            "https://example.zoom.us/j/123"
+        );
     }
 }

@@ -103,6 +103,21 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
             "timetable_auto_join_lead_minutes must be 0..=30".into(),
         ));
     }
+    if settings.timetable_auto_join_excluded_courses.len() > 200 {
+        return Err(StorageError::Invalid(
+            "timetable_auto_join_excluded_courses must have at most 200 entries".into(),
+        ));
+    }
+    for title in &settings.timetable_auto_join_excluded_courses {
+        if title.trim().is_empty() || title.chars().count() > 256 {
+            return Err(StorageError::Invalid(
+                "excluded course title must be 1..=256 characters".into(),
+            ));
+        }
+        if looks_like_secret(title) {
+            return Err(reject_secret());
+        }
+    }
     if !matches!(settings.zoom_join_mic.as_str(), "mute" | "unmute") {
         return Err(StorageError::Invalid("zoom_join_mic must be mute or unmute".into()));
     }

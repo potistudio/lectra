@@ -348,6 +348,9 @@ pub struct AppSettings {
     pub timetable_auto_join: bool,
     /// Minutes before class start to automatically open the online URL (0..=30).
     pub timetable_auto_join_lead_minutes: i64,
+    /// Course titles excluded from timetable auto-join (empty = all online courses enabled).
+    #[serde(default)]
+    pub timetable_auto_join_excluded_courses: Vec<String>,
     /// Automatically click through Zoom's pre-join / computer audio confirmation dialogs (Windows).
     pub zoom_join_auto_confirm: bool,
     /// Preferred microphone state when joining Zoom via Lectra (`"mute"` | `"unmute"`).
@@ -387,6 +390,7 @@ impl Default for AppSettings {
             timetable_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF
             timetable_auto_join: false, // Default Deny: URL の自動オープンは既定OFF
             timetable_auto_join_lead_minutes: 5,
+            timetable_auto_join_excluded_courses: Vec::new(),
             zoom_join_auto_confirm: true,
             zoom_join_mic: "mute".into(),
             zoom_join_video: "off".into(),

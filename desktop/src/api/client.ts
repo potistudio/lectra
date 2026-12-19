@@ -254,6 +254,7 @@ export interface LocalSettingsState {
   timetableAutoStart: boolean;
   timetableAutoJoin: boolean;
   timetableAutoJoinLeadMinutes: number;
+  timetableAutoJoinExcludedCourses: string[];
   zoomJoinAutoConfirm: boolean;
   zoomJoinMic: "mute" | "unmute";
   zoomJoinVideo: "off" | "on";
@@ -350,6 +351,13 @@ export interface TimetableMatch {
   online_url: string | null;
 }
 
+export interface TimetableOnlineCourse {
+  title: string;
+  terms: string[];
+  online_url: string;
+  schedule_label: string;
+}
+
 export interface TimetableSummary {
   loaded: boolean;
   source_app: string | null;
@@ -359,6 +367,7 @@ export interface TimetableSummary {
   active_term: string | null;
   current_match: TimetableMatch | null;
   next_match: TimetableMatch | null;
+  online_courses: TimetableOnlineCourse[];
 }
 
 /** `mic`: default input device. `zoom`: only the Zoom client's audio (Windows). */
@@ -758,6 +767,7 @@ let demoSettings: LocalSettingsState = {
   timetableAutoStart: false,
   timetableAutoJoin: false,
   timetableAutoJoinLeadMinutes: 5,
+  timetableAutoJoinExcludedCourses: [],
   zoomJoinAutoConfirm: true,
   zoomJoinMic: "mute",
   zoomJoinVideo: "off",
@@ -924,6 +934,9 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     timetableAutoStart: Boolean(raw.timetable_auto_start ?? false),
     timetableAutoJoin: Boolean(raw.timetable_auto_join ?? false),
     timetableAutoJoinLeadMinutes: Number(raw.timetable_auto_join_lead_minutes ?? 5),
+    timetableAutoJoinExcludedCourses: Array.isArray(raw.timetable_auto_join_excluded_courses)
+      ? raw.timetable_auto_join_excluded_courses.filter((x): x is string => typeof x === "string")
+      : [],
     zoomJoinAutoConfirm:
       raw.zoom_join_auto_confirm !== undefined ? Boolean(raw.zoom_join_auto_confirm) : true,
     zoomJoinMic: raw.zoom_join_mic === "unmute" ? "unmute" : "mute",
@@ -960,6 +973,7 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     timetable_auto_start: s.timetableAutoStart,
     timetable_auto_join: s.timetableAutoJoin,
     timetable_auto_join_lead_minutes: s.timetableAutoJoinLeadMinutes,
+    timetable_auto_join_excluded_courses: s.timetableAutoJoinExcludedCourses,
     zoom_join_auto_confirm: s.zoomJoinAutoConfirm,
     zoom_join_mic: s.zoomJoinMic,
     zoom_join_video: s.zoomJoinVideo,
@@ -2422,9 +2436,23 @@ export const desktopApi = {
     }
     const parsed = JSON.parse(json) as {
       app?: string;
-      timetables?: { year?: number; name?: string; courses?: unknown[] }[];
+      timetables?: {
+        year?: number;
+        name?: string;
+        courses?: { title?: string; terms?: string[]; onlineUrl?: string }[];
+      }[];
     };
     const first = parsed.timetables?.[0];
+    const onlineCourses: TimetableOnlineCourse[] = (first?.courses ?? [])
+      .filter((c): c is { title: string; terms?: string[]; onlineUrl: string } =>
+        Boolean(c.title && c.onlineUrl && /^(https?|zoommtg):\/\//i.test(c.onlineUrl.trim()))
+      )
+      .map((c) => ({
+        title: c.title.trim(),
+        terms: Array.isArray(c.terms) ? c.terms : [],
+        online_url: c.onlineUrl.trim(),
+        schedule_label: "",
+      }));
     demoTimetableSummary = {
       loaded: Boolean(first),
       source_app: parsed.app ?? null,
@@ -2434,6 +2462,7 @@ export const desktopApi = {
       active_term: null,
       current_match: null,
       next_match: null,
+      online_courses: onlineCourses,
     };
     return { ...demoTimetableSummary };
   },
@@ -2464,6 +2493,7 @@ const EMPTY_TIMETABLE_SUMMARY: TimetableSummary = {
   active_term: null,
   current_match: null,
   next_match: null,
+  online_courses: [],
 };
 let demoTimetableSummary: TimetableSummary = { ...EMPTY_TIMETABLE_SUMMARY };
 

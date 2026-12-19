@@ -54,10 +54,17 @@ pub fn run_loop(app: AppHandle) {
         if settings.timetable_auto_join {
             let lead = settings.timetable_auto_join_lead_minutes.clamp(0, 30);
             let join_match = state.current_timetable_match(lead).ok().flatten();
+            let join_allowed = join_match.as_ref().is_some_and(|m| {
+                m.online_url.is_some()
+                    && is_course_auto_join_enabled(
+                        &m.course_title,
+                        &settings.timetable_auto_join_excluded_courses,
+                    )
+            });
             if timetable_joiner.should_join(
                 true,
                 join_match.as_ref().map(|m| m.occurrence_key.as_str()),
-                join_match.as_ref().and_then(|m| m.online_url.as_deref()).is_some(),
+                join_allowed,
                 in_meeting,
             ) {
                 if let Some(m) = join_match {
@@ -234,6 +241,10 @@ pub fn run_loop(app: AppHandle) {
             let _ = app.emit(EVENT, event);
         }
     }
+}
+
+fn is_course_auto_join_enabled(course_title: &str, excluded: &[String]) -> bool {
+    !excluded.iter().any(|item| item == course_title)
 }
 
 fn outcome(result: Result<(), String>, kind: &'static str, session_id: Option<String>) -> AutoEvent {
@@ -708,5 +719,13 @@ mod tests {
         joiner.mark_attempted("2026-12-17:4:Law");
         assert!(!joiner.should_join(true, Some("2026-12-17:4:Law"), true, false));
         assert!(joiner.should_join(true, Some("2026-12-17:5:Ethics"), true, false));
+    }
+
+    #[test]
+    fn excluded_online_courses_are_skipped_by_auto_join() {
+        let excluded = vec!["オンデマンド講義".to_string()];
+        assert!(!is_course_auto_join_enabled("オンデマンド講義", &excluded));
+        assert!(is_course_auto_join_enabled("法律の起源と現代社会に生きる法律", &excluded));
+        assert!(is_course_auto_join_enabled("オンデマンド講義", &[]));
     }
 }
