@@ -535,6 +535,21 @@ impl WorkerBridge {
         timeout: Duration,
         on_event: &mut dyn FnMut(&Value),
     ) -> Result<Value, WorkerError> {
+        self.call_cancellable(method, params, timeout, on_event, None)
+    }
+
+    fn call_cancellable(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        on_event: &mut dyn FnMut(&Value),
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<Value, WorkerError> {
+        let cancelled = || cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+        if cancelled() {
+            return Err(WorkerError::Crashed("cancelled".into()));
+        }
         self.ensure_started()?;
         let id = format!("req-{}", self.next_id);
         self.next_id += 1;
@@ -556,8 +571,17 @@ impl WorkerBridge {
 
         let deadline = Instant::now() + timeout;
         loop {
+            if cancelled() {
+                self.reset();
+                return Err(WorkerError::Crashed("cancelled".into()));
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
-            let recv = self.proc.as_ref().expect("worker running").rx.recv_timeout(remaining);
+            let recv = self
+                .proc
+                .as_ref()
+                .expect("worker running")
+                .rx
+                .recv_timeout(remaining.min(Duration::from_millis(100)));
             match recv {
                 Ok(raw) => {
                     let Ok(resp) = serde_json::from_str::<Value>(&raw) else {
@@ -575,6 +599,7 @@ impl WorkerBridge {
                     }
                     return Self::decode(resp);
                 }
+                Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
                 Err(RecvTimeoutError::Timeout) => {
                     self.mark_crashed(format!("request '{}' timed out", method));
                     return Err(WorkerError::Timeout(timeout));
@@ -640,7 +665,7 @@ impl WorkerBridge {
         policy: &SessionPolicy,
         target: &SummaryTarget,
     ) -> Result<Summary, WorkerError> {
-        self.summarize_with_progress(revision, template_id, custom_prompt, policy, target, &mut |_| {})
+        self.summarize_with_progress(revision, template_id, custom_prompt, policy, target, None, &mut |_| {})
     }
 
     /// `summarize` with live progress (stage, generated text, thinking) from the worker.
@@ -651,6 +676,7 @@ impl WorkerBridge {
         custom_prompt: Option<&str>,
         policy: &SessionPolicy,
         target: &SummaryTarget,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
         on_progress: &mut dyn FnMut(&Value),
     ) -> Result<Summary, WorkerError> {
         let mut params = json!({
@@ -669,7 +695,7 @@ impl WorkerBridge {
         } else {
             Duration::from_millis(self.config.request_timeout_ms.max(LLM_SUMMARY_TIMEOUT_MS))
         };
-        let mut v = self.call_with_events("summarize", params, timeout, on_progress)?;
+        let mut v = self.call_cancellable("summarize", params, timeout, on_progress, cancel)?;
         if let Some(o) = v.as_object_mut() {
             o.remove("__meta");
         }
@@ -684,10 +710,12 @@ impl WorkerBridge {
         passages: &[AnswerPassage],
         policy: &SessionPolicy,
         target: &SummaryTarget,
+        history: &[Value],
+        cancel: Option<&std::sync::atomic::AtomicBool>,
         on_progress: &mut dyn FnMut(&Value),
     ) -> Result<AnswerOutput, WorkerError> {
         let mut params = json!({
-            "question": question,
+            "question": question, "history":history,
             "passages": passages,
             "policy": policy,
             "provider": target.provider,
@@ -695,7 +723,7 @@ impl WorkerBridge {
         });
         target.add_to(&mut params);
         let timeout = Duration::from_millis(self.config.request_timeout_ms.max(LLM_ANSWER_TIMEOUT_MS));
-        let mut v = self.call_with_events("answer", params, timeout, on_progress)?;
+        let mut v = self.call_cancellable("answer", params, timeout, on_progress, cancel)?;
         if let Some(o) = v.as_object_mut() {
             o.remove("__meta");
         }

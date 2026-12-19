@@ -32,23 +32,23 @@ pub struct AutoEvent {
 }
 
 /// Poll Zoom meeting windows and timetable schedule, driving automatic recordings and URL joins.
-/// Runs on its own thread for the lifetime of the app; does nothing while all auto settings are off.
+/// Publishes detection changes even when automatic actions are disabled.
 pub fn run_loop(app: AppHandle) {
     let mut auto = ZoomAutoRecorder::default();
     let mut timetable_auto = TimetableAutoRecorder::default();
     let mut timetable_joiner = TimetableAutoJoiner::default();
+    let mut previous = None;
     let epoch = Instant::now();
     loop {
         std::thread::sleep(POLL);
         let state = app.state::<AppState>();
         let Ok(settings) = state.get_app_settings() else { continue };
-        let status = if settings.zoom_auto_start || settings.timetable_auto_join {
-            let Ok(courses) = state.list_courses() else { continue };
-            Some(crate::zoom_window::detect_zoom_meeting(&courses))
-        } else {
-            None
-        };
-        let in_meeting = status.as_ref().is_some_and(|s| s.in_meeting);
+        let detection = crate::zoom_window::detect_zoom_meeting(&[]);
+        if previous.as_ref() != Some(&detection) {
+            let _ = app.emit("zoom-detection-updated", &detection);
+            previous = Some(detection.clone());
+        }
+        let in_meeting = detection.in_meeting;
 
         // Schedule-driven automatic Zoom/online class URL join (off by default).
         if settings.timetable_auto_join {
@@ -100,7 +100,14 @@ pub fn run_loop(app: AppHandle) {
         let zoom_event = match action {
             AutoAction::None => None,
             AutoAction::Start => {
-                let status = status.unwrap_or_default();
+                let mut status = detection;
+                if let Some(title) = status.suggested_title.as_deref() {
+                    let Ok(courses) = state.list_courses() else { continue };
+                    if let Some((id, name)) = crate::zoom_window::match_course_for_title(title, &courses) {
+                        status.matched_course_id = Some(id);
+                        status.matched_course_name = Some(name);
+                    }
+                }
                 let tt_match = state
                     .current_timetable_match(crate::timetable::DEFAULT_LEAD_MINUTES)
                     .ok()

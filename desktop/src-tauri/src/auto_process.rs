@@ -128,16 +128,17 @@ where
         return report;
     };
 
-    report.summary = summarize(state, session_id, &revision_id, notify, &mut report.skipped);
+    report.summary = summarize(state, session_id, &revision_id, notify, &mut report.skipped, false);
     report
 }
 
-fn summarize(
+pub(crate) fn summarize(
     state: &AppState,
     session_id: &str,
     revision_id: &str,
     notify: &dyn Fn(),
     skipped: &mut Option<String>,
+    retry: bool,
 ) -> Option<Job> {
     let engine = match state.get_app_settings() {
         Ok(s) => s.summary_engine,
@@ -158,7 +159,10 @@ fn summarize(
         };
         // A Running job here is a leftover from an interrupted run (this run holds the session guard).
         // Skip if already succeeded or if a fallback summary was already persisted for this revision.
-        if job.status == JobStatus::Succeeded || job.result_ref.is_some() {
+        if job.status == JobStatus::Succeeded
+            || (!retry && job.result_ref.is_some())
+            || (retry && job.status == JobStatus::Running)
+        {
             return Some(job);
         }
         let block = auto_summary_block_reason(&engine);

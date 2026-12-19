@@ -145,6 +145,10 @@ pub fn run() {
             let recordings_dir = storage_location::recordings_dir(&data_dir);
             storage_location::run_cleanup(&data_dir, &recordings_dir, state.models.models_dir());
             app.manage(state);
+            let cleanup = app.handle().clone();
+            std::thread::Builder::new().name("lectra-retention".into()).spawn(move || {
+                if let Err(e) = cleanup.state::<AppState>().cleanup_audio() { eprintln!("Audio retention: {e}"); }
+            })?;
             let handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("lectra-zoom-auto".into())
@@ -216,6 +220,17 @@ pub fn run() {
             commands::delete_job,
             commands::clear_finished_jobs,
             commands::enqueue_local_job,
+            commands::preview_export_chunk,
+            commands::run_audio_retention_cleanup,
+            commands::update_course,
+            commands::delete_course,
+            commands::list_deleted_sessions,
+            commands::restore_session,
+            commands::empty_trash,
+            commands::cancel_chat_stream,
+            commands::cancel_session_summary,
+            commands::retry_job,
+            commands::test_cloud_llm_connection,
             commands::preview_export,
             commands::write_export_file,
             commands::get_app_settings,

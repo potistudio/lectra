@@ -429,3 +429,23 @@ def test_answer_records_last_thinking_from_stream():
     assert answer == "- 答え" and cited == ["C1"]
     assert adapter.last_thinking == "根拠を確認"
     assert any(e.get("is_cloud") is True and e.get("provider") == "gemini" for e in events)
+
+
+@pytest.mark.parametrize("provider", ["gemini", "anthropic", "openai"])
+def test_history_and_connection_probe(provider):
+    bodies = []
+
+    def transport(url, headers, body, timeout):
+        bodies.append(body)
+        return {"choices": [{"message": {"content": "OK"}}], "content": [{"type": "text", "text": "OK"}],
+                "candidates": [{"content": {"parts": [{"text": "OK"}]}}]}
+
+    adapter = CloudLLMAdapter(provider, "model", "fake", transport=transport)
+    history = [{"role": "user", "content": "first"}, {"role": "assistant", "content": "second"}]
+    adapter.answer("more", [{"ref": "C1", "text": "lecture"}], history=history)
+    if provider == "gemini":
+        assert [m["role"] for m in bodies[0]["contents"]] == ["user", "model", "user"]
+    else:
+        assert bodies[0]["messages"][-3:-1] == history
+    adapter.test_connection()
+    assert "Reply OK" in str(bodies[1]) and "first" not in str(bodies[1])

@@ -659,3 +659,16 @@ pub fn write_export(
         warnings: preview.warnings.clone(),
     })
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportPreviewChunk {
+    pub format: String,
+    pub content: String,
+    pub warnings: Vec<String>,
+    pub suggested_filename: String,
+    pub offset_lines: usize,
+    pub returned_lines: usize,
+    pub total_lines: usize,
+    pub total_bytes: usize,
+    pub has_more: bool,
+}

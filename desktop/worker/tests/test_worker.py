@@ -330,3 +330,23 @@ def test_answer_method_returns_cited_refs_and_requires_an_llm(models_dir: Path, 
     assert bad["error"]["code"] == "LLM_UNAVAILABLE"
     cloud = worker.handle_request({"id": "c", "method": "answer", "params": {**params, "provider": "openai", "api_key": "k"}})
     assert cloud["error"]["code"] == "POLICY_DENIED"
+
+
+def test_answer_history_and_cloud_test_policy(models_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bodies = []
+
+    def transport(url, headers, body, timeout):
+        bodies.append(body)
+        return {"choices": [{"message": {"content": "answer [C1]"}}]}
+
+    _patch_local_adapter(monkeypatch, transport=transport)
+    worker = worker_module.LocalInferenceWorker(models_dir)
+    history = [{"role": "user", "content": "first"}, {"role": "assistant", "content": "second"}]
+    params = {"question": "more", "passages": [{"ref": "C1", "text": "lecture"}], "history": history,
+              "provider": "llamacpp", "model_id": "m", "base_url": "http://127.0.0.1:5001"}
+    assert worker.handle_request({"id": "h", "method": "answer", "params": params})["ok"]
+    assert bodies[0]["messages"][1:-1] == history
+    params["history"] = [{"role": "system", "content": "invalid"}]
+    assert worker.handle_request({"id": "i", "method": "answer", "params": params})["error"]["code"] == "INVALID_PARAMS"
+    denied = worker.handle_request({"id": "p", "method": "test_cloud", "params": {"provider": "openai"}})
+    assert denied["error"]["code"] == "POLICY_DENIED"

@@ -54,6 +54,9 @@ pub const MIC_TRACK_ID: &str = "mic";
 pub const ZOOM_TRACK_ID: &str = "zoom";
 
 pub struct AppState {
+    pub(crate) chat_cancels: CancelMap,
+    summary_cancels: CancelMap,
+    preview_cache: Mutex<Option<(String, ExportPreview, Vec<usize>)>>,
     /// Shared with the audio capture thread, which persists chunks while recording.
     pub store: Arc<Mutex<LocalStore>>,
     pub recorder: Mutex<RecordingController>,
@@ -202,6 +205,9 @@ impl AppState {
         Self {
             store: Arc::new(Mutex::new(store)),
             recorder: Mutex::new(recorder),
+            chat_cancels: Default::default(),
+            summary_cancels: Default::default(),
+            preview_cache: Default::default(),
             worker: Mutex::new(WorkerBridge::new(worker)),
             models,
             llm: crate::llm_runtime::LlmRuntime::new(data_dir.clone(), downloader.clone()),
@@ -576,10 +582,18 @@ impl AppState {
             return Err("stop the recording before deleting this session".into());
         }
         let store = lock(&self.store);
+        self.delete_locked(&store, session_id, mode)
+    }
+
+    fn delete_locked(&self, store: &LocalStore, session_id: &str, mode: DeleteMode) -> Result<DeletionReport, String> {
         let report = store.delete_session(session_id, mode).map_err(err)?;
         // The playback cache is derived data: drop it with the session.
         lock(&self.playback).remove(session_id);
-        let _ = std::fs::remove_dir_all(self.playback_cache_dir(session_id));
+        *lock(&self.preview_cache) = None;
+        let path = self.playback_cache_dir(session_id);
+        if path.try_exists().map_err(err)? {
+            std::fs::remove_dir_all(path).map_err(err)?;
+        }
         Ok(report)
     }
 
@@ -867,6 +881,7 @@ impl AppState {
         if !has_utterance {
             return Err("要約できる発話がありません / No speech available to summarize".into());
         }
+        let cancel = CancelGuard::start(&self.summary_cancels, &revision.session_id)?;
         let mut fallback_reason = None;
         let mut summary = None;
         if target.provider == SummaryTarget::EXTRACTIVE {
@@ -880,9 +895,18 @@ impl AppState {
             }));
             let attempt = self.prepare_target(target.clone()).and_then(|(target, _lease)| {
                 lock(&self.worker)
-                    .summarize_with_progress(revision, template_id, custom_prompt, policy, &target, &mut |data| progress(data))
+                    .summarize_with_progress(
+                        revision,
+                        template_id,
+                        custom_prompt,
+                        policy,
+                        &target,
+                        Some(&cancel.0),
+                        &mut |data| progress(data),
+                    )
                     .map_err(err)
             });
+            cancel.check()?;
             match attempt {
                 Ok(s) => {
                     let store = lock(&self.store);
@@ -906,6 +930,7 @@ impl AppState {
 
         let store = lock(&self.store);
         store.verify_summary_citations(&summary).map_err(err)?;
+        cancel.check()?;
         store.save_summary(&summary).map_err(err)?;
         Ok(SummaryOutcome { summary, used_fallback, fallback_reason: if used_fallback { fallback_reason } else { None } })
     }
@@ -1913,3 +1938,5 @@ pub async fn open_timetable_url(app: AppHandle, url: String) -> Result<(), Strin
     })
     .await
 }
+
+include!("maintenance.rs");

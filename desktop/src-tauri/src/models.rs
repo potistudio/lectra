@@ -354,7 +354,7 @@ pub struct AppSettings {
     pub zoom_join_mic: String,
     /// Preferred video state when joining Zoom via Lectra (`"off"` | `"on"`).
     pub zoom_join_video: String,
-    /// Retention period in days (0 = unlimited, SPEC-01 §11). Stored only; not yet enforced.
+    /// Retention period in days (0 = unlimited, SPEC-01 §11). Expired local audio is removed, preserving transcripts and summaries.
     pub retention_days: i64,
 }
 
@@ -393,4 +393,26 @@ impl Default for AppSettings {
             retention_days: 365,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RetentionCleanupReport {
+    pub retention_days: u32,
+    pub sessions_cleaned: usize,
+    pub files_removed: usize,
+    pub bytes_freed: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeletedSessionItem {
+    #[serde(flatten)]
+    pub session: SessionMetadata,
+    pub deleted_at: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloudTestResult {
+    pub ok: bool,
+    pub provider: String,
+    pub model_id: String,
+    pub latency_ms: u64,
+    pub message: String,
 }

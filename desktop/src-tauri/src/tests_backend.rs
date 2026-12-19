@@ -1163,7 +1163,7 @@ for line in sys.stdin:
     };
     let passages = vec![crate::worker_bridge::AnswerPassage { reference: "C1".into(), label: "x".into(), text: "y".into() }];
     let out = w
-        .answer("q", &passages, &SessionPolicy::default(), &target, &mut |d| {
+        .answer("q", &passages, &SessionPolicy::default(), &target, &[],None, &mut |d| {
             seen.push(d["text"].as_str().unwrap_or_default().to_string())
         })
         .unwrap();
@@ -1255,4 +1255,91 @@ fn builtin_llm_summary_live() {
     }
     assert!(state.llm.server_running());
     state.llm.shutdown();
+}
+
+#[test]
+fn retention_preserves_revisions_summaries_and_course_sessions() {
+    let dir = tempdir().unwrap();
+    let state = AppState::new(LocalStore::open(dir.path()).unwrap(), unavailable_worker());
+    let course = lock_store(&state)
+        .create_course("course", None, vec![])
+        .unwrap();
+    let sid = state
+        .start_manual_recording("lecture", Some(course.course_id.clone()), vec![])
+        .unwrap()
+        .session_id;
+    state
+        .append_recording_chunk("remote", 0, 1000, 16000, 1, 0, "audio/wav", "wav", b"pcm")
+        .unwrap();
+    state.stop_recording().unwrap();
+    let rev = {
+        let store = lock_store(&state);
+        assert!(store.update_course(&course.course_id, " ").is_err());
+        assert_eq!(
+            store
+                .update_course(&course.course_id, " new ")
+                .unwrap()
+                .name,
+            "new"
+        );
+        assert!(store.delete_course(&course.course_id).unwrap());
+        let mut session = store.get_session(&sid).unwrap();
+        assert!(session.course_id.is_none());
+        session.ended_at = Some("2000-01-01T00:00:00Z".into());
+        store.save_session(&session).unwrap();
+        let rev = simulated_asr_revision(&sid, &store.list_audio_chunks(&sid).unwrap());
+        store.save_transcript_revision(&rev, true).unwrap();
+        rev
+    };
+    let summary = state
+        .create_local_summary(&sid, "lecture_summary", false)
+        .unwrap();
+    let opts = md_opts("md");
+    let preview = state.preview_export(&sid, &opts).unwrap();
+    let first = state.chunk(&sid, &opts, 0, 1).unwrap();
+    let rest = state.chunk(&sid, &opts, 1, usize::MAX).unwrap();
+    assert!(first.has_more);
+    assert!(!rest.has_more);
+    assert_eq!(first.content + &rest.content, preview.content);
+    {
+        let store = lock_store(&state);
+        assert_eq!(
+            store.purge_expired_audio(0, None).unwrap().sessions_cleaned,
+            0
+        );
+        assert_eq!(
+            store
+                .purge_expired_audio(1, Some(&sid))
+                .unwrap()
+                .sessions_cleaned,
+            0
+        );
+        let report = store.purge_expired_audio(1, None).unwrap();
+        assert_eq!(report.sessions_cleaned, 1);
+        assert!(report.bytes_freed >= 3);
+        assert!(store.list_audio_chunks(&sid).unwrap().is_empty());
+        assert_eq!(
+            store
+                .get_transcript_revision(&rev.revision_id)
+                .unwrap()
+                .segments
+                .len(),
+            1
+        );
+        assert_eq!(
+            store.list_summaries(&sid).unwrap()[0].summary_id,
+            summary.summary.summary_id
+        );
+        store.delete_session(&sid, DeleteMode::Soft).unwrap();
+        assert_eq!(store.list_deleted_sessions().unwrap().len(), 1);
+        store.restore_deleted_session(&sid).unwrap();
+        assert!(store.list_deleted_sessions().unwrap().is_empty());
+    }
+    state.delete_session(&sid, DeleteMode::Soft).unwrap();
+    let cache = state.playback_cache_dir(&sid);
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("test.wav"), b"pcm").unwrap();
+    assert_eq!(state.empty_trash().unwrap(), 1);
+    assert!(!cache.exists());
+    assert_eq!(state.empty_trash().unwrap(), 0);
 }

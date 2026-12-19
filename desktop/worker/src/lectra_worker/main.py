@@ -225,7 +225,14 @@ class LocalInferenceWorker:
         if not hasattr(adapter, "answer"):
             raise RequestError("LLM_UNAVAILABLE", "answering questions requires an instruction-following model")
         try:
-            answer, cited = adapter.answer(question, passages, self._progress_sink(req_id))
+            history = params.get("history") or []
+            if not isinstance(history, list) or not all(
+                isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)
+                for m in history
+            ):
+                raise RequestError("INVALID_PARAMS", "invalid history")
+            kwargs = {"history": [{"role": m["role"], "content": m["content"]} for m in history]} if history else {}
+            answer, cited = adapter.answer(question, passages, self._progress_sink(req_id), **kwargs)
         except LLMProviderError as exc:
             raise RequestError("LLM_UNAVAILABLE", str(exc)) from None
         thinking = str(getattr(adapter, "last_thinking", "") or "").strip() or None
@@ -260,6 +267,13 @@ class LocalInferenceWorker:
             if method == "summarize":
                 result, meta = self._summarize(params, req_id)
                 return {"id": req_id, "ok": True, "result": result, "meta": meta}
+            if method == "test_cloud":
+                self._guard_cloud(params)
+                adapter = self._summary_adapter(params)
+                if not isinstance(adapter, CloudLLMAdapter):
+                    raise RequestError("INVALID_PARAMS", "cloud provider required")
+                adapter.test_connection()
+                return {"id": req_id, "ok": True, "result": {"ok": True}}
             if method == "answer":
                 return {"id": req_id, "ok": True, "result": self._answer(params, req_id)}
             if method == "embed":

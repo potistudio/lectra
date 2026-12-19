@@ -2007,3 +2007,103 @@ impl LocalStore {
         Ok(rows > 0)
     }
 }
+
+use crate::models::{DeletedSessionItem, RetentionCleanupReport};
+impl LocalStore {
+    pub fn update_course(&self, id: &str, name: &str) -> StorageResult<Course> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(StorageError::Invalid("empty course name".into()));
+        }
+        self.conn.execute(
+            "UPDATE courses SET name=?1,updated_at=?2 WHERE course_id=?3",
+            params![name, Utc::now().to_rfc3339(), id],
+        )?;
+        self.list_courses()?
+            .into_iter()
+            .find(|c| c.course_id == id)
+            .ok_or_else(|| StorageError::Invalid("unknown course".into()))
+    }
+    pub fn delete_course(&self, id: &str) -> StorageResult<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE sessions SET course_id=NULL WHERE course_id=?1",
+            [id],
+        )?;
+        tx.execute(
+            "UPDATE chat_sessions SET course_id=NULL WHERE course_id=?1",
+            [id],
+        )?;
+        let count = tx.execute("DELETE FROM courses WHERE course_id=?1", [id])?;
+        tx.commit()?;
+        Ok(count > 0)
+    }
+    pub fn list_deleted_sessions(&self) -> StorageResult<Vec<DeletedSessionItem>> {
+        let mut q=self.conn.prepare("SELECT session_id, device_id, source, title, course_id, started_at, ended_at, duration_ms, recording_state, tags_json, policy_json, version, current_revision_id, deleted_at FROM sessions WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")?;
+        let rows = q.query_map([], |r| {
+            Ok(DeletedSessionItem {
+                session: Self::row_to_session(r)?,
+                deleted_at: r.get(13)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+    pub fn purge_expired_audio(
+        &self,
+        days: u32,
+        active: Option<&str>,
+    ) -> StorageResult<RetentionCleanupReport> {
+        self.purge_with_cache(days, active, |_, _| Ok(()))
+    }
+    pub(crate) fn purge_with_cache(
+        &self,
+        days: u32,
+        active: Option<&str>,
+        mut cleanup: impl FnMut(&str, &mut RetentionCleanupReport) -> StorageResult<()>,
+    ) -> StorageResult<RetentionCleanupReport> {
+        let mut report = RetentionCleanupReport {
+            retention_days: days,
+            ..Default::default()
+        };
+        if days == 0 {
+            return Ok(report);
+        }
+        let mut q=self.conn.prepare("SELECT session_id FROM sessions WHERE julianday(COALESCE(ended_at,started_at)) < julianday('now')-?1 AND session_id IS NOT ?2 AND EXISTS(SELECT 1 FROM audio_chunks WHERE audio_chunks.session_id=sessions.session_id)")?;
+        let ids = q
+            .query_map(params![days, active], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in ids {
+            validate_session_id(&id)?;
+            let dir = self.session_dir(&id);
+            let chunks = self.list_audio_chunks(&id)?;
+            for rel in chunks
+                .iter()
+                .map(|c| c.relative_path.as_str())
+                .chain(["manifest.json"])
+            {
+                let path = dir.join(rel);
+                let meta = match fs::symlink_metadata(&path) {
+                    Ok(m) => m,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e.into()),
+                };
+                let root = dir.canonicalize()?;
+                if !meta.is_file()
+                    || root.parent() != Some(dir.parent().unwrap().canonicalize()?.as_path())
+                    || (rel != "manifest.json"
+                        && !path.canonicalize()?.starts_with(root.join("audio")))
+                {
+                    return Err(StorageError::Invalid("invalid audio path".into()));
+                }
+                fs::remove_file(path)?;
+                report.files_removed += 1;
+                report.bytes_freed += meta.len();
+            }
+            cleanup(&id, &mut report)?;
+            self.conn
+                .execute("DELETE FROM audio_chunks WHERE session_id=?1", [&id])?;
+            report.sessions_cleaned += 1;
+        }
+        Ok(report)
+    }
+}

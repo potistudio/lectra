@@ -214,8 +214,17 @@ fn seg_text(rev: &TranscriptRevision, i: usize) -> &str {
 
 impl AppState {
     /// Relevant passages for a question within the sessions in scope.
+    #[cfg(test)]
     fn retrieve_passages(&self, question: &str, course_id: Option<&str>) -> Result<Vec<Passage>, String> {
-        let plan = plan_query(question);
+        self.retrieve_with_history(question, course_id, &[])
+    }
+    fn retrieve_with_history(
+        &self,
+        question: &str,
+        course_id: Option<&str>,
+        history: &[serde_json::Value],
+    ) -> Result<Vec<Passage>, String> {
+        let plan = history_plan(question, history);
         let store = lock(&self.store);
         let sessions: Vec<SessionMetadata> = store
             .list_sessions()
@@ -314,15 +323,38 @@ impl AppState {
         provider: &str,
         progress: &dyn Fn(&serde_json::Value),
     ) -> Result<ChatAnswer, String> {
+        self.ask_with_history(question, course_id, provider, progress, &[], "ja", None)
+    }
+    fn ask_with_history(
+        &self,
+        question: &str,
+        course_id: Option<&str>,
+        provider: &str,
+        progress: &dyn Fn(&serde_json::Value),
+        history: &[serde_json::Value],
+        locale: &str,
+        cancel: Option<&crate::commands::CancelGuard>,
+    ) -> Result<ChatAnswer, String> {
         let question = question.trim();
         if question.is_empty() || question.chars().count() > 2000 {
-            return Err("質問を1〜2,000文字で入力してください / Enter a question of 1–2,000 characters".into());
+            return Err((if locale == "en" {
+                "Enter a question of 1–2,000 characters"
+            } else {
+                "質問を1〜2,000文字で入力してください"
+            })
+            .into());
         }
         let is_cloud = provider == "cloud";
         progress(&json!({"stage": "searching", "is_cloud": is_cloud}));
-        let mut passages = self.retrieve_passages(question, course_id)?;
+        let mut passages = self.retrieve_with_history(question, course_id, history)?;
         let settings = self.get_app_settings()?;
 
+        // Prior local replies can quote passages that lack cloud consent.
+        let history = if is_cloud && settings.summary_engine != "cloud" {
+            &[][..]
+        } else {
+            history
+        };
         let mut withheld = 0usize;
         let target = if is_cloud {
             // When the user has explicitly selected "cloud" in settings, allow using all sessions
@@ -408,7 +440,15 @@ impl AppState {
                 let policy = SessionPolicy { cloud_ai_allowed: is_cloud, ..Default::default() };
                 self.prepare_target(target).and_then(|(target, _lease)| {
                     lock(&self.worker)
-                        .answer(question, &refs, &policy, &target, &mut |d| progress(d))
+                        .answer(
+                            question,
+                            &refs,
+                            &policy,
+                            &target,
+                            history,
+                            cancel.map(|c| c.0.as_ref()),
+                            &mut |d| progress(d),
+                        )
                         .map(|out| (out, target))
                         .map_err(|e| e.to_string())
                 })
@@ -416,6 +456,9 @@ impl AppState {
             Err(e) => Err(e),
         };
 
+        if let Some(c) = cancel {
+            c.check()?;
+        }
         match attempt {
             Ok((out, target)) => {
                 let cited: Vec<ChatCitation> = out
@@ -466,13 +509,29 @@ pub(crate) async fn ask_lectures(
     question: String,
     course_id: Option<String>,
     provider: Option<String>,
+    chat_id: Option<String>,
+    locale: Option<String>,
 ) -> Result<ChatAnswer, String> {
     let handle = app.clone();
     blocking(app, move |s| {
+        let guard = crate::commands::CancelGuard::start(&s.chat_cancels, &request_id)?;
+        let mut history = vec![];
+        if let Some(id) = chat_id {
+            let detail = lock(&s.store).get_chat_session(&id).map_err(|e| e.to_string())?;
+            history = prior_messages(detail.messages, &question);
+        }
         let emit = |data: &serde_json::Value| {
             let _ = handle.emit("chat-progress", json!({ "request_id": request_id, "data": data }));
         };
-        s.ask_lectures(&question, course_id.as_deref(), provider.as_deref().unwrap_or("local"), &emit)
+        s.ask_with_history(
+            &question,
+            course_id.as_deref(),
+            provider.as_deref().unwrap_or("local"),
+            &emit,
+            &history,
+            locale.as_deref().unwrap_or("ja"),
+            Some(&guard),
+        )
     })
     .await
 }
@@ -742,4 +801,68 @@ mod tests {
         assert!(store.delete_chat_session(&created.chat_id).unwrap());
         assert!(store.list_chat_sessions().unwrap().is_empty());
     }
+}
+
+fn prior_messages(mut messages: Vec<StoredChatMessage>, q: &str) -> Vec<serde_json::Value> {
+    if messages
+        .last()
+        .is_some_and(|m| m.role == "user" && m.content.trim() == q.trim())
+    {
+        messages.pop();
+    }
+    let mut remaining = 6000;
+    let mut result = vec![];
+    for m in messages
+        .into_iter()
+        .rev()
+        .filter(|m| matches!(m.role.as_str(), "user" | "assistant"))
+        .take(8)
+    {
+        if remaining == 0 {
+            break;
+        }
+        let content: String = m.content.chars().take(remaining).collect();
+        remaining -= content.chars().count();
+        result.push(json!({"role":m.role,"content":content}));
+    }
+    result.reverse();
+    result
+}
+fn history_plan(q: &str, history: &[serde_json::Value]) -> QueryPlan {
+    let mut plan = plan_query(q);
+    if plan.terms.len() < 2 || matches!(q, "もっと詳しく" | "箇条書きにして") {
+        if let Some(prev) = history
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .and_then(|m| m["content"].as_str())
+        {
+            for (term, _) in plan_query(prev).terms {
+                if !plan.terms.iter().any(|(t, _)| t == &term) {
+                    plan.terms.push((term, 1.0))
+                }
+            }
+        }
+    }
+    plan
+}
+
+#[cfg(test)]
+#[test]
+fn follow_up_history_is_bounded_and_deduplicated() {
+    let message = |text: &str| serde_json::from_value(json!({"id":"x","role":"user","content":text})).unwrap();
+    let history = prior_messages(
+        vec![
+            message(&"語".repeat(7000)),
+            message("量子力学"),
+            message("もっと詳しく"),
+        ],
+        "もっと詳しく",
+    );
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0]["content"].as_str().unwrap().chars().count(), 5996);
+    assert!(history_plan("もっと詳しく", &history)
+        .terms
+        .iter()
+        .any(|(t, w)| t == "量子力学" && *w == 1.0));
 }

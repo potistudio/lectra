@@ -21,7 +21,7 @@ use thiserror::Error;
 pub const MAX_PLAYBACK_BYTES: u64 = 768 * 1024 * 1024;
 /// Silence inserted for a single gap is capped (corrupt metadata must not allocate GBs).
 const MAX_GAP_MS: i64 = 6 * 60 * 60 * 1000;
-const WAVEFORM_POINTS: usize = 32_768;
+const WAVEFORM_POINTS: usize = 4_096;
 
 #[derive(Debug, Error)]
 pub enum SessionAudioError {
@@ -329,7 +329,20 @@ pub fn prepare_playback(
                 duration_ms: hit.duration_ms,
                 converted: hit.converted,
                 version,
-                waveform_peaks: hit.waveform_peaks,
+                waveform_peaks: hit.waveform_peaks.map(|v| {
+                    let n = v.len();
+                    if n <= WAVEFORM_POINTS {
+                        return v;
+                    }
+                    (0..WAVEFORM_POINTS)
+                        .map(|i| {
+                            v[i * n / WAVEFORM_POINTS..(i + 1) * n / WAVEFORM_POINTS]
+                                .iter()
+                                .copied()
+                                .fold(0., f32::max)
+                        })
+                        .collect()
+                }),
             });
         }
     }
@@ -500,6 +513,16 @@ mod tests {
         fs::remove_file(dir.path().join("audio/mic/a.wav")).unwrap();
         let again = prepare_playback(&chunks, dir.path(), &cache, &dir.path().join("tmp")).unwrap();
         assert_eq!(again, first);
+        let meta_path = cache.join(format!("{}.json", first.version));
+        let mut meta: CacheMeta = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+        let mut old = vec![0.0; 32_768];
+        old[7] = 0.9;
+        meta.waveform_peaks = Some(old);
+        fs::write(meta_path, serde_json::to_vec(&meta).unwrap()).unwrap();
+        let hit = prepare_playback(&chunks, dir.path(), &cache, &dir.path().join("tmp")).unwrap();
+        let peaks = hit.waveform_peaks.unwrap();
+        assert_eq!(peaks.len(), 4096);
+        assert_eq!(peaks[0], 0.9);
         // New chunk set → new version, old cache files removed.
         fs::write(dir.path().join("audio/mic/a.wav"), &a).unwrap();
         let mut more = chunks.clone();
