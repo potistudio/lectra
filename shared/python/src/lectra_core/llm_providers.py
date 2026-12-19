@@ -50,7 +50,7 @@ CLOUD_PROVIDERS = ("openai", "anthropic", "gemini", "openrouter")
 # Characters of transcript sent in one request. Longer lectures are summarized part by part and
 # the partial notes are merged in a final request (the [S<n>] markers stay valid throughout).
 LOCAL_MAX_CHARS = 12_000
-CLOUD_MAX_CHARS = 60_000
+CLOUD_MAX_CHARS = 200_000
 LOCAL_TIMEOUT_S = 900.0
 CLOUD_TIMEOUT_S = 300.0
 
@@ -240,8 +240,12 @@ def _scrub(message: str, secret: str | None) -> str:
     return message[:500]
 
 
-_RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
-_RETRY_BACKOFF_S = (2.0, 5.0, 10.0)
+# Retry only genuine transient server errors (5xx), at most once.
+# Never auto-retry HTTP 429 (rate-limit / daily quota) or request timeouts: retrying 429 after a
+# few seconds cannot clear a 60s RPM window or daily RPD cap and only burns extra quota, and a
+# timed-out cloud request was usually already counted server-side.
+_RETRYABLE_HTTP_STATUSES = frozenset({500, 502, 503, 504})
+_RETRY_BACKOFF_S = (3.0,)
 
 
 def _format_http_error(exc: urllib.error.HTTPError) -> str:
@@ -278,7 +282,6 @@ def _build_post_request(url: str, headers: dict[str, str], body: dict) -> urllib
 
 
 def http_post_json(url: str, headers: dict[str, str], body: dict, timeout: float) -> dict:
-    loopback = is_loopback_url(url)
     for attempt in range(len(_RETRY_BACKOFF_S) + 1):
         req = _build_post_request(url, headers, body)
         try:
@@ -292,9 +295,6 @@ def http_post_json(url: str, headers: dict[str, str], body: dict, timeout: float
                 continue
             raise LLMProviderError(_format_http_error(exc)) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            if not loopback and _is_timeout_error(exc) and attempt < len(_RETRY_BACKOFF_S):
-                time.sleep(_retry_delay(attempt))
-                continue
             reason = getattr(exc, "reason", exc)
             raise LLMProviderError(f"接続できません: {reason}") from None
         except ValueError as exc:
@@ -321,10 +321,9 @@ def http_post_ndjson(
     """POST and feed each JSON object of a streamed reply to ``on_json``: newline-delimited JSON
     or server-sent events (``data: {...}`` lines, OpenAI-compatible servers).
 
-    Retries transient HTTP errors (429/5xx) and pre-stream timeouts with exponential backoff
-    as long as no chunks have been emitted yet.
+    Retries transient 5xx errors at most once as long as no chunks have been emitted yet.
+    HTTP 429 and timeouts are surfaced immediately without retrying so API quota is never burned.
     """
-    loopback = is_loopback_url(url)
     for attempt in range(len(_RETRY_BACKOFF_S) + 1):
         req = _build_post_request(url, headers, body)
         received_any = False
@@ -352,9 +351,6 @@ def http_post_ndjson(
                 continue
             raise LLMProviderError(_format_http_error(exc)) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            if not received_any and not loopback and _is_timeout_error(exc) and attempt < len(_RETRY_BACKOFF_S):
-                time.sleep(_retry_delay(attempt))
-                continue
             reason = getattr(exc, "reason", exc)
             raise LLMProviderError(f"接続できません: {reason}") from None
 

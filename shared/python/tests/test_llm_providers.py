@@ -365,7 +365,7 @@ def test_openai_and_anthropic_cloud_streaming():
     assert any(e.get("thinking") == "t" for e in events)
 
 
-def test_http_post_ndjson_retries_on_503_before_succeeding(monkeypatch):
+def test_http_post_ndjson_retries_on_503_once_before_succeeding(monkeypatch):
     import io
     import urllib.error
 
@@ -381,7 +381,7 @@ def test_http_post_ndjson_retries_on_503_before_succeeding(monkeypatch):
 
     def fake_urlopen(req, timeout):
         attempts[0] += 1
-        if attempts[0] <= 2:
+        if attempts[0] == 1:
             raise urllib.error.HTTPError(
                 req.full_url,
                 503,
@@ -395,9 +395,46 @@ def test_http_post_ndjson_retries_on_503_before_succeeding(monkeypatch):
     monkeypatch.setattr(llm_providers.time, "sleep", sleeps.append)
     seen: list[dict] = []
     llm_providers.http_post_ndjson("https://generativelanguage.googleapis.com/x", {}, {}, 10.0, seen.append)
-    assert attempts[0] == 3
-    assert sleeps == [2.0, 5.0]
+    assert attempts[0] == 2
+    assert sleeps == [3.0]
     assert len(seen) == 1
+
+
+def test_http_post_never_retries_429_or_timeout(monkeypatch):
+    import io
+    import urllib.error
+
+    attempts = [0]
+    sleeps: list[float] = []
+
+    def fake_429(req, timeout):
+        attempts[0] += 1
+        raise urllib.error.HTTPError(
+            req.full_url,
+            429,
+            "Too Many Requests",
+            hdrs={"Retry-After": "2"},
+            fp=io.BytesIO(b'{"error":{"message":"quota exceeded"}}'),
+        )
+
+    monkeypatch.setattr(llm_providers.urllib.request, "urlopen", fake_429)
+    monkeypatch.setattr(llm_providers.time, "sleep", sleeps.append)
+    with pytest.raises(LLMProviderError, match="HTTP 429"):
+        llm_providers.http_post_ndjson("https://generativelanguage.googleapis.com/x", {}, {}, 10.0, lambda _: None)
+    assert attempts[0] == 1
+    assert sleeps == []
+
+    attempts[0] = 0
+
+    def fake_timeout(req, timeout):
+        attempts[0] += 1
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(llm_providers.urllib.request, "urlopen", fake_timeout)
+    with pytest.raises(LLMProviderError):
+        llm_providers.http_post_ndjson("https://generativelanguage.googleapis.com/x", {}, {}, 10.0, lambda _: None)
+    assert attempts[0] == 1
+    assert sleeps == []
 
 
 def test_gemini_requests_thoughts_and_falls_back_when_unsupported():
