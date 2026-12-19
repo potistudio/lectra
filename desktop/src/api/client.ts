@@ -110,6 +110,37 @@ export interface ChatCitation {
   start_ms: number;
 }
 
+export interface ChatNote {
+  type: "warning" | "information";
+  text: string;
+}
+
+export interface StoredChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  thinking?: string | null;
+  citations?: ChatCitation[];
+  note?: ChatNote | null;
+  model_label?: string | null;
+  created_at?: string;
+}
+
+export interface ChatSessionSummary {
+  chat_id: string;
+  title: string;
+  course_id: string | null;
+  provider: "local" | "cloud";
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatSessionDetail {
+  session: ChatSessionSummary;
+  messages: StoredChatMessage[];
+}
+
 export interface ChatAnswer {
   answer: string;
   thinking?: string | null;
@@ -1484,6 +1515,109 @@ export const desktopApi = {
     };
   },
 
+  async listChatSessions(): Promise<ChatSessionSummary[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<ChatSessionSummary[]>("list_chat_sessions");
+    }
+    return readDemoChatSessions()
+      .map((d) => ({ ...d.session, message_count: d.messages.length }))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  },
+
+  async getChatSession(chatId: string): Promise<ChatSessionDetail> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<ChatSessionDetail>("get_chat_session", { chatId });
+    }
+    const found = readDemoChatSessions().find((d) => d.session.chat_id === chatId);
+    if (!found) throw new Error("Chat session not found");
+    return found;
+  },
+
+  async createChatSession(
+    title: string,
+    courseId: string | null,
+    provider: "local" | "cloud"
+  ): Promise<ChatSessionSummary> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<ChatSessionSummary>("create_chat_session", { title, courseId, provider });
+    }
+    const now = new Date().toISOString();
+    const session: ChatSessionSummary = {
+      chat_id: crypto.randomUUID(),
+      title: title.trim() || "新しいチャット",
+      course_id: courseId,
+      provider,
+      message_count: 0,
+      created_at: now,
+      updated_at: now,
+    };
+    const all = readDemoChatSessions();
+    writeDemoChatSessions([{ session, messages: [] }, ...all]);
+    return session;
+  },
+
+  async updateChatSession(
+    chatId: string,
+    patch: { title?: string; courseId?: string | null; provider?: "local" | "cloud" }
+  ): Promise<ChatSessionSummary> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<ChatSessionSummary>("update_chat_session", {
+        chatId,
+        title: patch.title ?? null,
+        courseId: patch.courseId ?? null,
+        clearCourseId: patch.courseId === null ? true : null,
+        provider: patch.provider ?? null,
+      });
+    }
+    const all = readDemoChatSessions();
+    const idx = all.findIndex((d) => d.session.chat_id === chatId);
+    if (idx < 0) throw new Error("Chat session not found");
+    const cur = all[idx];
+    const updated: ChatSessionSummary = {
+      ...cur.session,
+      title: patch.title !== undefined ? patch.title : cur.session.title,
+      course_id: patch.courseId !== undefined ? patch.courseId : cur.session.course_id,
+      provider: patch.provider !== undefined ? patch.provider : cur.session.provider,
+      updated_at: new Date().toISOString(),
+    };
+    all[idx] = { ...cur, session: updated };
+    writeDemoChatSessions(all);
+    return updated;
+  },
+
+  async appendChatMessage(
+    chatId: string,
+    message: StoredChatMessage
+  ): Promise<ChatSessionSummary> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<ChatSessionSummary>("append_chat_message", { chatId, message });
+    }
+    const all = readDemoChatSessions();
+    const idx = all.findIndex((d) => d.session.chat_id === chatId);
+    if (idx < 0) throw new Error("Chat session not found");
+    const cur = all[idx];
+    const now = new Date().toISOString();
+    const nextMessages = [...cur.messages, { ...message, created_at: message.created_at ?? now }];
+    const updated: ChatSessionSummary = {
+      ...cur.session,
+      message_count: nextMessages.length,
+      updated_at: now,
+    };
+    all[idx] = { session: updated, messages: nextMessages };
+    writeDemoChatSessions(all);
+    return updated;
+  },
+
+  async deleteChatSession(chatId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<boolean>("delete_chat_session", { chatId });
+    }
+    const all = readDemoChatSessions();
+    const next = all.filter((d) => d.session.chat_id !== chatId);
+    writeDemoChatSessions(next);
+    return next.length < all.length;
+  },
+
   async listJobs(): Promise<Job[]> {
     if (isTauriRuntime()) {
       return tauriInvoke<Job[]>("list_jobs");
@@ -2025,3 +2159,24 @@ const EMPTY_TIMETABLE_SUMMARY: TimetableSummary = {
   next_match: null,
 };
 let demoTimetableSummary: TimetableSummary = { ...EMPTY_TIMETABLE_SUMMARY };
+
+const DEMO_CHAT_STORAGE_KEY = "lectra.demo.chatSessions.v1";
+
+function readDemoChatSessions(): ChatSessionDetail[] {
+  try {
+    const raw = window.localStorage.getItem(DEMO_CHAT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ChatSessionDetail[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeDemoChatSessions(sessions: ChatSessionDetail[]): void {
+  try {
+    window.localStorage.setItem(DEMO_CHAT_STORAGE_KEY, JSON.stringify(sessions));
+  } catch {
+    // Ignore storage quota errors in demo mode
+  }
+}

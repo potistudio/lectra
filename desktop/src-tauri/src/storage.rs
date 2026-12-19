@@ -1,3 +1,6 @@
+use crate::chat::{
+    ChatCitation, ChatNote, ChatSessionDetail, ChatSessionSummary, StoredChatMessage,
+};
 use crate::models::{
     AudioChunk, Course, DeleteMode, DeletionReport, ExecutionTarget, Job, JobKind, JobStatus,
     RecordingManifest, RecordingState, RevisionInfo, SearchHit, Segment, SessionMetadata,
@@ -248,6 +251,40 @@ impl LocalStore {
         Self::ensure_column(conn, "connector_bindings", "last_error", "TEXT")?;
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (2, ?1)",
+            params![Utc::now().to_rfc3339()],
+        )?;
+
+        // v3: persistent AI chat sessions and messages for resume support.
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                chat_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                course_id TEXT,
+                provider TEXT NOT NULL DEFAULT 'local',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                message_id TEXT PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                thinking TEXT,
+                citations_json TEXT NOT NULL DEFAULT '[]',
+                note_json TEXT,
+                model_label TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (chat_id) REFERENCES chat_sessions(chat_id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id
+                ON chat_messages(chat_id, created_at);
+            "#,
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (3, ?1)",
             params![Utc::now().to_rfc3339()],
         )?;
         Ok(())
@@ -1759,5 +1796,214 @@ impl LocalStore {
             }
         }
         Ok(())
+    }
+
+    // ------------------------------------------------------------------ AI chat sessions
+
+    pub fn list_chat_sessions(&self) -> StorageResult<Vec<ChatSessionSummary>> {
+        let mut stmt = self.conn.prepare(
+            r#"
+            SELECT s.chat_id, s.title, s.course_id, s.provider,
+                   (SELECT COUNT(*) FROM chat_messages m WHERE m.chat_id = s.chat_id) AS msg_count,
+                   s.created_at, s.updated_at
+            FROM chat_sessions s
+            ORDER BY s.updated_at DESC, s.created_at DESC
+            "#,
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ChatSessionSummary {
+                    chat_id: r.get(0)?,
+                    title: r.get(1)?,
+                    course_id: r.get(2)?,
+                    provider: r.get(3)?,
+                    message_count: r.get(4)?,
+                    created_at: r.get(5)?,
+                    updated_at: r.get(6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn get_chat_session_summary(&self, chat_id: &str) -> StorageResult<ChatSessionSummary> {
+        self.conn
+            .query_row(
+                r#"
+                SELECT s.chat_id, s.title, s.course_id, s.provider,
+                       (SELECT COUNT(*) FROM chat_messages m WHERE m.chat_id = s.chat_id) AS msg_count,
+                       s.created_at, s.updated_at
+                FROM chat_sessions s
+                WHERE s.chat_id = ?1
+                "#,
+                params![chat_id],
+                |r| {
+                    Ok(ChatSessionSummary {
+                        chat_id: r.get(0)?,
+                        title: r.get(1)?,
+                        course_id: r.get(2)?,
+                        provider: r.get(3)?,
+                        message_count: r.get(4)?,
+                        created_at: r.get(5)?,
+                        updated_at: r.get(6)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| StorageError::NotFound(format!("chat session {chat_id}")))
+    }
+
+    pub fn get_chat_session(&self, chat_id: &str) -> StorageResult<ChatSessionDetail> {
+        let session = self.get_chat_session_summary(chat_id)?;
+        let mut stmt = self.conn.prepare(
+            r#"
+            SELECT message_id, role, content, thinking, citations_json, note_json, model_label, created_at
+            FROM chat_messages
+            WHERE chat_id = ?1
+            ORDER BY created_at ASC, rowid ASC
+            "#,
+        )?;
+        let messages = stmt
+            .query_map(params![chat_id], |r| {
+                let citations_raw: String = r.get(4)?;
+                let note_raw: Option<String> = r.get(5)?;
+                let citations: Vec<ChatCitation> =
+                    serde_json::from_str(&citations_raw).unwrap_or_default();
+                let note: Option<ChatNote> =
+                    note_raw.and_then(|s| serde_json::from_str(&s).ok());
+                Ok(StoredChatMessage {
+                    id: r.get(0)?,
+                    role: r.get(1)?,
+                    content: r.get(2)?,
+                    thinking: r.get(3)?,
+                    citations,
+                    note,
+                    model_label: r.get(6)?,
+                    created_at: r.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ChatSessionDetail { session, messages })
+    }
+
+    pub fn create_chat_session(
+        &self,
+        title: &str,
+        course_id: Option<&str>,
+        provider: &str,
+    ) -> StorageResult<ChatSessionSummary> {
+        let clean_title: String = title.trim().chars().take(120).collect();
+        let clean_title = if clean_title.is_empty() {
+            "新しいチャット".to_string()
+        } else {
+            clean_title
+        };
+        let clean_provider = if provider == "cloud" { "cloud" } else { "local" };
+        let now = Utc::now().to_rfc3339();
+        let chat_id = Uuid::new_v4().to_string();
+        self.conn.execute(
+            r#"
+            INSERT INTO chat_sessions (chat_id, title, course_id, provider, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "#,
+            params![chat_id, clean_title, course_id, clean_provider, now, now],
+        )?;
+        Ok(ChatSessionSummary {
+            chat_id,
+            title: clean_title,
+            course_id: course_id.map(str::to_string),
+            provider: clean_provider.to_string(),
+            message_count: 0,
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    pub fn update_chat_session(
+        &self,
+        chat_id: &str,
+        title: Option<&str>,
+        course_id: Option<Option<&str>>,
+        provider: Option<&str>,
+    ) -> StorageResult<ChatSessionSummary> {
+        let mut current = self.get_chat_session_summary(chat_id)?;
+        if let Some(t) = title {
+            let trimmed: String = t.trim().chars().take(120).collect();
+            if !trimmed.is_empty() {
+                current.title = trimmed;
+            }
+        }
+        if let Some(c) = course_id {
+            current.course_id = c.map(str::to_string);
+        }
+        if let Some(p) = provider {
+            current.provider = if p == "cloud" { "cloud".into() } else { "local".into() };
+        }
+        let now = Utc::now().to_rfc3339();
+        self.conn.execute(
+            r#"
+            UPDATE chat_sessions
+            SET title = ?2, course_id = ?3, provider = ?4, updated_at = ?5
+            WHERE chat_id = ?1
+            "#,
+            params![chat_id, current.title, current.course_id, current.provider, now],
+        )?;
+        self.get_chat_session_summary(chat_id)
+    }
+
+    pub fn append_chat_message(
+        &self,
+        chat_id: &str,
+        msg: &StoredChatMessage,
+    ) -> StorageResult<ChatSessionSummary> {
+        if !matches!(msg.role.as_str(), "user" | "assistant") {
+            return Err(StorageError::Invalid("chat message role must be user or assistant".into()));
+        }
+        // Verify parent session exists before inserting.
+        let _ = self.get_chat_session_summary(chat_id)?;
+        let message_id = if msg.id.trim().is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            msg.id.clone()
+        };
+        let created_at = if msg.created_at.trim().is_empty() {
+            Utc::now().to_rfc3339()
+        } else {
+            msg.created_at.clone()
+        };
+        let citations_json = serde_json::to_string(&msg.citations)?;
+        let note_json = msg.note.as_ref().map(serde_json::to_string).transpose()?;
+        self.conn.execute(
+            r#"
+            INSERT OR REPLACE INTO chat_messages
+                (message_id, chat_id, role, content, thinking, citations_json, note_json, model_label, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "#,
+            params![
+                message_id,
+                chat_id,
+                msg.role,
+                msg.content,
+                msg.thinking,
+                citations_json,
+                note_json,
+                msg.model_label,
+                created_at
+            ],
+        )?;
+        let now = Utc::now().to_rfc3339();
+        self.conn.execute(
+            "UPDATE chat_sessions SET updated_at = ?2 WHERE chat_id = ?1",
+            params![chat_id, now],
+        )?;
+        self.get_chat_session_summary(chat_id)
+    }
+
+    pub fn delete_chat_session(&self, chat_id: &str) -> StorageResult<bool> {
+        let rows = self.conn.execute(
+            "DELETE FROM chat_sessions WHERE chat_id = ?1",
+            params![chat_id],
+        )?;
+        Ok(rows > 0)
     }
 }

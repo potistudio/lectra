@@ -130,6 +130,47 @@ pub struct ChatCitation {
     pub start_ms: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatNote {
+    #[serde(rename = "type")]
+    pub note_type: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StoredChatMessage {
+    pub id: String,
+    pub role: String,
+    pub content: String,
+    #[serde(default)]
+    pub thinking: Option<String>,
+    #[serde(default)]
+    pub citations: Vec<ChatCitation>,
+    #[serde(default)]
+    pub note: Option<ChatNote>,
+    #[serde(default)]
+    pub model_label: Option<String>,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatSessionSummary {
+    pub chat_id: String,
+    pub title: String,
+    pub course_id: Option<String>,
+    pub provider: String,
+    pub message_count: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatSessionDetail {
+    pub session: ChatSessionSummary,
+    pub messages: Vec<StoredChatMessage>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatAnswer {
     pub answer: String,
@@ -436,6 +477,89 @@ pub(crate) async fn ask_lectures(
     .await
 }
 
+#[tauri::command]
+pub(crate) async fn list_chat_sessions(app: AppHandle) -> Result<Vec<ChatSessionSummary>, String> {
+    blocking(app, |s| lock(&s.store).list_chat_sessions().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub(crate) async fn get_chat_session(
+    app: AppHandle,
+    chat_id: String,
+) -> Result<ChatSessionDetail, String> {
+    blocking(app, move |s| {
+        lock(&s.store)
+            .get_chat_session(&chat_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn create_chat_session(
+    app: AppHandle,
+    title: Option<String>,
+    course_id: Option<String>,
+    provider: Option<String>,
+) -> Result<ChatSessionSummary, String> {
+    blocking(app, move |s| {
+        lock(&s.store)
+            .create_chat_session(
+                title.as_deref().unwrap_or("新しいチャット"),
+                course_id.as_deref(),
+                provider.as_deref().unwrap_or("local"),
+            )
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn update_chat_session(
+    app: AppHandle,
+    chat_id: String,
+    title: Option<String>,
+    course_id: Option<String>,
+    clear_course_id: Option<bool>,
+    provider: Option<String>,
+) -> Result<ChatSessionSummary, String> {
+    blocking(app, move |s| {
+        let course_patch = if clear_course_id == Some(true) {
+            Some(None)
+        } else {
+            course_id.as_deref().map(Some)
+        };
+        lock(&s.store)
+            .update_chat_session(&chat_id, title.as_deref(), course_patch, provider.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn append_chat_message(
+    app: AppHandle,
+    chat_id: String,
+    message: StoredChatMessage,
+) -> Result<ChatSessionSummary, String> {
+    blocking(app, move |s| {
+        lock(&s.store)
+            .append_chat_message(&chat_id, &message)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn delete_chat_session(app: AppHandle, chat_id: String) -> Result<bool, String> {
+    blocking(app, move |s| {
+        lock(&s.store)
+            .delete_chat_session(&chat_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,5 +682,64 @@ mod tests {
         let t = terms("What is the deadline of the report?");
         assert!(t.contains(&"deadline".to_string()) && t.contains(&"report".to_string()));
         assert!(!t.contains(&"what".to_string()));
+    }
+
+    #[test]
+    fn chat_sessions_persist_and_resume_with_messages_and_thinking() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::storage::LocalStore::open(dir.path()).unwrap();
+
+        let created = store
+            .create_chat_session("試験範囲について", None, "cloud")
+            .unwrap();
+        assert_eq!(created.message_count, 0);
+        assert_eq!(created.provider, "cloud");
+
+        let user_msg = StoredChatMessage {
+            id: "m1".into(),
+            role: "user".into(),
+            content: "試験範囲は？".into(),
+            thinking: None,
+            citations: vec![],
+            note: None,
+            model_label: None,
+            created_at: String::new(),
+        };
+        store.append_chat_message(&created.chat_id, &user_msg).unwrap();
+
+        let assistant_msg = StoredChatMessage {
+            id: "m2".into(),
+            role: "assistant".into(),
+            content: "第1〜5回です。".into(),
+            thinking: Some("第5回の発言を確認しました。".into()),
+            citations: vec![ChatCitation {
+                session_id: "s1".into(),
+                title: "第5回".into(),
+                segment_id: Some("seg1".into()),
+                start_ms: 1000,
+            }],
+            note: None,
+            model_label: Some("gemini · gemini-2.5-flash".into()),
+            created_at: String::new(),
+        };
+        let updated = store
+            .append_chat_message(&created.chat_id, &assistant_msg)
+            .unwrap();
+        assert_eq!(updated.message_count, 2);
+
+        let list = store.list_chat_sessions().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].chat_id, created.chat_id);
+
+        let resumed = store.get_chat_session(&created.chat_id).unwrap();
+        assert_eq!(resumed.messages.len(), 2);
+        assert_eq!(
+            resumed.messages[1].thinking.as_deref(),
+            Some("第5回の発言を確認しました。")
+        );
+        assert_eq!(resumed.messages[1].citations.len(), 1);
+
+        assert!(store.delete_chat_session(&created.chat_id).unwrap());
+        assert!(store.list_chat_sessions().unwrap().is_empty());
     }
 }
