@@ -912,18 +912,13 @@ impl AppState {
                     let store = lock(&self.store);
                     match store.verify_summary_citations(&s) {
                         Ok(()) => summary = Some(s),
-                        Err(e) => fallback_reason = Some(format!("summary rejected: {}", err(e))),
+                        Err(e) => return Err(format!("要約の引用検証に失敗しました: {}", err(e))),
                     }
                 }
-                Err(e) => fallback_reason = Some(err(e)),
+                Err(e) => return Err(err(e)),
             }
         } else {
             fallback_reason = Some("worker not requested".into());
-        }
-        if custom_prompt.is_some() {
-            if let Some(reason) = fallback_reason {
-                return Err(reason);
-            }
         }
         let used_fallback = summary.is_none() && fallback_reason.is_some();
         let summary = summary.unwrap_or_else(|| extractive_summary(revision, template_id));

@@ -157,8 +157,12 @@ fn offline_90_minute_chunked_session_lifecycle() {
     };
     assert_eq!(revision.segments.last().unwrap().end_ms, NINETY_MIN_MS);
 
-    // Summarize: worker unavailable -> extractive fallback, citations verified against source.
-    let summary = state.create_local_summary(&sid, "lecture_summary", true).unwrap();
+    // Summarize: when worker is requested and unavailable, fail clearly instead of saving a bogus extractive summary.
+    assert!(state.create_local_summary(&sid, "lecture_summary", true).is_err());
+    assert_eq!(lock_store(&state).list_summaries(&sid).unwrap().len(), 0);
+
+    // Explicit non-worker extractive summary still produces verified citations.
+    let summary = state.create_local_summary(&sid, "lecture_summary", false).unwrap();
     assert!(summary.used_fallback);
     assert!(summary.fallback_reason.is_some());
     assert!(!summary.summary.citations.is_empty());
@@ -659,7 +663,7 @@ fn worker_crash_does_not_affect_recorder() {
         let chunks = store.list_audio_chunks(&s.session_id).unwrap();
         store.save_transcript_revision(&simulated_asr_revision(&s.session_id, &chunks), true).unwrap();
     }
-    assert!(state.create_local_summary(&s.session_id, "lecture_summary", true).unwrap().used_fallback);
+    assert!(state.create_local_summary(&s.session_id, "lecture_summary", true).is_err());
 
     // Manual reset re-enables starts.
     assert_eq!(state.worker_reset().state, WorkerState::NotStarted);

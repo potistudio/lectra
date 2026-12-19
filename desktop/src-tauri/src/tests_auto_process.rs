@@ -2,7 +2,7 @@
 //! the ASR step is faked through `run`'s `transcribe` parameter, except where the real native
 //! path is expected to fail (no CrispASR runtime installed).
 
-use crate::auto_process::{auto_summary_block_reason, run, SUMMARY_TEMPLATE_ID};
+use crate::auto_process::{auto_summary_block_reason, run};
 use crate::commands::{AppState, TranscribeOutcome};
 use crate::models::*;
 use crate::storage::LocalStore;
@@ -90,27 +90,22 @@ fn successful_asr_is_followed_by_one_summary_and_reruns_do_not_duplicate() {
     assert!(report.skipped.is_none(), "{:?}", report.skipped);
     assert_eq!(report.asr.unwrap().status, JobStatus::Succeeded);
     let summary_job = report.summary.unwrap();
-    // Default engine is the built-in AI with no model installed, so the local fallback is saved
-    // and the job is marked Failed rather than falsely Succeeded.
+    // Default engine is the built-in AI with no model installed: fail honestly without saving
+    // a bogus extractive summary.
     assert_eq!(summary_job.status, JobStatus::Failed);
+    assert!(summary_job.error.is_some());
     assert!(notified.get() >= 3, "start, after ASR, after summary");
 
     let session = state.store.lock().unwrap().get_session(&sid).unwrap();
     let revision_id = session.current_revision_id.unwrap();
     assert_eq!(summary_job.input_revision_id.as_deref(), Some(revision_id.as_str()));
-    let summaries = state.store.lock().unwrap().list_summaries(&sid).unwrap();
-    assert_eq!(summaries.len(), 1);
-    assert_eq!(summary_job.result_ref.as_deref(), Some(summaries[0].summary_id.as_str()));
-    assert_eq!(summaries[0].template_id, SUMMARY_TEMPLATE_ID);
-    assert_eq!(summaries[0].revision_id, revision_id);
-    assert!(summary_job.error.as_deref().unwrap().starts_with("fallback (extractive):"));
+    assert!(state.store.lock().unwrap().list_summaries(&sid).unwrap().is_empty());
     // The unedited ASR revision is untouched.
     let rev = state.store.lock().unwrap().get_transcript_revision(&revision_id).unwrap();
     assert_eq!(rev.segments[0].verbatim, "今週の課題はレポートの提出です。");
 
     let again = run(&state, &sid, &|| {}, fake_asr);
     assert_eq!(again.summary.unwrap().job_id, summary_job.job_id);
-    assert_eq!(state.store.lock().unwrap().list_summaries(&sid).unwrap().len(), 1);
     assert_eq!(jobs(&state, &sid, JobKind::Summarize).len(), 1);
 }
 

@@ -100,13 +100,12 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
   const thinking = progress?.thinking ?? "";
   const isThinkingNow = Boolean(thinking) && !text;
 
-  // Accumulate distinct process steps so the user can see what happened up to this point.
+  // Accumulate only meaningful prior milestones (e.g., search hits, multi-part progress)
+  // without repeating the currently displayed header stageLabel.
   useEffect(() => {
     if (!progress) return;
     let step: ProcessStep | null = null;
-    if (progress.stage === "searching") {
-      step = { key: "searching", label: t.stages.searching };
-    } else if (progress.stage === "retrieved") {
+    if (progress.stage === "retrieved") {
       const count = progress.passage_count ?? 0;
       const srcs = progress.sources?.slice(0, 3) ?? [];
       const more = (progress.sources?.length ?? 0) > 3 ? "…" : "";
@@ -114,14 +113,6 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
         key: "retrieved",
         label: t.stages.retrieved.replace("{count}", String(count)),
         detail: srcs.length > 0 ? t.sourcesSummary.replace("{sources}", `${srcs.join("、")}${more}`) : undefined,
-      };
-    } else if (progress.stage === "starting") {
-      const lbl = isCloud
-        ? t.stages.startingCloud.replace("{provider}", providerLabel)
-        : t.stages.starting;
-      step = {
-        key: "starting",
-        label: resolvedModelId ? `${lbl} (${resolvedModelId})` : lbl,
       };
     } else if (progress.stage === "part") {
       step = {
@@ -132,13 +123,6 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
       };
     } else if (progress.stage === "merge") {
       step = { key: "merge", label: t.stages.merge };
-    } else if (progress.thinking && !progress.text) {
-      step = { key: "thinking", label: t.stages.thinking };
-    } else if (progress.text) {
-      step = {
-        key: "streaming",
-        label: progress.stage === "answer" ? t.stages.answer : t.stages.generate,
-      };
     }
     if (!step) return;
     setSteps((prev) => {
@@ -150,7 +134,7 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
       }
       return [...prev, step!];
     });
-  }, [progress, isCloud, providerLabel, resolvedModelId, t]);
+  }, [progress, t]);
 
   const stageLabel = (() => {
     if (isThinkingNow) return t.stages.thinking;
@@ -170,10 +154,8 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
     return (t.stages as Record<string, string>)[stage] ?? t.stages.generate;
   })();
 
-  const waiting = !text && !thinking;
-  const waitingCopy = isCloud
-    ? t.waitingCloud.replace("{provider}", providerLabel)
-    : t.waitingLocal;
+  const visibleSteps = steps.filter((s) => s.label !== stageLabel);
+  const showLocalWaitingHint = !isCloud && !text && !thinking;
   const determinate =
     stage === "part" && progress?.total
       ? Math.round(((progress.part ?? 1) - 1) / progress.total * 100)
@@ -211,26 +193,19 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
         aria-label={stageLabel}
       />
 
-      {steps.length > 0 && (
+      {visibleSteps.length > 0 && (
         <ul className="generation-steps" aria-label={t.processSteps}>
-          {steps.map((s, idx) => {
-            const isCurrent = idx === steps.length - 1;
-            return (
-              <li key={s.key} className={`generation-step${isCurrent ? " is-current" : ""}`}>
-                <SymIcon
-                  name={isCurrent ? "sparkles" : "check-circle"}
-                  size="xs"
-                  className={isCurrent ? "sd-icon-primary" : "sd-icon-positive"}
-                />
-                <span>{s.label}</span>
-                {s.detail && <span className="muted"> — {s.detail}</span>}
-              </li>
-            );
-          })}
+          {visibleSteps.map((s) => (
+            <li key={s.key} className="generation-step">
+              <SymIcon name="check-circle" size="xs" className="sd-icon-positive" />
+              <span>{s.label}</span>
+              {s.detail && <span className="muted"> — {s.detail}</span>}
+            </li>
+          ))}
         </ul>
       )}
 
-      {waiting && <div className="muted">{waitingCopy}</div>}
+      {showLocalWaitingHint && <div className="muted">{t.waitingLocal}</div>}
 
       {thinking && (
         <div className="stack-xs">

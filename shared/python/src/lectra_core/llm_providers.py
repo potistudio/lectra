@@ -689,18 +689,42 @@ class CloudLLMAdapter(_ChatSummarizer):
         if self.stream_transport is not None:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{quote(self.model_id, safe='')}:streamGenerateContent?alt=sse"
             # Request thought summaries so thinking-capable Gemini models stream their reasoning.
-            # If the selected model does not support thinkingConfig (HTTP 400), retry cleanly without it.
-            body_with_thoughts = {
-                **body,
-                "generationConfig": {"thinkingConfig": {"includeThoughts": True}},
-            }
-            try:
-                return self._stream_gemini(url, headers, body_with_thoughts, on_delta)
-            except LLMProviderError as exc:
-                msg = str(exc).lower()
-                if "http 400" in msg and ("thinking" in msg or "includethoughts" in msg or "generationconfig" in msg):
-                    return self._stream_gemini(url, headers, body, on_delta)
-                raise
+            # Gemini 3/4 models default to `thinkingLevel: "high"`, which can spend minutes thinking
+            # on a 90-minute lecture and hit timeouts; default to `low` for responsive summaries/chat,
+            # falling back cleanly if the model rejects `thinkingLevel` or `thinkingConfig` (HTTP 400).
+            model_lower = self.model_id.lower()
+            candidates: list[dict] = []
+            if model_lower.startswith(("gemini-3", "gemini-4")):
+                candidates.append(
+                    {
+                        **body,
+                        "generationConfig": {
+                            "thinkingConfig": {"thinkingLevel": "low", "includeThoughts": True}
+                        },
+                    }
+                )
+            candidates.append(
+                {
+                    **body,
+                    "generationConfig": {"thinkingConfig": {"includeThoughts": True}},
+                }
+            )
+            candidates.append(body)
+            last_err: LLMProviderError | None = None
+            for idx, payload in enumerate(candidates):
+                try:
+                    return self._stream_gemini(url, headers, payload, on_delta)
+                except LLMProviderError as exc:
+                    msg = str(exc).lower()
+                    is_config_400 = "http 400" in msg and (
+                        "thinking" in msg or "includethoughts" in msg or "generationconfig" in msg
+                    )
+                    if is_config_400 and idx + 1 < len(candidates):
+                        last_err = exc
+                        continue
+                    raise
+            assert last_err is not None
+            raise last_err
         resp = self.transport(
             f"https://generativelanguage.googleapis.com/v1beta/models/{quote(self.model_id, safe='')}:generateContent",
             headers,

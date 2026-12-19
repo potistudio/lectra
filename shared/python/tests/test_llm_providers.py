@@ -449,3 +449,19 @@ def test_history_and_connection_probe(provider):
         assert bodies[0]["messages"][-3:-1] == history
     adapter.test_connection()
     assert "Reply OK" in str(bodies[1]) and "first" not in str(bodies[1])
+
+
+def test_gemini4_uses_low_thinking_level_with_fallback():
+    seen: list[dict] = []
+
+    def stream_transport(url, headers, body, timeout, on_json):
+        seen.append(body)
+        if len(seen) == 1:
+            raise LLMProviderError("HTTP 400: thinkingLevel not supported")
+        on_json({"candidates": [{"content": {"parts": [{"text": "thought", "thought": True}, {"text": "answer"}]}}]})
+
+    adapter = CloudLLMAdapter("gemini", "gemini-4-hydrogen", "key", stream_transport=stream_transport)
+    out = adapter.chat("sys", "usr")
+    assert out == "answer"
+    assert seen[0]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low", "includeThoughts": True}
+    assert seen[1]["generationConfig"]["thinkingConfig"] == {"includeThoughts": True}

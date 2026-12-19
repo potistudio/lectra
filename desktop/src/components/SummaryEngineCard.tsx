@@ -183,13 +183,6 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
       icon: "cloud",
       iconClass: "sd-icon-primary",
     },
-    {
-      id: "extractive",
-      title: t.extractiveTitle,
-      desc: t.extractiveDesc,
-      icon: "file-text",
-      iconClass: "sd-icon-muted",
-    },
   ];
 
   const modelState = (m: ModelItem) =>
