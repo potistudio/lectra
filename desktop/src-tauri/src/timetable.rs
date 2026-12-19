@@ -74,6 +74,8 @@ pub struct TimetableCourse {
     pub cancelled_dates: Vec<String>,
     pub moves: Vec<TimetableMove>,
     pub is_online: bool,
+    #[serde(default)]
+    pub online_url: Option<String>,
 }
 
 // ------------------------------------------------------------------ resolution outputs (UI + Rust)
@@ -92,6 +94,8 @@ pub struct TimetableMatch {
     pub end_time: String,
     pub room: Option<String>,
     pub is_online: bool,
+    #[serde(default)]
+    pub online_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -199,6 +203,85 @@ fn default_week() -> String {
     "every".into()
 }
 
+/// Validate and normalize an online class URL (Zoom / web meeting link).
+/// Only `http://`, `https://`, and `zoommtg://` URLs without whitespace, control characters,
+/// or embedded credentials are accepted.
+pub fn sanitize_online_url(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return None;
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("zoommtg://"))
+    {
+        return None;
+    }
+    // Reject embedded userinfo (`scheme://user:pass@host`) or strings flagged as secrets.
+    if let Some(after_scheme) = trimmed.split_once("://").map(|(_, rest)| rest) {
+        let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+        if authority.is_empty() || authority.contains('@') {
+            return None;
+        }
+    }
+    if settings::looks_like_secret(trimmed) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+/// Open a validated online class URL using the OS default handler (browser / Zoom client).
+pub fn open_online_url(url: &str) -> Result<(), String> {
+    let clean = sanitize_online_url(Some(url))
+        .ok_or_else(|| "有効なオンライン授業 URL（https:// / http:// / zoommtg://）ではありません".to_string())?;
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let verb: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+        let target: Vec<u16> = OsStr::new(&clean).encode_wide().chain(Some(0)).collect();
+        // SAFETY: `verb` and `target` are NUL-terminated UTF-16 strings that outlive the call;
+        // ShellExecuteW bypasses cmd.exe so query strings with `&` are preserved intact.
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        } as isize;
+        if rc <= 32 {
+            return Err(format!("URL を開けませんでした (ShellExecuteW error {rc})"));
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&clean)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&clean)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
 fn normalize_table(raw: RawTimetable) -> Result<NormalizedTimetable, String> {
     let mut terms = Vec::new();
     for term in raw.terms {
@@ -279,7 +362,8 @@ fn normalize_table(raw: RawTimetable) -> Result<NormalizedTimetable, String> {
                 .as_deref()
                 .is_some_and(|r| r.contains("オンライン") || r.to_ascii_lowercase().contains("online"))
         });
-        let has_online_url = c.online_url.as_deref().is_some_and(|u| !u.trim().is_empty());
+        let online_url = sanitize_online_url(c.online_url.as_deref());
+        let has_online_url = online_url.is_some();
         courses.push(TimetableCourse {
             title,
             terms: c.terms.into_iter().map(|t| t.trim().to_owned()).collect(),
@@ -287,6 +371,7 @@ fn normalize_table(raw: RawTimetable) -> Result<NormalizedTimetable, String> {
             cancelled_dates,
             moves,
             is_online: room_online || has_online_url,
+            online_url,
         });
     }
 
@@ -557,6 +642,7 @@ impl TimetableData {
                         end_time: end_str,
                         room: occ.room.clone(),
                         is_online: course.is_online,
+                        online_url: course.online_url.clone(),
                     };
 
                     if in_window {
@@ -614,6 +700,17 @@ impl TimetableData {
 
     pub fn resolve_now(&self, lead_minutes: i64) -> Option<TimetableMatch> {
         self.resolve_at(Local::now().naive_local(), lead_minutes)
+    }
+
+    /// Check whether `url` matches an online URL present in the imported timetable.
+    pub fn contains_online_url(&self, url: &str) -> bool {
+        let Some(clean) = sanitize_online_url(Some(url)) else {
+            return false;
+        };
+        self.tables
+            .iter()
+            .flat_map(|t| t.courses.iter())
+            .any(|c| c.online_url.as_deref() == Some(clean.as_str()))
     }
 }
 
@@ -685,6 +782,9 @@ mod tests {
         assert_eq!(m.session_number, 3);
         assert_eq!(m.suggested_title, "法律の起源と現代社会に生きる法律 #3");
         assert!(m.is_online);
+        assert_eq!(m.online_url.as_deref(), Some("https://example.zoom.us/j/123"));
+        assert!(data.contains_online_url("https://example.zoom.us/j/123"));
+        assert!(!data.contains_online_url("https://evil.example/phish"));
 
         // With 0-minute lead time, 14:15 is before start, 14:20 is inside.
         assert!(data.resolve_at(dt("2026-12-17 14:15"), 0).is_none());
@@ -723,5 +823,22 @@ mod tests {
         assert_eq!(loaded, data);
         clear_timetable(&store).unwrap();
         assert!(load_timetable(&store).unwrap().is_none());
+    }
+
+    #[test]
+    fn sanitize_online_url_rejects_unsafe_schemes_and_credentials() {
+        assert_eq!(
+            sanitize_online_url(Some(" https://us02web.zoom.us/j/12345?pwd=abc ")),
+            Some("https://us02web.zoom.us/j/12345?pwd=abc".into())
+        );
+        assert_eq!(
+            sanitize_online_url(Some("zoommtg://zoom.us/join?confno=12345")),
+            Some("zoommtg://zoom.us/join?confno=12345".into())
+        );
+        assert_eq!(sanitize_online_url(Some("javascript:alert(1)")), None);
+        assert_eq!(sanitize_online_url(Some("file:///C:/Windows/cmd.exe")), None);
+        assert_eq!(sanitize_online_url(Some("https://user:pass@zoom.us/j/1")), None);
+        assert_eq!(sanitize_online_url(Some("https://zoom.us/j/1?password=secret")), None);
+        assert_eq!(sanitize_online_url(Some("https://zoom.us/j/1 && calc")), None);
     }
 }

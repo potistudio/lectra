@@ -698,9 +698,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             <div className="switch-row">
               <Switch
                 label={t.zoomAuto.autoStartLabel}
-                helperText={
-                  zoomCaptureSupported ? t.zoomAuto.autoStartHint : t.zoomAuto.unsupportedNote
-                }
+                helperText={zoomCaptureSupported ? undefined : t.zoomAuto.unsupportedNote}
                 disabled={!zoomCaptureSupported}
                 checked={settings.zoomAutoStart}
                 onCheckedChange={(details) =>
@@ -708,6 +706,19 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                     zoomAutoStart: details.checked,
                     autoRecordZoom: details.checked,
                   })
+                }
+              />
+            </div>
+            <div className="switch-row">
+              <Switch
+                label={t.zoomAuto.autoStopLabel}
+                helperText={
+                  zoomCaptureSupported ? t.zoomAuto.autoStopHint : t.zoomAuto.unsupportedNote
+                }
+                disabled={!zoomCaptureSupported || !settings.zoomAutoStart}
+                checked={settings.zoomAutoStop}
+                onCheckedChange={(details) =>
+                  onUpdateSettings({ zoomAutoStop: details.checked })
                 }
               />
             </div>

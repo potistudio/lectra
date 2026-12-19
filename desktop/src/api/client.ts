@@ -50,7 +50,7 @@ export interface StorageLocations {
 
 /** Emitted by the Rust Zoom / timetable auto-recorder (`zoom_auto.rs`). */
 export interface ZoomAutoRecordEvent {
-  kind: "started" | "waiting_for_reconnect" | "reconnected" | "resumed" | "stopped" | "error";
+  kind: "started" | "waiting_for_reconnect" | "reconnected" | "resumed" | "stopped" | "joined" | "error";
   source?: "zoom" | "timetable";
   session_id: string | null;
   message: string | null;
@@ -207,7 +207,10 @@ export interface LocalSettingsState {
   autoRecordZoom: boolean;
   zoomAutoFillTitle: boolean;
   zoomAutoStart: boolean;
+  zoomAutoStop: boolean;
   timetableAutoStart: boolean;
+  timetableAutoJoin: boolean;
+  timetableAutoJoinLeadMinutes: number;
   zoomGraceSeconds: number;
   captureMic: boolean;
   defaultAsrModel: string;
@@ -298,6 +301,7 @@ export interface TimetableMatch {
   end_time: string;
   room: string | null;
   is_online: boolean;
+  online_url: string | null;
 }
 
 export interface TimetableSummary {
@@ -567,7 +571,7 @@ let demoSessions: SessionMetadata[] = [
     ended_at: "2026-12-08T01:30:00Z",
     duration_ms: 5_400_000,
     recording_state: "finalized",
-    tags: ["lecture", "governance"],
+    tags: [],
     policy: createDefaultPolicy(),
     version: 1,
     current_revision_id: REV_1_ORIG,
@@ -649,7 +653,10 @@ let demoSettings: LocalSettingsState = {
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
+  zoomAutoStop: true,
   timetableAutoStart: false,
+  timetableAutoJoin: false,
+  timetableAutoJoinLeadMinutes: 5,
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
@@ -809,7 +816,10 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     autoRecordZoom: Boolean(raw.auto_record_enabled),
     zoomAutoFillTitle: raw.zoom_auto_fill_title !== undefined ? Boolean(raw.zoom_auto_fill_title) : true,
     zoomAutoStart: Boolean(raw.zoom_auto_start ?? false),
+    zoomAutoStop: raw.zoom_auto_stop !== undefined ? Boolean(raw.zoom_auto_stop) : true,
     timetableAutoStart: Boolean(raw.timetable_auto_start ?? false),
+    timetableAutoJoin: Boolean(raw.timetable_auto_join ?? false),
+    timetableAutoJoinLeadMinutes: Number(raw.timetable_auto_join_lead_minutes ?? 5),
     zoomGraceSeconds: Math.round(Number(raw.reconnect_grace_ms ?? 30_000) / 1000),
     captureMic: Boolean(raw.microphone_enabled ?? false),
     defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
@@ -838,7 +848,10 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     auto_record_enabled: s.autoRecordZoom,
     zoom_auto_fill_title: s.zoomAutoFillTitle,
     zoom_auto_start: s.zoomAutoStart,
+    zoom_auto_stop: s.zoomAutoStop,
     timetable_auto_start: s.timetableAutoStart,
+    timetable_auto_join: s.timetableAutoJoin,
+    timetable_auto_join_lead_minutes: s.timetableAutoJoinLeadMinutes,
     reconnect_grace_ms: s.zoomGraceSeconds * 1000,
     asr_model_id: s.defaultAsrModel,
     live_asr_model_id: s.liveAsrModel,
@@ -1087,7 +1100,7 @@ export const desktopApi = {
       return tauriInvoke<SessionMetadata>("start_manual_recording", {
         title: title.trim() || "新規ローカル録音",
         courseId,
-        tags: ["manual"],
+        tags: [],
         audioSource,
       });
     }
@@ -1105,7 +1118,7 @@ export const desktopApi = {
       ended_at: null,
       duration_ms: 0,
       recording_state: "recording",
-      tags: ["manual"],
+      tags: [],
       policy: createDefaultPolicy(),
       version: 1,
       current_revision_id: null,
@@ -1213,7 +1226,7 @@ export const desktopApi = {
     if (!picked) return null;
     const res = await tauriInvoke<{ session: SessionMetadata; warnings: string[] }>("import_audio_file", {
       path: picked,
-      options: { course_id: courseId, tags: ["imported"] },
+      options: { course_id: courseId, tags: [] },
     });
     return { session: res.session, warnings: res.warnings ?? [] };
   },
@@ -1231,7 +1244,7 @@ export const desktopApi = {
       ended_at: new Date().toISOString(),
       duration_ms: 60_000,
       recording_state: "finalized",
-      tags: ["imported"],
+      tags: [],
       policy: createDefaultPolicy(),
       version: 1,
       current_revision_id: null,
@@ -1985,6 +1998,14 @@ export const desktopApi = {
       return;
     }
     demoTimetableSummary = { ...EMPTY_TIMETABLE_SUMMARY };
+  },
+
+  async openTimetableUrl(url: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("open_timetable_url", { url });
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
   },
 };
 

@@ -45,6 +45,7 @@ interface HomePageProps {
   onImportNativeFile: (courseId: string | null) => void;
   onImportDemoFile: (fileName: string, courseId: string | null) => void;
   onOpenSession: (sessionId: string, seekMs?: number) => void;
+  onOpenTimetableUrl: (url: string) => void;
   onOpenLibrary: () => void;
   onOpenJobs: () => void;
 }
@@ -74,6 +75,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   onImportNativeFile,
   onImportDemoFile,
   onOpenSession,
+  onOpenTimetableUrl,
   onOpenLibrary,
   onOpenJobs,
 }) => {
@@ -230,6 +232,16 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
           </div>
           <div className="row">
+            {timetableMatch.online_url && (
+              <Button
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name="external-link" size="xs" />}
+                onClick={() => onOpenTimetableUrl(timetableMatch.online_url!)}
+              >
+                {t.timetable.joinClassBtn}
+              </Button>
+            )}
             <Button
               styleType="outlined"
               size="small"

@@ -156,6 +156,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     [isJa]
   );
 
+  const autoJoinLeadOptions = useMemo(
+    () => [
+      { value: "0", label: t.timetable.autoJoinLeadAtStart },
+      { value: "1", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "1") },
+      { value: "3", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "3") },
+      { value: "5", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "5") },
+      { value: "10", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "10") },
+      { value: "15", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "15") },
+    ],
+    [t.timetable.autoJoinLeadAtStart, t.timetable.autoJoinLeadMinutesBefore]
+  );
+
   return (
     <div className="stack">
       <Tabs
@@ -257,9 +269,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div className="switch-row">
                 <Switch
                   label={t.zoomAuto.autoStartLabel}
-                  helperText={
-                    zoomCaptureSupported ? t.zoomAuto.autoStartHint : t.zoomAuto.unsupportedNote
-                  }
+                  helperText={zoomCaptureSupported ? undefined : t.zoomAuto.unsupportedNote}
                   disabled={!zoomCaptureSupported}
                   checked={settings.zoomAutoStart}
                   onCheckedChange={(details) =>
@@ -267,6 +277,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       zoomAutoStart: details.checked,
                       autoRecordZoom: details.checked,
                     })
+                  }
+                />
+              </div>
+
+              <div className="switch-row">
+                <Switch
+                  label={t.zoomAuto.autoStopLabel}
+                  helperText={
+                    zoomCaptureSupported ? t.zoomAuto.autoStopHint : t.zoomAuto.unsupportedNote
+                  }
+                  disabled={!zoomCaptureSupported || !settings.zoomAutoStart}
+                  checked={settings.zoomAutoStop}
+                  onCheckedChange={(details) =>
+                    onUpdateSettings({ zoomAutoStop: details.checked })
                   }
                 />
               </div>
@@ -415,6 +439,37 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 }
               />
             </div>
+
+            <div className="switch-row">
+              <Switch
+                label={t.timetable.autoJoinLabel}
+                helperText={t.timetable.autoJoinHint}
+                disabled={!timetableSummary?.loaded}
+                checked={settings.timetableAutoJoin}
+                onCheckedChange={(details) =>
+                  onUpdateSettings({ timetableAutoJoin: details.checked })
+                }
+              />
+            </div>
+
+            {settings.timetableAutoJoin && (
+              <div className="row-between">
+                <label htmlFor="settings-timetable-join-lead" className="section-label">
+                  {t.timetable.autoJoinLeadLabel}
+                </label>
+                <SerendieSelect
+                  id="settings-timetable-join-lead"
+                  className="sd-select-sm"
+                  items={autoJoinLeadOptions}
+                  value={String(settings.timetableAutoJoinLeadMinutes)}
+                  disabled={!timetableSummary?.loaded}
+                  onChange={(val) =>
+                    onUpdateSettings({ timetableAutoJoinLeadMinutes: Number(val) })
+                  }
+                  ariaLabel={t.timetable.autoJoinLeadLabel}
+                />
+              </div>
+            )}
           </section>
 
           {showMacPermissions && (

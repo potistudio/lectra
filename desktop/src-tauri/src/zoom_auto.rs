@@ -23,7 +23,7 @@ pub const EVENT: &str = "zoom-auto-record";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AutoEvent {
-    /// `started` | `waiting_for_reconnect` | `reconnected` | `resumed` | `stopped` | `error`
+    /// `started` | `waiting_for_reconnect` | `reconnected` | `resumed` | `stopped` | `joined` | `error`
     pub kind: &'static str,
     /// `"zoom"` | `"timetable"`
     pub source: &'static str,
@@ -31,27 +31,65 @@ pub struct AutoEvent {
     pub message: Option<String>,
 }
 
-/// Poll Zoom meeting windows and timetable schedule, driving automatic recordings.
-/// Runs on its own thread for the lifetime of the app; does nothing while both settings are off.
+/// Poll Zoom meeting windows and timetable schedule, driving automatic recordings and URL joins.
+/// Runs on its own thread for the lifetime of the app; does nothing while all auto settings are off.
 pub fn run_loop(app: AppHandle) {
     let mut auto = ZoomAutoRecorder::default();
     let mut timetable_auto = TimetableAutoRecorder::default();
+    let mut timetable_joiner = TimetableAutoJoiner::default();
     let epoch = Instant::now();
     loop {
         std::thread::sleep(POLL);
         let state = app.state::<AppState>();
         let Ok(settings) = state.get_app_settings() else { continue };
-        let status = if settings.zoom_auto_start {
+        let status = if settings.zoom_auto_start || settings.timetable_auto_join {
             let Ok(courses) = state.list_courses() else { continue };
             Some(crate::zoom_window::detect_zoom_meeting(&courses))
         } else {
             None
         };
         let in_meeting = status.as_ref().is_some_and(|s| s.in_meeting);
+
+        // Schedule-driven automatic Zoom/online class URL join (off by default).
+        if settings.timetable_auto_join {
+            let lead = settings.timetable_auto_join_lead_minutes.clamp(0, 30);
+            let join_match = state.current_timetable_match(lead).ok().flatten();
+            if timetable_joiner.should_join(
+                true,
+                join_match.as_ref().map(|m| m.occurrence_key.as_str()),
+                join_match.as_ref().and_then(|m| m.online_url.as_deref()).is_some(),
+                in_meeting,
+            ) {
+                if let Some(m) = join_match {
+                    if let Some(url) = m.online_url.as_deref() {
+                        timetable_joiner.mark_attempted(&m.occurrence_key);
+                        let event = match crate::timetable::open_online_url(url) {
+                            Ok(()) => AutoEvent {
+                                kind: "joined",
+                                source: "timetable",
+                                session_id: None,
+                                message: Some(m.suggested_title),
+                            },
+                            Err(e) => AutoEvent {
+                                kind: "error",
+                                source: "timetable",
+                                session_id: None,
+                                message: Some(e),
+                            },
+                        };
+                        let _ = app.emit(EVENT, event);
+                    }
+                }
+            }
+        } else {
+            timetable_joiner.should_join(false, None, false, false);
+        }
+
         let rec_state = state.recording_state();
         let active = state.active_session_id();
         let action = auto.step(AutoInput {
             enabled: settings.zoom_auto_start,
+            auto_stop: settings.zoom_auto_stop,
             in_meeting,
             state: &rec_state,
             active_session_id: active.as_deref(),
@@ -66,22 +104,21 @@ pub fn run_loop(app: AppHandle) {
                     .current_timetable_match(crate::timetable::DEFAULT_LEAD_MINUTES)
                     .ok()
                     .flatten();
-                let (title, course_id, mut tags) = if let Some(m) = tt_match {
+                let (title, course_id) = if let Some(m) = tt_match {
                     let cid = state
                         .find_or_create_course_by_name(&m.course_title)
                         .ok()
                         .or(status.matched_course_id.clone());
-                    (m.suggested_title, cid, vec!["zoom".into(), "timetable".into(), "auto".into()])
+                    (m.suggested_title, cid)
                 } else {
                     let title = status
                         .suggested_title
                         .filter(|t| settings.zoom_auto_fill_title && !crate::zoom_window::is_generic_meeting_title(t))
                         .unwrap_or_else(|| format!("Zoom 会議 {}", chrono::Local::now().format("%Y-%m-%d %H:%M")));
-                    (title, status.matched_course_id.clone(), vec!["zoom".into(), "auto".into()])
+                    (title, status.matched_course_id.clone())
                 };
-                tags.dedup();
                 let started = crate::commands::zoom_capture_source().and_then(|source| {
-                    state.start_recording(&title, course_id, tags, Some(source))
+                    state.start_recording(&title, course_id, vec![], Some(source))
                 });
                 Some(match started {
                     Ok(session) => {
@@ -146,21 +183,13 @@ pub fn run_loop(app: AppHandle) {
             TimetableAction::Start => {
                 let Some(m) = tt_now else { continue };
                 let course_id = state.find_or_create_course_by_name(&m.course_title).ok();
-                let (source, tags) = if cfg!(windows) && m.is_online {
-                    match crate::commands::zoom_capture_source() {
-                        Ok(src) => (src, vec!["zoom".into(), "timetable".into(), "auto".into()]),
-                        Err(_) => (
-                            crate::audio_capture::CaptureSource::DefaultInput,
-                            vec!["timetable".into(), "auto".into()],
-                        ),
-                    }
+                let source = if cfg!(windows) && m.is_online {
+                    crate::commands::zoom_capture_source()
+                        .unwrap_or(crate::audio_capture::CaptureSource::DefaultInput)
                 } else {
-                    (
-                        crate::audio_capture::CaptureSource::DefaultInput,
-                        vec!["timetable".into(), "auto".into()],
-                    )
+                    crate::audio_capture::CaptureSource::DefaultInput
                 };
-                Some(match state.start_recording(&m.suggested_title, course_id, tags, Some(source)) {
+                Some(match state.start_recording(&m.suggested_title, course_id, vec![], Some(source)) {
                     Ok(session) => {
                         timetable_auto.started(session.session_id.clone(), m.occurrence_key);
                         AutoEvent {
@@ -218,6 +247,7 @@ pub enum AutoAction {
 #[derive(Debug, Clone, Copy)]
 pub struct AutoInput<'a> {
     pub enabled: bool,
+    pub auto_stop: bool,
     pub in_meeting: bool,
     pub state: &'a RecordingState,
     pub active_session_id: Option<&'a str>,
@@ -253,6 +283,15 @@ impl ZoomAutoRecorder {
         }
         if !i.enabled {
             return AutoAction::None;
+        }
+        if !i.auto_stop {
+            // Auto-stop disabled: never pause or finalize when the meeting window closes.
+            self.missing_since_ms = None;
+            self.paused_by_auto = false;
+            return match (self.auto_session.is_some(), i.in_meeting) {
+                (false, true) if *i.state == RecordingState::Idle && !self.suppressed => AutoAction::Start,
+                _ => AutoAction::None,
+            };
         }
         if self.auto_session.is_some()
             && (self.missing_since_ms.is_some_and(|since| i.now_ms - since >= i.grace_ms)
@@ -375,6 +414,42 @@ impl TimetableAutoRecorder {
     }
 }
 
+/// Pure deduplication state machine for timetable-driven automatic online URL joining.
+/// Opens each scheduled occurrence's URL at most once and skips if the user is already in a meeting.
+#[derive(Debug, Default)]
+pub struct TimetableAutoJoiner {
+    attempted_keys: std::collections::HashSet<String>,
+}
+
+impl TimetableAutoJoiner {
+    pub fn should_join(
+        &mut self,
+        enabled: bool,
+        occurrence_key: Option<&str>,
+        has_online_url: bool,
+        in_meeting: bool,
+    ) -> bool {
+        if !enabled {
+            return false;
+        }
+        let Some(key) = occurrence_key else {
+            return false;
+        };
+        if !has_online_url || in_meeting {
+            return false;
+        }
+        !self.attempted_keys.contains(key)
+    }
+
+    pub fn mark_attempted(&mut self, occurrence_key: &str) {
+        // Bound memory across long-running sessions by clearing stale keys once large.
+        if self.attempted_keys.len() > 256 {
+            self.attempted_keys.clear();
+        }
+        self.attempted_keys.insert(occurrence_key.to_owned());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,17 +460,19 @@ mod tests {
         session: Option<String>,
         next_id: u32,
         grace_ms: i64,
+        auto_stop: bool,
     }
 
     impl Sim {
         fn new() -> Self {
-            Self { auto: ZoomAutoRecorder::default(), state: RecordingState::Idle, session: None, next_id: 0, grace_ms: 30_000 }
+            Self { auto: ZoomAutoRecorder::default(), state: RecordingState::Idle, session: None, next_id: 0, grace_ms: 30_000, auto_stop: true }
         }
 
         /// One poll; applies the action like the app would and returns it.
         fn tick(&mut self, enabled: bool, in_meeting: bool, now_ms: i64) -> AutoAction {
             let action = self.auto.step(AutoInput {
                 enabled,
+                auto_stop: self.auto_stop,
                 in_meeting,
                 state: &self.state,
                 active_session_id: self.session.as_deref(),
@@ -521,6 +598,7 @@ mod tests {
         let mut s = Sim::new();
         let a = s.auto.step(AutoInput {
             enabled: true,
+            auto_stop: true,
             in_meeting: true,
             state: &RecordingState::Idle,
             active_session_id: None,
@@ -599,5 +677,28 @@ mod tests {
             }),
             TimetableAction::Stop
         );
+    }
+
+    #[test]
+    fn auto_stop_disabled_keeps_recording_when_meeting_ends() {
+        let mut s = Sim::new();
+        s.auto_stop = false;
+        assert_eq!(s.tick(true, true, 0), AutoAction::Start);
+        assert_eq!(s.tick(true, false, 10_000), AutoAction::None);
+        assert_eq!(s.tick(true, false, 90_000), AutoAction::None);
+        assert_eq!(s.state, RecordingState::Recording);
+        assert_eq!(s.session.as_deref(), Some("s1"));
+    }
+
+    #[test]
+    fn timetable_auto_joiner_fires_once_and_skips_when_already_in_meeting() {
+        let mut joiner = TimetableAutoJoiner::default();
+        assert!(!joiner.should_join(false, Some("2026-12-17:4:Law"), true, false));
+        assert!(!joiner.should_join(true, Some("2026-12-17:4:Law"), false, false));
+        assert!(!joiner.should_join(true, Some("2026-12-17:4:Law"), true, true));
+        assert!(joiner.should_join(true, Some("2026-12-17:4:Law"), true, false));
+        joiner.mark_attempted("2026-12-17:4:Law");
+        assert!(!joiner.should_join(true, Some("2026-12-17:4:Law"), true, false));
+        assert!(joiner.should_join(true, Some("2026-12-17:5:Ethics"), true, false));
     }
 }

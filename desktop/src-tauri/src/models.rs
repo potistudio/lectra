@@ -340,8 +340,14 @@ pub struct AppSettings {
     pub zoom_auto_fill_title: bool,
     /// Start recording automatically when a Zoom meeting is detected (off by default).
     pub zoom_auto_start: bool,
+    /// Stop recording automatically when the Zoom meeting ends (on by default when auto-start is used).
+    pub zoom_auto_stop: bool,
     /// Start/stop recording automatically on imported timetable class hours (off by default).
     pub timetable_auto_start: bool,
+    /// Automatically open the class's online URL (e.g. Zoom) when class time approaches (off by default).
+    pub timetable_auto_join: bool,
+    /// Minutes before class start to automatically open the online URL (0..=30).
+    pub timetable_auto_join_lead_minutes: i64,
     /// Retention period in days (0 = unlimited, SPEC-01 §11). Stored only; not yet enforced.
     pub retention_days: i64,
 }
@@ -371,7 +377,10 @@ impl Default for AppSettings {
             summary_engine: "builtin".into(),
             zoom_auto_fill_title: true,
             zoom_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF
+            zoom_auto_stop: true,
             timetable_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF
+            timetable_auto_join: false, // Default Deny: URL の自動オープンは既定OFF
+            timetable_auto_join_lead_minutes: 5,
             retention_days: 365,
         }
     }

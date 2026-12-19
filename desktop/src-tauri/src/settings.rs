@@ -98,6 +98,11 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
     if settings.retention_days != 0 && !(7..=3650).contains(&settings.retention_days) {
         return Err(StorageError::Invalid("retention_days must be 0 (unlimited) or 7..=3650".into()));
     }
+    if !(0..=30).contains(&settings.timetable_auto_join_lead_minutes) {
+        return Err(StorageError::Invalid(
+            "timetable_auto_join_lead_minutes must be 0..=30".into(),
+        ));
+    }
     if let Some(url) = &settings.server_url {
         let lower = url.to_ascii_lowercase();
         if !(lower.starts_with("http://") || lower.starts_with("https://")) {
@@ -250,6 +255,9 @@ mod tests {
         assert_eq!(s.cloud_model_id, None);
         assert!(s.zoom_auto_fill_title);
         assert!(!s.zoom_auto_start, "auto start must be off by default (SPEC-01 §3.1)");
+        assert!(s.zoom_auto_stop);
+        assert!(!s.timetable_auto_join, "auto join must be off by default (Default Deny)");
+        assert_eq!(s.timetable_auto_join_lead_minutes, 5);
         assert_eq!(s.retention_days, 365);
         assert_eq!(s.live_asr_model_id, "cohere-transcribe-2.0-nano");
     }

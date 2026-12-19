@@ -241,6 +241,7 @@ pub fn run() {
             commands::pick_and_import_timetable,
             commands::import_timetable_json,
             commands::clear_timetable,
+            commands::open_timetable_url,
         ])
         .build(tauri::generate_context!());
     match result {

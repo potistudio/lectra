@@ -65,7 +65,10 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
+  zoomAutoStop: true,
   timetableAutoStart: false,
+  timetableAutoJoin: false,
+  timetableAutoJoinLeadMinutes: 5,
   zoomGraceSeconds: 30,
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
@@ -154,7 +157,8 @@ export const App: React.FC = () => {
   const elapsedBaseMsRef = useRef(0);
   const recordingSegmentStartRef = useRef<number | null>(null);
   const t = getMessages(locale);
-  const waitingForZoom = zoomReconnectPending && settings.zoomAutoStart && recordingState === "paused";
+  const waitingForZoom =
+    zoomReconnectPending && settings.zoomAutoStart && settings.zoomAutoStop && recordingState === "paused";
   const showingSession = page === "detail" || page === "export";
 
   useLayoutEffect(() => {
@@ -382,6 +386,8 @@ export const App: React.FC = () => {
       if (e.kind === "error") {
         const tpl = isTimetable ? ttMsgs.autoError : msgs.error;
         setErrorMsg(tpl.replace("{message}", e.message ?? ""));
+      } else if (e.kind === "joined") {
+        setNoticeMsg(ttMsgs.autoJoined.replace("{title}", e.message ?? ""));
       } else if (e.kind === "started") {
         elapsedBaseMsRef.current = 0;
         recordingSegmentStartRef.current = null;
@@ -1201,6 +1207,14 @@ export const App: React.FC = () => {
                 handleOpenSession(imported.session_id);
               }}
               onOpenSession={handleOpenSession}
+              onOpenTimetableUrl={async (url) => {
+                setErrorMsg(null);
+                try {
+                  await desktopApi.openTimetableUrl(url);
+                } catch (err) {
+                  showError(err);
+                }
+              }}
               onOpenLibrary={() => setPage("library")}
               onOpenJobs={() => setPage("jobs")}
             />

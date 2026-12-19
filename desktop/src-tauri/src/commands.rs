@@ -1889,3 +1889,19 @@ pub async fn pick_and_import_timetable(
 pub async fn clear_timetable(app: AppHandle) -> Result<(), String> {
     blocking(app, |s| s.clear_timetable()).await
 }
+
+/// Open an online class URL from the currently imported timetable in the OS handler (browser / Zoom).
+/// Only URLs actually present in the stored timetable are allowed.
+#[tauri::command]
+pub async fn open_timetable_url(app: AppHandle, url: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        let store = lock(&s.store);
+        let data = crate::timetable::load_timetable(&store)?
+            .ok_or_else(|| "時間割が読み込まれていません".to_string())?;
+        if !data.contains_online_url(&url) {
+            return Err("時間割に登録されていない URL は開けません".to_string());
+        }
+        crate::timetable::open_online_url(&url)
+    })
+    .await
+}
