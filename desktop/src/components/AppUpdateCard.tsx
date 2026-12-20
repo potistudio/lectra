@@ -72,17 +72,21 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale, updater })
 
       {!isTauriRuntime() && <div className="muted">{t.desktopOnly}</div>}
 
-      <Switch
-        label={t.autoCheck}
-        helperText={
-          prefs.lastCheckedAt
-            ? t.lastChecked.replace("{time}", formatCheckedTime(prefs.lastCheckedAt, locale))
-            : undefined
-        }
-        checked={prefs.autoCheck}
-        disabled={!isTauriRuntime()}
-        onCheckedChange={(d) => updater.setAutoCheck(d.checked)}
-      />
+      <div>
+        <div className="switch-row">
+          <Switch
+            label={t.autoCheck}
+            helperText={
+              prefs.lastCheckedAt
+                ? t.lastChecked.replace("{time}", formatCheckedTime(prefs.lastCheckedAt, locale))
+                : undefined
+            }
+            checked={prefs.autoCheck}
+            disabled={!isTauriRuntime()}
+            onCheckedChange={(d) => updater.setAutoCheck(d.checked)}
+          />
+        </div>
+      </div>
 
       {prefs.autoCheck && (
         <div className="select-compact">
