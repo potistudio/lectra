@@ -597,3 +597,55 @@ def test_cerebras_falls_back_when_reasoning_format_unsupported():
     assert adapter.chat("sys", "usr") == "ok"
     assert seen[0]["reasoning_format"] == "parsed"
     assert "reasoning_format" not in seen[1]
+
+
+def test_custom_openai_compatible_provider_chat_and_connection():
+    seen_stream: list[tuple[str, dict, dict]] = []
+    seen_probe: list[tuple[str, dict, dict]] = []
+
+    def stream_transport(url, headers, body, timeout, on_json):
+        seen_stream.append((url, headers, body))
+        on_json({"choices": [{"delta": {"content": "## 要約\n- 完了"}, "finish_reason": "stop"}]})
+
+    def transport(url, headers, body, timeout):
+        seen_probe.append((url, headers, body))
+        return {"choices": [{"message": {"content": "OK"}}]}
+
+    adapter = CloudLLMAdapter(
+        "custom",
+        "text-standard",
+        "sk-dhu-test",
+        base_url="https://api.reality-science.com/v1/",
+        transport=transport,
+        stream_transport=stream_transport,
+    )
+    out = adapter.chat("sys", "usr")
+    assert out == "## 要約\n- 完了"
+    assert seen_stream[0][0] == "https://api.reality-science.com/v1/chat/completions"
+    assert seen_stream[0][1]["Authorization"] == "Bearer sk-dhu-test"
+    assert seen_stream[0][2]["model"] == "text-standard"
+
+    adapter.test_connection()
+    assert seen_probe[0][0] == "https://api.reality-science.com/v1/chat/completions"
+    assert seen_probe[0][2]["max_tokens"] == 32
+
+    # Already-suffixed /chat/completions is normalized without duplicating the path.
+    adapter_full = CloudLLMAdapter(
+        "custom",
+        "text-basic",
+        "sk-dhu-test",
+        base_url="https://api.reality-science.com/v1/chat/completions",
+        transport=transport,
+    )
+    assert adapter_full._openai_compatible_url() == "https://api.reality-science.com/v1/chat/completions"
+
+
+def test_custom_provider_rejects_invalid_or_disallowed_base_url():
+    with pytest.raises(LLMProviderError):
+        CloudLLMAdapter("custom", "text-standard", "sk-test", base_url="")
+    with pytest.raises(LLMProviderError):
+        CloudLLMAdapter("custom", "text-standard", "sk-test", base_url="ftp://example.com/v1")
+    with pytest.raises(LLMProviderError):
+        CloudLLMAdapter("custom", "text-standard", "sk-test", base_url="https://user:pass@example.com/v1")
+    with pytest.raises(LLMProviderError):
+        CloudLLMAdapter("openai", "gpt-4.1-mini", "sk-test", base_url="https://example.com/v1")

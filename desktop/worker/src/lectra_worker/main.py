@@ -167,7 +167,15 @@ class LocalInferenceWorker:
         if provider in CLOUD_PROVIDERS:
             # Checked before the key is even used: no cloud call without session permission.
             assert_policy_allowed(self._policy(params), PolicyAction.CLOUD_AI)
-            return CloudLLMAdapter(provider, model_id, str(params.get("api_key") or ""))
+            try:
+                return CloudLLMAdapter(
+                    provider,
+                    model_id,
+                    str(params.get("api_key") or ""),
+                    base_url=str(params.get("base_url") or ""),
+                )
+            except LLMProviderError as exc:
+                raise RequestError("INVALID_PARAMS", str(exc)) from None
         raise RequestError("INVALID_PARAMS", f"unknown summary provider: {provider}")
 
     def _summarize(self, params: dict[str, Any], req_id: Any = None) -> tuple[dict[str, Any], dict[str, Any]]:

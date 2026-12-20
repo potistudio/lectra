@@ -85,6 +85,7 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   aiProfile: "local_standard",
   cloudProvider: "openai",
   cloudModelId: "gpt-4.1-mini",
+  cloudBaseUrl: "",
   summaryEngine: "builtin",
   autoRecordZoom: false,
   zoomAutoFillTitle: true,

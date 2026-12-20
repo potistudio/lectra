@@ -156,12 +156,45 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
     validate_model_id("llm_model_id", Some(&settings.llm_model_id), false)?;
     validate_model_id("live_asr_model_id", Some(&settings.live_asr_model_id), false)?;
     validate_model_id("cloud_model_id", settings.cloud_model_id.as_ref(), true)?;
+    if let Some(url) = &settings.cloud_base_url {
+        validate_cloud_base_url(url, true)?;
+    }
     Ok(())
 }
 
 pub const AI_PROFILES: &[&str] = &["local_standard", "local_light", "cloud_api", "recording_only", "custom"];
-pub const CLOUD_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "openrouter", "cerebras"];
+pub const CLOUD_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "openrouter", "cerebras", "custom"];
 pub const SUMMARY_ENGINES: &[&str] = &["builtin", "cloud", "extractive", "none"];
+
+/// Validate a custom OpenAI-compatible Base URL (non-secret http(s) URL without credentials).
+pub(crate) fn validate_cloud_base_url(url: &str, optional: bool) -> StorageResult<()> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return if optional {
+            Ok(())
+        } else {
+            Err(StorageError::Invalid("cloud_base_url must not be empty".into()))
+        };
+    }
+    if trimmed.len() > 512 || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(StorageError::Invalid(
+            "cloud_base_url must be a valid URL without whitespace (max 512 chars)".into(),
+        ));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .ok_or_else(|| StorageError::Invalid("cloud_base_url must start with http:// or https://".into()))?;
+    let host = rest.split('/').next().unwrap_or("");
+    if host.is_empty() || host.starts_with(':') {
+        return Err(StorageError::Invalid("cloud_base_url must include a valid host".into()));
+    }
+    if looks_like_secret(trimmed) {
+        return Err(reject_secret());
+    }
+    Ok(())
+}
 
 /// Model ids are short identifiers (catalog ids, provider model names), never secrets.
 fn validate_model_id(field: &str, value: Option<&String>, optional: bool) -> StorageResult<()> {
@@ -374,6 +407,22 @@ mod tests {
         assert!(bad(&|x| x.cloud_model_id = Some("x".repeat(200))));
         assert!(!bad(&|x| x.cloud_model_id = Some("".into())));
         assert!(!bad(&|x| x.cloud_model_id = Some("openai/gpt-5.1".into())));
+
+        // Custom OpenAI-compatible provider and Base URL validation.
+        let custom_ok = AppSettings {
+            summary_engine: "cloud".into(),
+            cloud_provider: Some("custom".into()),
+            cloud_model_id: Some("text-standard".into()),
+            cloud_base_url: Some("https://api.reality-science.com/v1".into()),
+            ..AppSettings::default()
+        };
+        save_app_settings(&store, &custom_ok).unwrap();
+        assert_eq!(load_app_settings(&store).unwrap(), custom_ok);
+        assert!(!bad(&|x| x.cloud_base_url = Some("".into())));
+        assert!(bad(&|x| x.cloud_base_url = Some("ftp://example.com/v1".into())));
+        assert!(bad(&|x| x.cloud_base_url = Some("https://user:pass@api.example.com/v1".into())));
+        assert!(bad(&|x| x.cloud_base_url = Some("https://api.example.com/v1?api_key=abc".into())));
+        assert!(bad(&|x| x.cloud_base_url = Some("https://".into())));
     }
 
     fn save_raw(store: &LocalStore, settings: &AppSettings) {

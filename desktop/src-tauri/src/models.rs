@@ -329,10 +329,12 @@ pub struct AppSettings {
     pub llm_model_id: String,
     /// `local_standard` | `local_light` | `cloud_api` | `recording_only` | `custom`.
     pub ai_profile: String,
-    /// `openai` | `anthropic` | `gemini` | `openrouter` | `cerebras`. The API key itself lives in the OS
-    /// secure store, never here.
+    /// `openai` | `anthropic` | `gemini` | `openrouter` | `cerebras` | `custom`. The API key itself
+    /// lives in the OS secure store, never here.
     pub cloud_provider: Option<String>,
     pub cloud_model_id: Option<String>,
+    /// OpenAI-compatible Base URL used when `cloud_provider` is `"custom"` (e.g. `https://api.reality-science.com/v1`).
+    pub cloud_base_url: Option<String>,
     /// Summarizer: `builtin` (llama.cpp, default) | `cloud` (`cloud_provider`, per-session permission
     /// required) | `extractive` (built-in, no LLM) | `none` (disabled).
     pub summary_engine: String,
@@ -383,6 +385,7 @@ impl Default for AppSettings {
             ai_profile: "local_standard".into(),
             cloud_provider: None,
             cloud_model_id: None,
+            cloud_base_url: None,
             summary_engine: "builtin".into(),
             zoom_auto_fill_title: true,
             zoom_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF

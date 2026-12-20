@@ -45,7 +45,7 @@ from .schema import Citation, Segment, Summary, TranscriptRevision
 # (url, headers, json body, timeout seconds) -> parsed JSON response
 Transport = Callable[[str, dict[str, str], dict, float], dict]
 
-CLOUD_PROVIDERS = ("openai", "anthropic", "gemini", "openrouter", "cerebras")
+CLOUD_PROVIDERS = ("openai", "anthropic", "gemini", "openrouter", "cerebras", "custom")
 
 # Characters of transcript sent in one request. Longer lectures are summarized part by part and
 # the partial notes are merged in a final request (the [S<n>] markers stay valid throughout).
@@ -629,6 +629,22 @@ def _normalize_history(history: list[dict] | None) -> list[dict]:
     return cleaned
 
 
+def normalize_custom_base_url(base_url: str) -> str:
+    """Validate and normalize a user-configured OpenAI-compatible base URL."""
+    raw = (base_url or "").strip()
+    if not raw:
+        raise LLMProviderError("カスタムエンドポイントの Base URL が設定されていません")
+    parts = urlsplit(raw)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise LLMProviderError("Base URL は http:// または https:// で始まる有効な URL を指定してください")
+    if parts.username or parts.password or "@" in parts.netloc:
+        raise LLMProviderError("Base URL に認証情報を含めないでください")
+    normalized = raw.rstrip("/")
+    if normalized.lower().endswith("/chat/completions"):
+        normalized = normalized[: -len("/chat/completions")].rstrip("/")
+    return normalized
+
+
 class CloudLLMAdapter(_ChatSummarizer):
     is_cloud = True
     max_chars = CLOUD_MAX_CHARS
@@ -638,6 +654,7 @@ class CloudLLMAdapter(_ChatSummarizer):
         provider: str,
         model_id: str,
         api_key: str,
+        base_url: str = "",
         transport: Transport = http_post_json,
         stream_transport: StreamTransport | None = None,
     ) -> None:
@@ -647,12 +664,28 @@ class CloudLLMAdapter(_ChatSummarizer):
             raise LLMProviderError("API キーが登録されていません")
         if not model_id:
             raise LLMProviderError("モデル ID が設定されていません")
+        if provider == "custom":
+            self.base_url: str | None = normalize_custom_base_url(base_url)
+        else:
+            if (base_url or "").strip():
+                raise LLMProviderError("カスタムエンドポイントは custom プロバイダでのみ指定できます")
+            self.base_url = None
         self.provider_name = provider
         self.model_id = model_id
         self._key = api_key
         self.max_chars = CEREBRAS_MAX_CHARS if provider == "cerebras" else CLOUD_MAX_CHARS
         self.transport = transport
         self.stream_transport = stream_transport or (http_post_ndjson if transport is http_post_json else None)
+
+    def _openai_compatible_url(self) -> str:
+        if self.provider_name == "custom":
+            assert self.base_url is not None
+            return f"{self.base_url}/chat/completions"
+        return {
+            "openai": "https://api.openai.com/v1/chat/completions",
+            "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+            "cerebras": "https://api.cerebras.ai/v1/chat/completions",
+        }[self.provider_name]
 
     def chat(self, system: str, user: str, on_delta: DeltaSink | None = None, *, history: list[dict] | None = None) -> str:
         try:
@@ -717,6 +750,15 @@ class CloudLLMAdapter(_ChatSummarizer):
             headers = {"Authorization": f"Bearer {self._key}"}
             body["max_completion_tokens"] = 64
             self.transport(url, headers, body, 20)
+        elif self.provider_name == "custom":
+            url = self._openai_compatible_url()
+            headers = {"Authorization": f"Bearer {self._key}"}
+            try:
+                self.transport(url, headers, {**body, "max_tokens": 32}, 25)
+            except LLMProviderError as exc:
+                if "http 400" not in str(exc).lower():
+                    raise
+                self.transport(url, headers, body, 25)
         else:
             raise LLMProviderError("Unsupported provider")
 
@@ -724,12 +766,8 @@ class CloudLLMAdapter(_ChatSummarizer):
         clean_history = _normalize_history(history)
         messages = [{"role": "system", "content": system}, *clean_history, {"role": "user", "content": user}]
         p = self.provider_name
-        if p in ("openai", "openrouter", "cerebras"):
-            url = {
-                "openai": "https://api.openai.com/v1/chat/completions",
-                "openrouter": "https://openrouter.ai/api/v1/chat/completions",
-                "cerebras": "https://api.cerebras.ai/v1/chat/completions",
-            }[p]
+        if p in ("openai", "openrouter", "cerebras", "custom"):
+            url = self._openai_compatible_url()
             headers = {"Authorization": f"Bearer {self._key}"}
             body: dict = {"model": self.model_id, "messages": messages}
             extra: dict = {}

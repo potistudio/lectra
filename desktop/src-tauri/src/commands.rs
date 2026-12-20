@@ -790,9 +790,21 @@ impl AppState {
             .clone()
             .filter(|m| !m.trim().is_empty())
             .ok_or_else(|| "クラウド API のモデル ID が設定されていません".to_string())?;
+        let base_url = if provider == "custom" {
+            let url = settings
+                .cloud_base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .ok_or_else(|| "カスタムエンドポイントの Base URL が設定されていません（設定 → 要約）".to_string())?;
+            crate::settings::validate_cloud_base_url(url, false).map_err(err)?;
+            Some(url.to_string())
+        } else {
+            None
+        };
         let key = crate::secrets::get_api_key(&provider)?
             .ok_or_else(|| format!("{provider} の API キーが登録されていません（設定 → 要約）"))?;
-        Ok(SummaryTarget { provider, model_id: Some(model), base_url: None, api_key: Some(key) })
+        Ok(SummaryTarget { provider, model_id: Some(model), base_url, api_key: Some(key) })
     }
 
     /// Summarize the current revision with the engine chosen in settings. When the LLM (built-in /

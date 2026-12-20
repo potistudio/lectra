@@ -245,6 +245,7 @@ export interface LocalSettingsState {
   aiProfile: AiProfile;
   cloudProvider: string;
   cloudModelId: string;
+  cloudBaseUrl: string;
   /** Summarizer: built-in AI (llama.cpp), a cloud API, or the built-in extractive summary. */
   summaryEngine: SummaryEngine;
   autoRecordZoom: boolean;
@@ -277,8 +278,8 @@ export type SummaryEngine = "builtin" | "cloud" | "extractive" | "none";
 
 /** Default built-in summary LLM (GGUF run by llama.cpp). */
 export const defaultLlmFor = (light: boolean): string => (light ? "qwen3.5-4b-gguf" : "qwen3.5-9b-gguf");
-export type CloudProvider = "openai" | "anthropic" | "gemini" | "openrouter" | "cerebras";
-export const CLOUD_PROVIDERS: CloudProvider[] = ["openai", "anthropic", "gemini", "openrouter", "cerebras"];
+export type CloudProvider = "openai" | "anthropic" | "gemini" | "openrouter" | "cerebras" | "custom";
+export const CLOUD_PROVIDERS: CloudProvider[] = ["openai", "anthropic", "gemini", "openrouter", "cerebras", "custom"];
 /** Starting model id per provider; the user can type any model the provider offers. */
 export const DEFAULT_CLOUD_MODEL: Record<CloudProvider, string> = {
   openai: "gpt-4.1-mini",
@@ -286,6 +287,7 @@ export const DEFAULT_CLOUD_MODEL: Record<CloudProvider, string> = {
   gemini: "gemini-2.5-flash",
   openrouter: "openai/gpt-4.1-mini",
   cerebras: "qwen-3.8-27b",
+  custom: "text-standard",
 };
 
 export type LlmRuntimeState =
@@ -317,7 +319,7 @@ export interface CloudKeyStatus {
   configured: boolean;
 }
 
-export type HelpLinkId = `${CloudProvider}_keys`;
+export type HelpLinkId = `${Exclude<CloudProvider, "custom">}_keys`;
 
 export interface PermissionActionResult {
   status: "granted" | "prompted" | "denied" | "unavailable";
@@ -768,6 +770,7 @@ let demoSettings: LocalSettingsState = {
   aiProfile: "local_standard",
   cloudProvider: "openai",
   cloudModelId: "gpt-4.1-mini",
+  cloudBaseUrl: "",
   summaryEngine: "builtin",
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
@@ -928,6 +931,7 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     aiProfile: (raw.ai_profile as AiProfile) ?? "local_standard",
     cloudProvider: String(raw.cloud_provider ?? "openai"),
     cloudModelId: String(raw.cloud_model_id ?? "gpt-4.1-mini"),
+    cloudBaseUrl: String(raw.cloud_base_url ?? ""),
     summaryEngine:
       raw.summary_engine === "none" ||
       raw.summary_engine === "cloud" ||
@@ -975,6 +979,7 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     ai_profile: s.aiProfile,
     cloud_provider: s.cloudProvider || null,
     cloud_model_id: s.cloudModelId || null,
+    cloud_base_url: s.cloudBaseUrl.trim() || null,
     summary_engine: s.summaryEngine,
     auto_record_enabled: s.autoRecordZoom,
     zoom_auto_fill_title: s.zoomAutoFillTitle,

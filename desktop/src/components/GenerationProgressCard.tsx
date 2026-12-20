@@ -25,6 +25,7 @@ const PROVIDER_DISPLAY: Record<string, string> = {
 };
 
 function formatProviderLabel(provider?: string, isCloud?: boolean, locale?: Locale): string {
+  if (provider === "custom") return locale === "ja" ? "カスタム API" : "Custom API";
   if (provider && PROVIDER_DISPLAY[provider]) return PROVIDER_DISPLAY[provider];
   if (isCloud) return locale === "ja" ? "クラウド API" : "Cloud API";
   return locale === "ja" ? "ローカル AI" : "Local AI";

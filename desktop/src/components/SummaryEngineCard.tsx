@@ -6,6 +6,7 @@ import {
   CloudProvider,
   CloudTestResult,
   DEFAULT_CLOUD_MODEL,
+  HelpLinkId,
   LocalSettingsState,
   ModelItem,
   SummaryEngine,
@@ -17,7 +18,7 @@ import { useLlmRuntime } from "../hooks/useLlmRuntime";
 import { formatDownloadBytes } from "./QuantizationSelector";
 import { SerendieSelect, StatusBadge, SymIcon, SymbolName } from "./SerendieControls";
 
-const PROVIDER_LABEL: Record<CloudProvider, string> = {
+const PROVIDER_LABEL: Record<Exclude<CloudProvider, "custom">, string> = {
   openai: "OpenAI API",
   anthropic: "Anthropic API",
   gemini: "Google Gemini API",
@@ -31,7 +32,17 @@ const CLOUD_MODEL_PRESETS: Record<CloudProvider, string[]> = {
   anthropic: ["claude-sonnet-4-5", "claude-3-5-haiku-latest"],
   openrouter: ["google/gemini-2.5-flash", "openai/gpt-4.1-mini", "anthropic/claude-sonnet-4-5"],
   cerebras: ["qwen-3.8-27b", "gpt-oss-120b", "inkling-2-small"],
+  custom: ["text-basic", "text-standard", "text-premium"],
 };
+
+const CUSTOM_ENDPOINT_PRESETS: { id: string; label: string; baseUrl: string; modelId: string }[] = [
+  {
+    id: "dhu",
+    label: "DHU Campus Portal",
+    baseUrl: "https://api.reality-science.com/v1",
+    modelId: "text-standard",
+  },
+];
 
 interface SummaryEngineCardProps {
   locale: Locale;
@@ -98,12 +109,13 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
 
   const runConnectionTest = async () => {
     const modelId = (settings.cloudModelId || DEFAULT_CLOUD_MODEL[provider]).trim();
-    if (!workerReady || !modelId) return;
+    const baseUrl = provider === "custom" ? settings.cloudBaseUrl.trim() : null;
+    if (!workerReady || !modelId || (provider === "custom" && !baseUrl)) return;
     setTesting(true);
     setTestResult(null);
     setError(null);
     try {
-      const res = await desktopApi.testCloudLlmConnection(provider, modelId, null, locale);
+      const res = await desktopApi.testCloudLlmConnection(provider, modelId, baseUrl, locale);
       setTestResult(res);
     } catch (e) {
       setTestResult({
@@ -153,8 +165,12 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     [llmModels]
   );
   const providerOptions = useMemo(
-    () => CLOUD_PROVIDERS.map((p) => ({ value: p, label: PROVIDER_LABEL[p] })),
-    []
+    () =>
+      CLOUD_PROVIDERS.map((p) => ({
+        value: p,
+        label: p === "custom" ? t.customProviderLabel : PROVIDER_LABEL[p],
+      })),
+    [t.customProviderLabel]
   );
 
   const selectedLlm = llmModels.find((m) => m.model_id === settings.defaultLlmModel) ?? null;
@@ -287,6 +303,47 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
             />
           </div>
 
+          {provider === "custom" && (
+            <div className="stack-xs">
+              <TextField
+                id="summary-cloud-base-url"
+                fullWidth
+                label={t.baseUrl}
+                className="mono"
+                value={settings.cloudBaseUrl}
+                onChange={(e) => {
+                  setTestResult(null);
+                  onUpdateSettings({ cloudBaseUrl: e.target.value });
+                }}
+                placeholder={t.baseUrlPlaceholder}
+              />
+              <div className="row" role="group" aria-label={t.endpointPresetsLabel}>
+                <span className="muted">{t.endpointPresetsLabel}:</span>
+                {CUSTOM_ENDPOINT_PRESETS.map((preset) => {
+                  const active = settings.cloudBaseUrl.trim().replace(/\/+$/, "") === preset.baseUrl;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`toggle-chip${active ? " active" : ""}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setTestResult(null);
+                        onUpdateSettings({
+                          cloudBaseUrl: preset.baseUrl,
+                          cloudModelId: settings.cloudModelId.trim() || preset.modelId,
+                        });
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="muted">{t.baseUrlHint}</div>
+            </div>
+          )}
+
           <div className="row" role="group" aria-label={t.modelPresetsLabel}>
             <span className="muted">{t.modelPresetsLabel}:</span>
             {CLOUD_MODEL_PRESETS[provider].map((presetModel) => {
@@ -345,7 +402,12 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                     type="button"
                     styleType="outlined"
                     size="medium"
-                    disabled={busy || testing || !workerReady}
+                    disabled={
+                      busy ||
+                      testing ||
+                      !workerReady ||
+                      (provider === "custom" && !settings.cloudBaseUrl.trim())
+                    }
                     onClick={() => void runConnectionTest()}
                   >
                     {testing ? t.testingConnection : t.testConnection}
@@ -361,15 +423,17 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                   </Button>
                 </>
               )}
-              <Button
-                type="button"
-                styleType="outlined"
-                size="medium"
-                leftIcon={<SymIcon name="external-link" size="xs" />}
-                onClick={() => void desktopApi.openHelpLink(`${provider}_keys`)}
-              >
-                {t.getKey}
-              </Button>
+              {provider !== "custom" && (
+                <Button
+                  type="button"
+                  styleType="outlined"
+                  size="medium"
+                  leftIcon={<SymIcon name="external-link" size="xs" />}
+                  onClick={() => void desktopApi.openHelpLink(`${provider}_keys` as HelpLinkId)}
+                >
+                  {t.getKey}
+                </Button>
+              )}
             </div>
             <div className="muted">{t.keyNote}</div>
             {testResult && (

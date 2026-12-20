@@ -234,7 +234,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     }).catch((error) => { if (active) setCloudError(String(error)); });
     return () => { active = false; };
   }, [step, needsCloudKey, settings.cloudProvider]);
-  const cloudMissing = needsCloudKey && (!cloudReady || !settings.cloudModelId.trim());
+  const cloudMissing =
+    needsCloudKey &&
+    (!cloudReady ||
+      !settings.cloudModelId.trim() ||
+      (settings.cloudProvider === "custom" && !settings.cloudBaseUrl.trim()));
   const runtimeState = asrRuntimeStatus?.state;
   const downloadsActive = worker.stage !== undefined || startingRuntimeInstall || runningRuntimeSelfTest ||
     runtimeState === "downloading" || runtimeState === "verifying" || runtimeState === "extracting" ||

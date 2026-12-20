@@ -217,8 +217,9 @@ pub async fn test_cloud_llm_connection(
         let start = std::time::Instant::now();
         let en = locale.as_deref() == Some("en");
         let result = (|| -> Result<(), String> {
+            let trimmed_base_url = base_url.as_deref().map(str::trim).filter(|v| !v.is_empty());
             if !crate::settings::CLOUD_PROVIDERS.contains(&provider.as_str())
-                || base_url.as_deref().is_some_and(|v| !v.trim().is_empty())
+                || (provider != "custom" && trimmed_base_url.is_some())
             {
                 return Err((if en {
                     "Unsupported provider or custom endpoint"
@@ -227,16 +228,35 @@ pub async fn test_cloud_llm_connection(
                 })
                 .into());
             }
+            if provider == "custom" {
+                let url = trimmed_base_url.ok_or(if en {
+                    "Base URL is required for custom endpoints"
+                } else {
+                    "カスタムエンドポイントの Base URL を入力してください"
+                })?;
+                crate::settings::validate_cloud_base_url(url, false).map_err(|_| {
+                    if en {
+                        "Base URL must start with http:// or https://"
+                    } else {
+                        "Base URL は http:// または https:// で始まる有効な URL を入力してください"
+                    }
+                })?;
+            }
             let key = crate::secrets::get_api_key(&provider)?.ok_or(if en {
                 "No saved API key"
             } else {
                 "API キーが登録されていません"
             })?;
-            let params = serde_json::json!({
+            let mut params = serde_json::json!({
                 "provider": provider, "model_id": model_id, "api_key": key,
                 "is_cloud_provider": true,
                 "policy": SessionPolicy { cloud_ai_allowed: true, ..Default::default() }
             });
+            if let Some(url) = trimmed_base_url {
+                if let Some(obj) = params.as_object_mut() {
+                    obj.insert("base_url".into(), serde_json::json!(url));
+                }
+            }
             lock(&s.worker)
                 .call("test_cloud", params)
                 .map_err(|e| e.to_string().replace(&key, "***"))?;
