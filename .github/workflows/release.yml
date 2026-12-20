@@ -64,6 +64,21 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: "Lectra ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}"
           releaseBody: |
+            ## v2.1.0 の変更点
+
+            ### 新機能
+            - **要約・AI チャットのカスタム（OpenAI 互換）エンドポイント対応**: クラウド API のプロバイダに「カスタム（OpenAI 互換）」を追加しました。任意の Base URL・モデル ID・API キー（OS のセキュアストアに保存）を設定して、DHU キャンパスポータル（`https://api.reality-science.com/v1`）などの OpenAI 互換 API で要約・AI チャット・接続テストを利用できます。
+            - **DHU Campus Portal プリセット**: カスタムプロバイダ選択時に、ワンクリックで Base URL と標準モデル（`text-standard`）を入力できるプリセットと、おすすめモデルチップ（`text-basic` / `text-standard` / `text-premium`）を追加しました。
+
+            ### 不具合修正
+            - **アプリ情報画面の自動アップデートスイッチ配置**: 「設定」→「アプリ情報」にある「自動でアップデートを確認」スイッチについて、他タブの設定行と異なり狭い幅で左寄せになりラベルが途中改行されていた不具合を修正し、ラベル左端・スイッチ右端の全幅レイアウトに揃えました。
+
+            ### アップデート後の操作
+            - 既存ユーザーの方は追加のダウンロードや再設定なしでそのまま利用できます。
+            - カスタムエンドポイントを利用する場合は、「設定」→「AI・モデル」→「要約」で「クラウド API」を選び、プロバイダに「カスタム（OpenAI 互換）」を選択して Base URL・モデル ID・API キーを設定してください。
+
+            ---
+
             ## Lectra Desktop Release
 
             ローカル完結の講義録音・文字起こし・要約・検索アプリ **Lectra** のデスクトップ版リリースです。
@@ -79,7 +94,7 @@ jobs:
             ### 主な機能
             - Zoom 会議の自動検出・自動録音／自動停止、時間割 JSON 連携によるオンライン授業の自動参加（科目別選択・マイク/ビデオ事前設定）
             - ローカル音声認識（CrispASR）＆リアルタイムライブ文字起こし（Moonshine）
-            - 内蔵 AI（llama.cpp）/ クラウド API（OpenAI・Anthropic・Google Gemini・OpenRouter・Cerebras）によるストリーミング要約・思考過程表示・生成キャンセル
+            - 内蔵 AI（llama.cpp）/ クラウド API（OpenAI・Anthropic・Google Gemini・OpenRouter・Cerebras・カスタム OpenAI 互換）によるストリーミング要約・思考過程表示・生成キャンセル
             - 原本不変（Verbatim First）のリビジョン管理・タイムスタンプ連動再生波形・連続読みモード・ゴミ箱復元・保持期間クリーンアップ
             - 講義横断 AI チャット（セッション保存・リジューム・複数ターン会話対応）＆全文検索（`Ctrl+K` / `⌘K`）
             - アプリ内アップデーター（手動確認・自動確認＆確認間隔設定・ホーム通知・Markdown リリースノート表示）
