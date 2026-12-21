@@ -96,6 +96,8 @@ pub fn to_zoom_direct_url(url: &str) -> Option<String> {
 }
 
 /// Semantic role of a visible Zoom dialog button identified by its accessible name.
+// Used by the Windows MSAA watcher (macOS uses the AppleScript below; tests cover both).
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ZoomButtonKind {
     /// Legacy preview: "Join with Video" / "ビデオ付きで参加"
@@ -116,12 +118,14 @@ pub(crate) enum ZoomButtonKind {
     VideoCurrentlyOff,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn contains_any(text: &str, patterns: &[&str]) -> bool {
     patterns.iter().any(|p| text.contains(p))
 }
 
 /// Classify a Zoom button's accessible name (works for Zoom Workplace JP/EN DirectUI MSAA names
 /// such as `"オーディオ,オフにする,現在ミュートを解除しています"` and legacy dialogs).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn classify_zoom_button(name: &str) -> Option<ZoomButtonKind> {
     let trimmed = name.trim();
     if trimmed.is_empty() {

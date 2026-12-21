@@ -165,9 +165,9 @@ fn asr_audio_input(
         "mp3" => "mp3",
         "flac" => "flac",
         "ogg" => "ogg",
-        "m4a" | "mp4" | "aac" if cfg!(target_os = "macos") => {
-            let wav = session_audio::convert_with_afconvert(&path, scratch_dir)
-                .ok_or_else(|| format!("cannot convert .{extension} audio to WAV with afconvert"))?;
+        "m4a" | "mp4" | "aac" => {
+            let wav = session_audio::convert_to_wav(&path, scratch_dir)
+                .ok_or_else(|| format!("cannot convert .{extension} audio to WAV (afconvert / ffmpeg unavailable)"))?;
             return Ok(AudioInput { extension: "wav", bytes: wav.len() as u64, reader: Box::new(Cursor::new(wav)), duration_ms });
         }
         _ => return Err(format!("CrispASR cannot transcribe .{extension} audio on {}; use WAV, MP3, FLAC, or OGG", std::env::consts::OS)),
@@ -1198,14 +1198,14 @@ pub async fn start_manual_recording(
     blocking(app, move |s| s.start_recording(&title, course_id, tags.unwrap_or_default(), capture)).await
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) fn zoom_capture_source() -> Result<CaptureSource, String> {
     crate::zoom_window::find_zoom_pid()
         .map(|pid| CaptureSource::ProcessLoopback { pid })
         .ok_or_else(|| "Zoom が起動していません。Zoom を起動して会議に参加してから録音を開始してください / Zoom is not running; start Zoom and join the meeting first".to_string())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub(crate) fn zoom_capture_source() -> Result<CaptureSource, String> {
     Err("Zoom 音声の取り込みはこの OS ではまだ対応していません / capturing Zoom audio is not supported on this OS yet".into())
 }
@@ -1500,11 +1500,22 @@ pub fn open_help_link(id: String) -> Result<(), String> {
     #[cfg(windows)]
     let mut cmd = std::process::Command::new("explorer");
     #[cfg(target_os = "macos")]
-    let mut cmd = std::process::Command::new("open");
+    let mut cmd = std::process::Command::new("/usr/bin/open");
     #[cfg(not(any(windows, target_os = "macos")))]
-    let mut cmd = std::process::Command::new("xdg-open");
-    // explorer.exe exits non-zero even on success, so only a failed spawn is an error.
-    cmd.arg(url).spawn().map(|_| ()).map_err(err)
+    let mut cmd = std::process::Command::new(crate::model_manager::system_tool("xdg-open"));
+    // explorer.exe exits non-zero even on success, so only a failed spawn is an error. The
+    // short-lived opener is reaped in the background so no zombie process is left behind.
+    let mut child = cmd
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(err)?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -1796,6 +1807,30 @@ pub async fn pick_export_path(default_name: String) -> Result<Option<String>, St
 #[tauri::command]
 pub async fn request_microphone_permission() -> Result<crate::permissions::PermissionActionResult, String> {
     tauri::async_runtime::spawn_blocking(crate::permissions::request_microphone_permission)
+        .await
+        .map_err(|e| format!("background task failed: {}", e))
+}
+
+/// Trigger macOS 14.2+'s native "System Audio Recording Only" dialog via Core Audio Process Tap.
+#[tauri::command]
+pub async fn request_audio_capture_permission() -> Result<crate::permissions::PermissionActionResult, String> {
+    tauri::async_runtime::spawn_blocking(crate::permissions::request_audio_capture_permission)
+        .await
+        .map_err(|e| format!("background task failed: {}", e))
+}
+
+/// Trigger macOS's native Screen Recording permission dialog (`CGRequestScreenCaptureAccess`).
+#[tauri::command]
+pub async fn request_screen_recording_permission() -> Result<crate::permissions::PermissionActionResult, String> {
+    tauri::async_runtime::spawn_blocking(crate::permissions::request_screen_recording_permission)
+        .await
+        .map_err(|e| format!("background task failed: {}", e))
+}
+
+/// Trigger macOS's native Accessibility permission dialog (`AXIsProcessTrustedWithOptions`).
+#[tauri::command]
+pub async fn request_accessibility_permission() -> Result<crate::permissions::PermissionActionResult, String> {
+    tauri::async_runtime::spawn_blocking(crate::permissions::request_accessibility_permission)
         .await
         .map_err(|e| format!("background task failed: {}", e))
 }

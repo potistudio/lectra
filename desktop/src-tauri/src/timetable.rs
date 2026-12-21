@@ -277,19 +277,35 @@ pub fn open_online_url(url: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
+        // Absolute path (GUI apps get a minimal PATH). `open` returns at once and exits non-zero
+        // when no app handles the URL (e.g. `zoommtg://` without Zoom), so callers can fall back.
+        let status = std::process::Command::new("/usr/bin/open")
             .arg(&clean)
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err(format!("URL を開けませんでした (/usr/bin/open exited with {status})"));
+        }
+        Ok(())
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        std::process::Command::new("xdg-open")
+        // `xdg-open` may stay alive while the handler starts: spawn it and reap it in the
+        // background (no zombie process, no blocked caller).
+        let mut child = std::process::Command::new(crate::model_manager::system_tool("xdg-open"))
             .arg(&clean)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
     }
 }
 

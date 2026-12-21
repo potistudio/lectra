@@ -243,8 +243,10 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::DirectDownload,
             default_quantization: "q4_k_m",
             quantizations: &[
-                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 5_680_522_464, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", 82.5, 81.7),
                 llm_gguf("q8_0", "Q8_0 (高精度)", 9_527_502_048, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q8_0.gguf", "809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4", 82.5, 81.7),
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · バランス)", 5_680_522_464, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", 82.5, 81.7),
+                llm_gguf("q3_k_m", "Q3_K_M (省メモリ)", 4_673_643_744, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q3_K_M.gguf", "8fed90306e4f019e2bf35f3766470b7bc59ea1a9dae00f5ceb20b43cb5514393", 82.5, 81.7),
+                llm_gguf("q2_k", "Q2_K (超軽量 · UD-XL)", 4_121_781_472, "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-UD-Q2_K_XL.gguf", "fcea605227c939525a4145349a082f603d7e5df639be3d88b7aa1e883517552c", 82.5, 81.7),
             ],
             reference_url: Some("https://huggingface.co/Qwen/Qwen3.5-9B"),
             notes: "Standard built-in summarizer (llama.cpp). Highest Japanese score of the small open models on Nejumi Leaderboard 4 (Sep 2026). Apache 2.0. 16GB RAM / 8GB+ VRAM.",
@@ -260,8 +262,10 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::DirectDownload,
             default_quantization: "q4_k_m",
             quantizations: &[
-                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 2_740_937_888, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", 79.1, 76.2),
                 llm_gguf("q8_0", "Q8_0 (高精度)", 4_482_403_488, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q8_0.gguf", "10cc391b403021dd11c614679d2fd92f611c3681d29e29651b717316965d61e1", 79.1, 76.2),
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · バランス)", 2_740_937_888, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", 79.1, 76.2),
+                llm_gguf("q3_k_m", "Q3_K_M (省メモリ)", 2_293_388_448, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q3_K_M.gguf", "d6981ab4d77ba712b48ef69d69042d75b5e39b9dce5fb5a5b054fd08e06afb95", 79.1, 76.2),
+                llm_gguf("q2_k", "Q2_K (超軽量 · UD-XL)", 1_940_825_248, "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-UD-Q2_K_XL.gguf", "79aa0b583c888976013002f66b9f617070d91cf8de6a09dc775983640ac59463", 79.1, 76.2),
             ],
             reference_url: Some("https://huggingface.co/Qwen/Qwen3.5-4B"),
             notes: "Lightweight built-in summarizer (llama.cpp) for 8GB machines. Best Japanese score among models under 5B on Nejumi Leaderboard 4 (Sep 2026). Apache 2.0.",
@@ -277,8 +281,10 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::DirectDownload,
             default_quantization: "q4_k_m",
             quantizations: &[
-                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 4_977_171_584, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_K_M.gguf", "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87", 69.4, 58.6),
                 llm_gguf("q8_0", "Q8_0 (高精度)", 8_192_953_472, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q8_0.gguf", "f8854aa4480df62585a279e7ca0a881554fc18a41c59c4f62642d16a2ae47012", 69.4, 58.6),
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · バランス)", 4_977_171_584, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_K_M.gguf", "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87", 69.4, 58.6),
+                llm_gguf("q3_k_m", "Q3_K_M (省メモリ)", 4_058_137_728, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q3_K_M.gguf", "0980898d0e7d9c75cea05141bf4010393312101ef6cf5b31f8197e0de18655f4", 69.4, 58.6),
+                llm_gguf("q2_k", "Q2_K (超軽量 · UD-XL)", 3_757_419_648, "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-UD-Q2_K_XL.gguf", "cc92186419be169e992a1df01978828a0d4cf3a5962379ff403c8d55f6faff78", 69.4, 58.6),
             ],
             reference_url: Some("https://huggingface.co/google/gemma-4-E4B-it"),
             notes: "Fastest built-in summarizer (llama.cpp); natural Japanese prose. Slightly lower Japanese benchmark score than Qwen 3.5. Apache 2.0.",
@@ -294,8 +300,10 @@ pub fn catalog() -> &'static [CatalogEntry] {
             install_method: InstallMethod::DirectDownload,
             default_quantization: "q4_k_m",
             quantizations: &[
-                llm_gguf("q4_k_m", "Q4_K_M (推奨 · 省メモリ)", 7_121_861_440, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q4_K_M.gguf", "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42", 77.2, 78.8),
                 llm_gguf("q5_k_m", "Q5_K_M (高精度)", 8_413_576_000, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q5_K_M.gguf", "32c554c7d1338a23837ae39b3db482213a4a642f96df3b2619f516a2375d16cd", 77.2, 78.8),
+                llm_gguf("q4_k_m", "Q4_K_M (推奨 · バランス)", 7_121_861_440, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q4_K_M.gguf", "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42", 77.2, 78.8),
+                llm_gguf("q3_k_m", "Q3_K_M (省メモリ)", 5_693_872_960, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-Q3_K_M.gguf", "dbf58f4c413b82b27106867eb42f7087e4172a172f6f201e2e11598a6582e504", 77.2, 78.8),
+                llm_gguf("q2_k", "Q2_K (超軽量 · UD-XL)", 4_661_419_840, "unsloth/gemma-4-12b-it-GGUF", "gemma-4-12b-it-UD-Q2_K_XL.gguf", "aa6e1ccf5cd1c5340c4786f0bda2478181327f14aba2359e51e455d02c90bff3", 77.2, 78.8),
             ],
             reference_url: Some("https://huggingface.co/google/gemma-4-12b-it"),
             notes: "Higher-quality built-in summarizer (llama.cpp) for long lectures; needs a GPU with 12GB+ VRAM or 16GB+ unified memory. Apache 2.0.",
@@ -652,7 +660,7 @@ pub type AbortHandle = Arc<dyn Fn() + Send + Sync>;
 /// Absolute path of a system tool on macOS (GUI apps launched from Finder get a minimal
 /// `PATH`), falling back to a `PATH` lookup elsewhere (M6).
 pub fn system_tool(name: &str) -> String {
-    if cfg!(target_os = "macos") {
+    if cfg!(unix) {
         for dir in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
             let p = Path::new(dir).join(name);
             if p.is_file() {
@@ -1767,16 +1775,34 @@ pub struct EnvironmentPrecheck {
 pub const MIN_FREE_FOR_RECORDING: u64 = GIB;
 pub const RECOMMENDED_FREE_FOR_MODELS: u64 = 12 * GIB;
 
-fn os_version() -> Option<String> {
+/// Extract `PRETTY_NAME` from Linux `/etc/os-release` text. Pure, for tests.
+pub fn parse_os_release_pretty_name(content: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(val) = trimmed.strip_prefix("PRETTY_NAME=") {
+            let unquoted = val.trim().trim_matches('"').trim_matches('\'').trim();
+            if !unquoted.is_empty() {
+                return Some(unquoted.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn os_version() -> Option<String> {
     if cfg!(target_os = "macos") {
         let out = Command::new(system_tool("sw_vers")).arg("-productVersion").output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else if cfg!(target_os = "linux") {
+        fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|s| parse_os_release_pretty_name(&s))
     } else {
         None
     }
 }
 
-fn macos_at_least(v: &str, major: u32, minor: u32) -> bool {
+pub(crate) fn macos_at_least(v: &str, major: u32, minor: u32) -> bool {
     let mut it = v.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
     let (a, b) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
     (a, b) >= (major, minor)
@@ -1789,22 +1815,47 @@ pub struct PrecheckInputs<'a> {
     pub zoom_sdk_available: bool,
 }
 
+/// Whether `os`/`arch` (with the OS version: `sw_vers` on macOS, `/etc/os-release` PRETTY_NAME
+/// on Linux) is a supported desktop platform, plus the detail shown in the precheck. Pure.
+pub fn platform_support(os: &str, arch: &str, version: Option<&str>) -> (bool, String) {
+    let version = version.map(str::to_string);
+    match (os, arch) {
+        ("macos", "aarch64") => match &version {
+            Some(v) if macos_at_least(v, 14, 2) => (true, format!("macOS {} on Apple Silicon", v)),
+            Some(v) => (false, format!("macOS {} detected; system audio capture targets 14.2+", v)),
+            None => (true, "macOS on Apple Silicon (version unknown)".into()),
+        },
+        ("macos", "x86_64") => match &version {
+            Some(v) if macos_at_least(v, 14, 2) => (true, format!("macOS {} on Intel Mac (CPU mode)", v)),
+            Some(v) => (false, format!("macOS {} on Intel Mac; system audio capture targets 14.2+", v)),
+            None => (true, "macOS on Intel Mac (CPU mode)".into()),
+        },
+        ("windows", "x86_64") => (true, "Windows x64 (Windows 11)".into()),
+        ("linux", "x86_64") => (
+            true,
+            version
+                .as_deref()
+                .map(|v| format!("{} (x86_64)", v))
+                .unwrap_or_else(|| "Linux x86_64".into()),
+        ),
+        ("linux", "aarch64") => (
+            true,
+            version
+                .as_deref()
+                .map(|v| format!("{} (ARM64)", v))
+                .unwrap_or_else(|| "Linux ARM64".into()),
+        ),
+        _ => (false, format!("{}/{} is not a supported platform", os, arch)),
+    }
+}
+
 pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck {
     let os = std::env::consts::OS.to_string();
     let arch = std::env::consts::ARCH.to_string();
     let version = os_version();
     let mut items = Vec::new();
 
-    let (os_supported, os_detail) = match (os.as_str(), arch.as_str()) {
-        ("macos", "aarch64") => match &version {
-            Some(v) if macos_at_least(v, 14, 2) => (true, format!("macOS {} on Apple Silicon", v)),
-            Some(v) => (false, format!("macOS {} detected; system audio capture targets 14.2+", v)),
-            None => (true, "macOS on Apple Silicon (version unknown)".into()),
-        },
-        ("macos", _) => (false, "Intel Mac is not an initial target (SPEC-01 §2)".into()),
-        ("windows", "x86_64") => (true, "Windows x64 (initial target: Windows 11)".into()),
-        _ => (false, format!("{}/{} is not an initial target platform", os, arch)),
-    };
+    let (os_supported, os_detail) = platform_support(&os, &arch, version.as_deref());
     items.push(PrecheckItem {
         id: "os".into(),
         status: if os_supported { CheckStatus::Ok } else { CheckStatus::Warning },
@@ -1843,15 +1894,28 @@ pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck 
     };
     items.push(PrecheckItem { id: "disk_space".into(), status: disk_status, blocking: disk_status == CheckStatus::Error, detail: disk_detail });
 
-    // OS audio capture permission is granted interactively on first capture; there is no
-    // reliable non-prompting probe from Rust yet, so report "unknown" honestly.
-    let audio_permission = "unknown".to_string();
+    let audio_permission = if os == "macos" {
+        crate::permissions::microphone_authorization().as_precheck_str().to_string()
+    } else {
+        "unknown".to_string()
+    };
+    let audio_perm_status = match audio_permission.as_str() {
+        "granted" => CheckStatus::Ok,
+        "denied" => CheckStatus::Warning,
+        _ => CheckStatus::Unknown,
+    };
     items.push(PrecheckItem {
         id: "audio_permission".into(),
-        status: CheckStatus::Unknown,
+        status: audio_perm_status,
         blocking: false,
         detail: if os == "macos" {
-            "checked on first capture (System Settings > Privacy & Security > Screen & System Audio Recording)".into()
+            match audio_permission.as_str() {
+                "granted" => "microphone access granted (AVFoundation)".into(),
+                "denied" => "microphone access denied (System Settings > Privacy & Security > Microphone)".into(),
+                _ => "microphone permission not granted yet (allow via dialog or System Settings)".into(),
+            }
+        } else if os == "linux" {
+            "PulseAudio / PipeWire audio access (checked on capture)".into()
         } else {
             "checked on first capture (Settings > Privacy & security > Microphone for the self track)".into()
         },

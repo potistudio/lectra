@@ -3,10 +3,11 @@
 //! - `CaptureSource::DefaultInput` opens the OS default input device through `cpal`
 //!   (CoreAudio on macOS, WASAPI on Windows, ALSA/Pulse on Linux) on a dedicated thread that owns
 //!   the (non-`Send`) stream.
-//! - `CaptureSource::ProcessLoopback { pid }` (Windows only) captures ONLY the audio rendered by
-//!   that process tree through WASAPI process loopback (used for Zoom). Other apps, system sounds
-//!   and the microphone are not included. Silent stretches (no packets) are filled with silence
-//!   so the recorded timeline keeps wall-clock time.
+//! - `CaptureSource::ProcessLoopback { pid }` captures ONLY the audio rendered by that process
+//!   (tree) — used for Zoom: WASAPI process loopback on Windows, a Core Audio Process Tap on
+//!   macOS 14.2+ (`macos_bridge.m`), and `parec --monitor-stream` of Zoom's PulseAudio/PipeWire
+//!   sink input on Linux. Other apps, system sounds and the microphone are not included. Silent
+//!   stretches (no packets) are filled with silence so the recorded timeline keeps wall-clock time.
 //! - `CaptureSource::Synthetic` runs the exact same pipeline without any device; samples are fed
 //!   with [`CaptureHandle::push_samples`]. Used by headless unit tests (no microphone needed).
 //!
@@ -148,7 +149,8 @@ pub type ChunkSink = Arc<dyn Fn(PcmChunk) -> Result<(), String> + Send + Sync>;
 pub enum CaptureSource {
     /// OS default input device via cpal.
     DefaultInput,
-    /// Audio rendered by one process tree (WASAPI process loopback; Windows only).
+    /// Audio rendered by one process tree (Windows WASAPI process loopback, macOS Core Audio
+    /// Process Tap, Linux PulseAudio/PipeWire sink-input monitor).
     ProcessLoopback { pid: u32 },
     /// No device; feed samples with `push_samples` (tests, headless environments).
     Synthetic,
@@ -654,7 +656,17 @@ fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) ->
     process_loopback::spawn(pid, tx, shared)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+    macos_process_loopback::spawn(pid, tx, shared)
+}
+
+#[cfg(target_os = "linux")]
+fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+    linux_process_loopback::spawn(pid, tx, shared)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn start_process_loopback(_pid: u32, _tx: SyncSender<Msg>, _shared: Arc<Shared>) -> Result<DeviceStarted, String> {
     Err("Zoom 音声の取り込みはこの OS ではまだ対応していません / capturing Zoom audio is not supported on this OS yet".into())
 }
@@ -879,6 +891,352 @@ mod process_loopback {
     }
 }
 
+/// Frames of silence to insert so a process-loopback timeline keeps wall-clock time: `0` while
+/// delivered audio lags by at most `max_lag` frames, otherwise the whole lag capped at `max_fill`
+/// (the rest is filled on the next tick). Pure, shared by the macOS / Linux capture threads.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+pub(crate) fn silence_fill_frames(expected: u64, delivered: u64, max_lag: u64, max_fill: u64) -> u64 {
+    if expected > delivered.saturating_add(max_lag) {
+        (expected - delivered).min(max_fill)
+    } else {
+        0
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_process_loopback {
+    //! Zoom-only capture through a macOS 14.2+ Core Audio Process Tap (`macos_bridge.m`).
+    use super::{offer, silence_fill_frames, DeviceStarted, Msg, Shared};
+    use std::ffi::{c_char, c_void, CStr};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    type AudioCb = unsafe extern "C" fn(*mut c_void, *const f32, u32, u32, u16);
+
+    extern "C" {
+        fn lectra_macos_tap_start(
+            target_pid: u32,
+            cb: AudioCb,
+            ctx: *mut c_void,
+            out_sample_rate: *mut u32,
+            out_channels: *mut u16,
+            err_buf: *mut c_char,
+            err_cap: usize,
+        ) -> *mut c_void;
+        fn lectra_macos_tap_stop(handle: *mut c_void);
+    }
+
+    struct TapCtx {
+        tx: SyncSender<Msg>,
+        shared: Arc<Shared>,
+        /// Frames delivered by the HAL (at the tap's fixed sample rate).
+        delivered_frames: AtomicU64,
+    }
+
+    /// Called on the realtime HAL I/O thread with interleaved float32 frames.
+    unsafe extern "C" fn on_tap_audio(ctx: *mut c_void, samples: *const f32, frames: u32, rate: u32, channels: u16) {
+        if ctx.is_null() || samples.is_null() || frames == 0 || rate == 0 || channels == 0 {
+            return;
+        }
+        // SAFETY: `ctx` is the `TapCtx` boxed in `spawn`, alive until `lectra_macos_tap_stop`
+        // returned (the bridge guarantees no callback after that); `samples` holds
+        // `frames * channels` floats for the duration of this call.
+        let c = &*(ctx as *const TapCtx);
+        let slice = std::slice::from_raw_parts(samples, frames as usize * channels as usize);
+        c.delivered_frames.fetch_add(frames as u64, Ordering::Relaxed);
+        offer(&c.tx, &c.shared, slice.to_vec(), rate, channels);
+    }
+
+    pub(super) fn spawn(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let thread = thread::Builder::new()
+            .name("lectra-macos-tap".into())
+            .spawn(move || {
+                let ctx = Box::new(TapCtx { tx: tx.clone(), shared: Arc::clone(&shared), delivered_frames: AtomicU64::new(0) });
+                let ctx_ptr = (&*ctx) as *const TapCtx as *mut c_void;
+                let mut err_buf = [0 as c_char; 768];
+                let (mut rate, mut channels) = (0u32, 0u16);
+                // SAFETY: valid out-pointers and a NUL-filled error buffer of `err_buf.len()`.
+                let tap = unsafe {
+                    lectra_macos_tap_start(pid, on_tap_audio, ctx_ptr, &mut rate, &mut channels, err_buf.as_mut_ptr(), err_buf.len())
+                };
+                if tap.is_null() {
+                    // SAFETY: the bridge always NUL-terminates (snprintf) within `err_buf`.
+                    let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }.to_string_lossy().into_owned();
+                    let _ = ready_tx.send(Err(if msg.is_empty() { "Core Audio Process Tap failed to start".into() } else { msg }));
+                    return;
+                }
+                let _ = ready_tx.send(Ok(()));
+                let rate = rate.max(1);
+                let channels = channels.max(1);
+                let started = Instant::now();
+                loop {
+                    match stop_rx.recv_timeout(Duration::from_millis(100)) {
+                        Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                    // Keep wall-clock time if the HAL stalls (device change, sleep, coreaudiod restart).
+                    let expected = (started.elapsed().as_secs_f64() * rate as f64) as u64;
+                    let delivered = ctx.delivered_frames.load(Ordering::Relaxed);
+                    let fill = silence_fill_frames(expected, delivered, rate as u64 * 2 / 5, rate as u64 * 2);
+                    if fill > 0 {
+                        ctx.delivered_frames.fetch_add(fill, Ordering::Relaxed);
+                        offer(&tx, &shared, vec![0.0; fill as usize * channels as usize], rate, channels);
+                    }
+                }
+                // SAFETY: stops the IOProc and destroys the aggregate/tap; no callback runs after
+                // this returns, so `ctx` can be dropped afterwards.
+                unsafe { lectra_macos_tap_stop(tap) };
+                drop(ctx);
+            })
+            .map_err(|e| format!("cannot start macOS Zoom capture thread: {}", e))?;
+        match ready_rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(Ok(())) => Ok((stop_tx, thread, format!("Zoom (Core Audio Process Tap, pid {})", pid))),
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                Err(e)
+            }
+            Err(_) => {
+                let _ = stop_tx.send(());
+                Err("timed out starting macOS Zoom audio capture (system audio permission dialog pending?)".into())
+            }
+        }
+    }
+}
+
+/// Pure parser for `pactl list sink-inputs` output (C locale): the sink-input index belonging to
+/// Zoom. Preference: `application.process.id` in `zoom_pids` > `application.name` /
+/// `application.process.binary` containing "zoom"; within each, a running (not corked) stream
+/// wins over a corked one, then the first listed.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn parse_pactl_zoom_sink_input(output: &str, zoom_pids: &[u32]) -> Option<u32> {
+    #[derive(Default)]
+    struct Block {
+        idx: Option<u32>,
+        pid_match: bool,
+        name_match: bool,
+        corked: bool,
+    }
+    fn rank(b: &Block) -> Option<u8> {
+        match (b.pid_match, b.name_match, b.corked) {
+            (true, _, false) => Some(0),
+            (true, _, true) => Some(1),
+            (false, true, false) => Some(2),
+            (false, true, true) => Some(3),
+            _ => None,
+        }
+    }
+    let mut blocks: Vec<Block> = Vec::new();
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = line.strip_prefix("Sink Input #") {
+            blocks.push(Block { idx: rest.trim().parse::<u32>().ok(), ..Block::default() });
+            continue;
+        }
+        let Some(b) = blocks.last_mut() else { continue };
+        if let Some(v) = line.strip_prefix("Corked:") {
+            b.corked = v.trim().eq_ignore_ascii_case("yes");
+        } else if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let val = v.trim().trim_matches('"');
+            if key == "application.process.id" {
+                if val.parse::<u32>().is_ok_and(|p| zoom_pids.contains(&p)) {
+                    b.pid_match = true;
+                }
+            } else if matches!(key, "application.name" | "application.process.binary")
+                && val.to_ascii_lowercase().contains("zoom")
+            {
+                b.name_match = true;
+            }
+        }
+    }
+    blocks
+        .iter()
+        .filter_map(|b| Some((rank(b)?, b.idx?)))
+        .min_by_key(|(r, _)| *r)
+        .map(|(_, idx)| idx)
+}
+
+#[cfg(target_os = "linux")]
+mod linux_process_loopback {
+    //! Zoom-only capture on Linux: `parec --monitor-stream=<sink-input>` records just Zoom's
+    //! playback stream through PulseAudio or PipeWire (`pipewire-pulse`). Other apps, system
+    //! sounds and the microphone are not included.
+    use super::{offer, parse_pactl_zoom_sink_input, silence_fill_frames, DeviceStarted, Msg, Shared};
+    use crate::model_manager::system_tool;
+    use std::io::Read;
+    use std::process::{Child, ChildStdout, Command, Stdio};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const RATE: u32 = 48_000;
+    const CHANNELS: u16 = 2;
+    const BYTES_PER_FRAME: usize = 4 * CHANNELS as usize;
+
+    fn find_zoom_sink_input(root_pid: u32) -> Result<u32, String> {
+        let out = Command::new(system_tool("pactl"))
+            .args(["list", "sink-inputs"])
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| {
+                format!("pactl が見つかりません（PulseAudio / PipeWire の pulseaudio-utils が必要です）/ pactl not found (install pulseaudio-utils): {e}")
+            })?;
+        if !out.status.success() {
+            return Err(format!("pactl list sink-inputs failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut pids = crate::zoom_window::linux_zoom_pids();
+        if !pids.contains(&root_pid) {
+            pids.push(root_pid);
+        }
+        parse_pactl_zoom_sink_input(&stdout, &pids).ok_or_else(|| {
+            "Zoom の音声ストリームが見つかりません。Zoom 会議で音声に接続してから開始してください / No Zoom audio stream found in PulseAudio/PipeWire; join meeting audio first".into()
+        })
+    }
+
+    fn spawn_parec(sink_input: u32) -> Result<(Child, ChildStdout), String> {
+        let mut child = Command::new(system_tool("parec"))
+            .args([
+                format!("--monitor-stream={sink_input}"),
+                "--format=float32le".to_string(),
+                format!("--rate={RATE}"),
+                format!("--channels={CHANNELS}"),
+                "--latency-msec=40".to_string(),
+                "--client-name=Lectra".to_string(),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("parec を起動できません（pulseaudio-utils が必要です）/ cannot start parec: {e}"))?;
+        match child.stdout.take() {
+            Some(stdout) => Ok((child, stdout)),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err("parec stdout unavailable".into())
+            }
+        }
+    }
+
+    /// Read one parec stream until EOF/error, keeping partial frames across reads.
+    fn pump(mut stdout: ChildStdout, tx: &SyncSender<Msg>, shared: &Shared, delivered: &AtomicU64) -> Result<(), String> {
+        let mut buf = vec![0u8; BYTES_PER_FRAME * 960]; // ~20 ms
+        let mut carry: Vec<u8> = Vec::with_capacity(BYTES_PER_FRAME);
+        loop {
+            let n = match stdout.read(&mut buf) {
+                Ok(0) => return Ok(()),
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            carry.extend_from_slice(&buf[..n]);
+            let usable = carry.len() - carry.len() % BYTES_PER_FRAME;
+            if usable == 0 {
+                continue;
+            }
+            let samples: Vec<f32> =
+                carry[..usable].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            carry.drain(..usable);
+            delivered.fetch_add((usable / BYTES_PER_FRAME) as u64, Ordering::Relaxed);
+            offer(tx, shared, samples, RATE, CHANNELS);
+        }
+    }
+
+    pub(super) fn spawn(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+        // Fail fast with a clear message when Zoom has no audio stream yet.
+        let sink_input = find_zoom_sink_input(pid)?;
+        let (first_child, first_stdout) = spawn_parec(sink_input)?;
+
+        let child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(Some(first_child)));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let delivered = Arc::new(AtomicU64::new(0));
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+
+        // Reader: pumps parec; when Zoom recreates its stream (device switch, re-join audio)
+        // parec ends, so the stream is looked up again and capture resumes.
+        let reader = {
+            let (child, stopping, delivered, tx, shared) =
+                (Arc::clone(&child), Arc::clone(&stopping), Arc::clone(&delivered), tx.clone(), Arc::clone(&shared));
+            thread::Builder::new()
+                .name("lectra-linux-loopback".into())
+                .spawn(move || {
+                    let mut stdout = Some(first_stdout);
+                    while !stopping.load(Ordering::SeqCst) {
+                        if let Some(out) = stdout.take() {
+                            if let Err(e) = pump(out, &tx, &shared, &delivered) {
+                                eprintln!("lectra: parec read error: {e}");
+                            }
+                        }
+                        if let Some(mut c) = child.lock().ok().and_then(|mut g| g.take()) {
+                            let _ = c.kill();
+                            let _ = c.wait();
+                        }
+                        if stopping.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(500));
+                        if stopping.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        match find_zoom_sink_input(pid).and_then(spawn_parec) {
+                            Ok((c, out)) => {
+                                if let Ok(mut g) = child.lock() {
+                                    *g = Some(c);
+                                }
+                                stdout = Some(out);
+                            }
+                            Err(_) => {} // Zoom stream gone for now; silence is filled meanwhile.
+                        }
+                    }
+                    // A parec spawned just as stop was requested must not outlive the capture.
+                    if let Some(mut c) = child.lock().ok().and_then(|mut g| g.take()) {
+                        let _ = c.kill();
+                        let _ = c.wait();
+                    }
+                })
+                .map_err(|e| format!("cannot start Linux Zoom capture thread: {}", e))?
+        };
+
+        // Supervisor (the handle returned to CaptureHandle): fills silence so the timeline keeps
+        // wall-clock time, and on stop kills parec so a blocked read can never hang the stop.
+        let supervisor = thread::Builder::new()
+            .name("lectra-linux-loopback-supervisor".into())
+            .spawn(move || {
+                let started = Instant::now();
+                loop {
+                    match stop_rx.recv_timeout(Duration::from_millis(100)) {
+                        Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                    let expected = (started.elapsed().as_secs_f64() * RATE as f64) as u64;
+                    let fill = silence_fill_frames(expected, delivered.load(Ordering::Relaxed), RATE as u64 / 5, RATE as u64 * 2);
+                    if fill > 0 {
+                        delivered.fetch_add(fill, Ordering::Relaxed);
+                        offer(&tx, &shared, vec![0.0; fill as usize * CHANNELS as usize], RATE, CHANNELS);
+                    }
+                }
+                stopping.store(true, Ordering::SeqCst);
+                if let Ok(mut g) = child.lock() {
+                    if let Some(c) = g.as_mut() {
+                        let _ = c.kill();
+                    }
+                }
+                let _ = reader.join();
+            })
+            .map_err(|e| format!("cannot start Linux Zoom capture thread: {}", e))?;
+        Ok((stop_tx, supervisor, format!("Zoom (PulseAudio/PipeWire stream #{})", sink_input)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1042,6 +1400,118 @@ mod tests {
         cap.push_samples(&tone(16_000, 1, 1000, 0.1), 16_000, 1).unwrap();
         let err = cap.stop().unwrap_err();
         assert!(err.contains("disk full"));
+    }
+
+    #[test]
+    fn parse_pactl_finds_zoom_stream_by_pid_or_name() {
+        let sample = r#"
+Sink Input #41
+	Driver: PipeWire
+	Properties:
+		application.name = "Firefox"
+		application.process.id = "1200"
+		application.process.binary = "firefox"
+
+Sink Input #57
+	Driver: PipeWire
+	Properties:
+		application.name = "ZOOM VoiceEngine"
+		application.process.id = "4321"
+		application.process.binary = "zoom"
+"#;
+        assert_eq!(parse_pactl_zoom_sink_input(sample, &[4321]), Some(57));
+        // Falls back to binary/app name when Zoom spawns a helper PID.
+        assert_eq!(parse_pactl_zoom_sink_input(sample, &[9999]), Some(57));
+        assert_eq!(parse_pactl_zoom_sink_input("Sink Input #1\n\tapplication.name = \"MPV\"\n", &[1]), None);
+        assert_eq!(parse_pactl_zoom_sink_input("", &[1]), None);
+    }
+
+    #[test]
+    fn parse_pactl_prefers_pid_then_running_streams() {
+        // A corked Zoom ringtone stream is listed before the live meeting stream.
+        let sample = "\
+Sink Input #10
+\tCorked: yes
+\tProperties:
+\t\tapplication.name = \"ZOOM VoiceEngine\"
+\t\tapplication.process.id = \"700\"
+Sink Input #11
+\tCorked: no
+\tProperties:
+\t\tapplication.name = \"ZOOM VoiceEngine\"
+\t\tapplication.process.id = \"700\"
+Sink Input #12
+\tCorked: no
+\tProperties:
+\t\tapplication.name = \"zoom helper\"
+\t\tapplication.process.id = \"999\"
+Sink Input #bogus
+\tProperties:
+\t\tapplication.process.id = \"700\"
+";
+        assert_eq!(parse_pactl_zoom_sink_input(sample, &[700]), Some(11), "running PID match wins");
+        // No PID known: running name match beats the corked one.
+        assert_eq!(parse_pactl_zoom_sink_input(sample, &[]), Some(11));
+        // PID match beats a running name-only match even when corked.
+        let corked_pid = "Sink Input #3\n\tCorked: yes\n\t\tapplication.process.id = \"5\"\nSink Input #4\n\tCorked: no\n\t\tapplication.name = \"Zoom\"\n";
+        assert_eq!(parse_pactl_zoom_sink_input(corked_pid, &[5]), Some(3));
+        // Property lines before any "Sink Input #" header are ignored.
+        assert_eq!(parse_pactl_zoom_sink_input("application.name = \"zoom\"\n", &[]), None);
+    }
+
+    #[test]
+    fn silence_fill_keeps_wall_clock_without_drift() {
+        // Within the lag tolerance nothing is inserted.
+        assert_eq!(silence_fill_frames(48_000, 40_000, 19_200, 96_000), 0);
+        assert_eq!(silence_fill_frames(48_000, 48_000, 19_200, 96_000), 0);
+        assert_eq!(silence_fill_frames(10, 50, 0, 100), 0, "ahead of wall clock");
+        // A stall beyond the tolerance is filled completely, capped per tick.
+        assert_eq!(silence_fill_frames(100_000, 50_000, 19_200, 96_000), 50_000);
+        assert_eq!(silence_fill_frames(500_000, 0, 19_200, 96_000), 96_000);
+        assert_eq!(silence_fill_frames(u64::MAX, u64::MAX - 1, u64::MAX, 1), 0, "no overflow");
+        // Regression: counting delivered *frames* (not truncated ms per callback) means 512-frame
+        // HAL buffers at 48 kHz never accumulate a phantom lag that would insert silence.
+        let mut delivered = 0u64;
+        for _ in 0..(48_000 * 600 / 512) {
+            delivered += 512;
+        }
+        let expected = delivered; // the HAL kept pace with the wall clock for 10 minutes
+        assert_eq!(silence_fill_frames(expected, delivered, 48_000 * 2 / 5, 96_000), 0);
+    }
+
+    /// Real-device check for the macOS 14.2+ Core Audio Process Tap (needs audio output and the
+    /// "System Audio Recording" permission for the terminal running the test): `afplay` plays a
+    /// tone; tapping ITS process records the tone at wall-clock length.
+    /// `cargo test macos_process_tap_records_the_target_process -- --ignored --nocapture`
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn macos_process_tap_records_the_target_process() {
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("tone.wav");
+        let pcm: Vec<i16> = tone(48_000, 1, 6_000, 0.5).iter().map(|s| (s * 32767.0) as i16).collect();
+        std::fs::write(&wav, encode_wav_pcm16(&pcm, 48_000, 1)).unwrap();
+        let mut player = Command::new("/usr/bin/afplay").arg(&wav).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        // Let afplay register with the HAL (its process object appears once it starts I/O).
+        thread::sleep(Duration::from_millis(700));
+        let (sink, chunks) = collecting_sink();
+        let mut cap = CaptureHandle::start(CaptureSource::ProcessLoopback { pid: player.id() }, sink).unwrap();
+        thread::sleep(Duration::from_secs(4));
+        cap.stop().unwrap();
+        let _ = player.kill();
+        let chunks = chunks.lock().unwrap();
+        let mut peak = 0f32;
+        for c in chunks.iter() {
+            let p = parse_pcm_wav(&c.wav_bytes).unwrap();
+            for b in p.data.chunks_exact(2) {
+                peak = peak.max((i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).abs());
+            }
+        }
+        let dur = chunks.last().map(|c| c.end_ms).unwrap_or(0);
+        eprintln!("tap peak={peak:.3} dur={dur}ms");
+        assert!(peak > 0.2, "tone from the tapped process was not captured (permission granted?)");
+        assert!((3_500..=4_600).contains(&dur), "{dur}");
     }
 
     /// Real-device check (needs audio output): a child process plays a tone; capturing ITS process

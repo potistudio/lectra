@@ -3,6 +3,11 @@ import CoreAudio
 
 /// macOS 14.2+ Core Audio Process Tap scaffold (SPEC-01 §2, §3.3).
 /// Captures only explicitly permitted Zoom Workplace process audio; never bypasses OS permission.
+///
+/// NOTE: reference sketch only — it is NOT compiled into the app. The shipping implementation is
+/// `desktop/src-tauri/src/macos_bridge.m` (built by `build.rs`, driven from
+/// `audio_capture.rs::macos_process_loopback`), which adds the private tap-only aggregate device,
+/// IOProc format conversion, Zoom helper-process tracking and teardown.
 @available(macOS 14.2, *)
 public final class CoreAudioTapCapture {
     public struct Config {

@@ -198,6 +198,22 @@ pub fn match_course_for_title(title: &str, courses: &[Course]) -> Option<(String
         .or_else(|| best(&|c: &Course| c.tags.iter().filter_map(|tag| key_matches(tag)).max()))
 }
 
+/// Whether Zoom-only process audio capture is supported on the running OS.
+pub fn audio_capture_supported_here() -> bool {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        true
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::has_pulse_tools()
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        false
+    }
+}
+
 /// Build the status from a window list (pure; the platform layer only supplies `windows`).
 /// `titles_readable` is the Screen Recording preflight result (`None` = unknown).
 pub fn summarize_zoom_windows(
@@ -250,7 +266,7 @@ pub fn summarize_zoom_windows(
         matched_course_name: matched.map(|m| m.1),
         detection_method: detection_method.into(),
         note,
-        audio_capture_supported: cfg!(windows),
+        audio_capture_supported: audio_capture_supported_here(),
     }
 }
 
@@ -267,10 +283,15 @@ pub fn detect_zoom_meeting(courses: &[Course]) -> ZoomWindowStatus {
         // Window titles of other processes are always readable on Windows.
         summarize_zoom_windows(&win::list_zoom_windows(), courses, Some(true), "win32_windows")
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        let (windows, method, readable) = linux::list_zoom_windows();
+        summarize_zoom_windows(&windows, courses, readable, method)
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let mut s = summarize_zoom_windows(&[], courses, None, "unsupported");
-        s.note = Some("Zoom window detection is only available on macOS and Windows. / Zoom の検出は macOS と Windows のみ対応です。".into());
+        s.note = Some("Zoom window detection is only available on macOS, Windows and Linux. / Zoom の検出は macOS・Windows・Linux 対応です。".into());
         s
     }
 }
@@ -331,6 +352,77 @@ pub fn windows_window_title(title: &str, class: &str) -> String {
 #[cfg(windows)]
 pub fn find_zoom_pid() -> Option<u32> {
     pick_zoom_root_pid(&win::processes())
+}
+
+/// PID of the running Zoom client on macOS (used to scope Core Audio Process Tap).
+#[cfg(target_os = "macos")]
+pub fn find_zoom_pid() -> Option<u32> {
+    macos::find_zoom_pid()
+}
+
+/// PID of the running Zoom client on Linux (from `/proc`).
+#[cfg(target_os = "linux")]
+pub fn find_zoom_pid() -> Option<u32> {
+    pick_linux_zoom_root_pid(&linux::processes())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_zoom_pids() -> Vec<u32> {
+    linux::processes()
+        .into_iter()
+        .filter(|p| is_linux_zoom_exe(&p.exe))
+        .map(|p| p.pid)
+        .collect()
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_linux_zoom_exe(exe: &str) -> bool {
+    let lower = exe.trim().to_ascii_lowercase();
+    matches!(lower.as_str(), "zoom" | "zoom.real" | "zoomlauncher" | "zoom-workplace")
+}
+
+/// Root Zoom process on Linux (lowest PID whose parent is not also Zoom). Pure, for tests.
+#[cfg(any(target_os = "linux", test))]
+pub fn pick_linux_zoom_root_pid(procs: &[ProcessEntry]) -> Option<u32> {
+    let zoom_pids: Vec<u32> = procs.iter().filter(|p| is_linux_zoom_exe(&p.exe)).map(|p| p.pid).collect();
+    procs
+        .iter()
+        .filter(|p| is_linux_zoom_exe(&p.exe) && !zoom_pids.contains(&p.parent_pid))
+        .map(|p| p.pid)
+        .min()
+}
+
+/// Parse `wmctrl -lpx` output lines (`<wid> <desktop> <pid> <wm_class> <host> <title...>`) for
+/// Zoom windows: the PID is one of `zoom_pids`, or the WM_CLASS is Zoom's (`zoom.Zoom`; needed
+/// for Flatpak/Snap Zoom, whose `_NET_WM_PID` is a sandbox PID). Fields are split positionally,
+/// so a host name that also appears in the title never truncates it. Pure, for tests.
+#[cfg(any(target_os = "linux", test))]
+pub fn parse_wmctrl_zoom_windows(output: &str, zoom_pids: &[u32]) -> Vec<WindowInfo> {
+    /// Split off the first whitespace-delimited field, returning `(field, rest)`.
+    fn next_field(s: &str) -> Option<(&str, &str)> {
+        let s = s.trim_start();
+        if s.is_empty() {
+            return None;
+        }
+        let end = s.find(char::is_whitespace).unwrap_or(s.len());
+        Some((&s[..end], &s[end..]))
+    }
+    let mut out = Vec::new();
+    for line in output.lines() {
+        let Some((_wid, rest)) = next_field(line) else { continue };
+        let Some((_desktop, rest)) = next_field(rest) else { continue };
+        let Some((pid_str, rest)) = next_field(rest) else { continue };
+        let Some((wm_class, rest)) = next_field(rest) else { continue };
+        let Some((_host, rest)) = next_field(rest) else { continue };
+        let pid_match = pid_str.parse::<u32>().is_ok_and(|pid| pid > 0 && zoom_pids.contains(&pid));
+        let class_match = wm_class.split('.').any(|part| part.eq_ignore_ascii_case("zoom"));
+        if !pid_match && !class_match {
+            continue;
+        }
+        let title = rest.trim();
+        out.push(WindowInfo { owner: "zoom".into(), title: (!title.is_empty()).then(|| title.to_string()) });
+    }
+    out
 }
 
 #[cfg(windows)]
@@ -450,6 +542,15 @@ mod macos {
         fn CFRelease(cf: CFTypeRef);
     }
 
+    extern "C" {
+        fn lectra_macos_find_zoom_pid() -> u32;
+    }
+
+    pub fn find_zoom_pid() -> Option<u32> {
+        let pid = unsafe { lectra_macos_find_zoom_pid() };
+        (pid > 0).then_some(pid)
+    }
+
     /// Never prompts; reports whether other apps' window titles are readable.
     pub fn screen_capture_preflight() -> bool {
         // SAFETY: plain C call without arguments (macOS 10.15+; minimum target is 14.2).
@@ -501,6 +602,79 @@ mod macos {
             CFRelease(array);
         }
         out
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{is_linux_zoom_exe, parse_wmctrl_zoom_windows, ProcessEntry, WindowInfo};
+    use crate::model_manager::system_tool;
+    use std::fs;
+    use std::process::{Command, Stdio};
+
+    /// `pactl` and `parec` (pulseaudio-utils; also used with PipeWire's `pipewire-pulse`) are
+    /// installed. A cheap file lookup (no process spawn), since Zoom detection polls this.
+    pub fn has_pulse_tools() -> bool {
+        let found = |name: &str| {
+            let tool = system_tool(name);
+            let p = std::path::Path::new(&tool);
+            if p.is_absolute() {
+                return p.is_file();
+            }
+            std::env::var_os("PATH")
+                .map(|paths| std::env::split_paths(&paths).any(|d| d.join(name).is_file()))
+                .unwrap_or(false)
+        };
+        found("pactl") && found("parec")
+    }
+
+    pub fn processes() -> Vec<ProcessEntry> {
+        let mut out = Vec::new();
+        let Ok(entries) = fs::read_dir("/proc") else { return out };
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+            let stat_path = entry.path().join("stat");
+            let Ok(stat) = fs::read_to_string(&stat_path) else { continue };
+            let Some(lp) = stat.find('(') else { continue };
+            let Some(rp) = stat.rfind(')') else { continue };
+            if rp <= lp {
+                continue;
+            }
+            let comm = stat[lp + 1..rp].to_string();
+            let rest = &stat[rp + 1..];
+            let mut fields = rest.split_whitespace();
+            let _state = fields.next();
+            let parent_pid = fields.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            out.push(ProcessEntry { pid, parent_pid, exe: comm });
+        }
+        out
+    }
+
+    pub fn list_zoom_windows() -> (Vec<WindowInfo>, &'static str, Option<bool>) {
+        let procs = processes();
+        let zoom_pids: Vec<u32> = procs
+            .iter()
+            .filter(|p| is_linux_zoom_exe(&p.exe))
+            .map(|p| p.pid)
+            .collect();
+        if zoom_pids.is_empty() {
+            return (Vec::new(), "linux_proc", Some(true));
+        }
+        if let Ok(out) = Command::new(system_tool("wmctrl"))
+            .arg("-lpx")
+            .stdin(Stdio::null())
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let wins = parse_wmctrl_zoom_windows(&text, &zoom_pids);
+                if !wins.is_empty() {
+                    return (wins, "x11_wmctrl", Some(true));
+                }
+            }
+        }
+        // Fallback: Zoom is running, but Wayland / missing wmctrl prevents reading titles.
+        (vec![WindowInfo { owner: "zoom".into(), title: None }], "linux_proc", Some(false))
     }
 }
 
@@ -720,5 +894,33 @@ mod tests {
         }
         let status = summarize_zoom_windows(&[w("zoom", Some(&helper)), w("zoom", Some(&meeting))], &[], Some(true), "win32_windows");
         assert_eq!(status.suggested_title.as_deref(), Some("線形代数 第3回"));
+    }
+
+    #[test]
+    fn linux_zoom_root_pid_and_wmctrl_parsing() {
+        let procs = [
+            p(1, 0, "systemd"),
+            p(4000, 1, "zoom"),
+            p(4050, 4000, "zoom"),
+            p(4100, 4000, "ZoomWebviewHost"),
+        ];
+        assert_eq!(pick_linux_zoom_root_pid(&procs), Some(4000));
+        let wmctrl = "\
+0x04000001  0 1200   gnome-terminal-server.Gnome-terminal  myhost Terminal\n\
+0x05000002  0 4000   zoom.Zoom  myhost Zoom Workplace\n\
+0x05000003  0 4050   zoom.Zoom  myhost 科学技術社会論 第12回 - Zoom\n";
+        let wins = parse_wmctrl_zoom_windows(wmctrl, &[4000, 4050]);
+        assert_eq!(wins.len(), 2);
+        // Flatpak Zoom: sandbox PID unknown to /proc, matched by WM_CLASS instead.
+        assert_eq!(parse_wmctrl_zoom_windows(wmctrl, &[]).len(), 2);
+        // A host name repeated in the title does not truncate it; malformed lines are skipped.
+        let tricky = "0x1 0 77 zoom.Zoom zoom zoom 演習 第3回\nbroken line\n0x2 0 notapid firefox.Firefox h zoom\n";
+        let w = parse_wmctrl_zoom_windows(tricky, &[77]);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].title.as_deref(), Some("zoom 演習 第3回"));
+        assert!(parse_wmctrl_zoom_windows("0x3 0 9 zoom.Zoom host\n", &[9])[0].title.is_none());
+        let status = summarize_zoom_windows(&wins, &[], Some(true), "x11_wmctrl");
+        assert!(status.zoom_running && status.in_meeting);
+        assert_eq!(status.suggested_title.as_deref(), Some("科学技術社会論 第12回"));
     }
 }

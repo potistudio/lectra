@@ -1,4 +1,4 @@
-name: Release Desktop (Windows & macOS)
+name: Release Desktop (Windows, macOS & Linux)
 
 on:
   push:
@@ -19,12 +19,35 @@ jobs:
             args: "--target aarch64-apple-darwin"
           - platform: windows-latest
             args: ""
+          # Linux x64 / ARM64 (.deb, .rpm, .AppImage). 22.04 keeps the glibc floor low.
+          - platform: ubuntu-22.04
+            args: ""
+          - platform: ubuntu-22.04-arm
+            args: ""
 
     runs-on: ${{ matrix.platform }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        if: startsWith(matrix.platform, 'ubuntu')
+        run: |
+          sudo apt-get update
+          # webkit/gtk: Tauri; asound: cpal (ALSA); dbus: keyring Secret Service backend.
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libasound2-dev \
+            libssl-dev \
+            libdbus-1-dev \
+            libxdo-dev \
+            build-essential \
+            file \
+            pkg-config
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -86,6 +109,7 @@ jobs:
             ### ダウンロード
             - **macOS (Apple Silicon / macOS 14.2+)**: `.dmg`
             - **Windows (x64 / Windows 11)**: `.exe` (NSIS) または `.msi`
+            - **Linux (x64 / ARM64)**: `.deb` / `.rpm` / `.AppImage`（Zoom 音声の取り込みには PulseAudio または PipeWire の `pactl` / `parec`（`pulseaudio-utils`）、X11 での Zoom ウィンドウ名の取得には `wmctrl` が必要です）
 
             ### macOS で初めて開くとき
             アドホック署名のため、初回は警告が出ます。「システム設定 > プライバシーとセキュリティ」の下部にある **「このまま開く」** を押してください。

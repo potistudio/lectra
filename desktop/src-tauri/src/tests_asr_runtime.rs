@@ -23,6 +23,11 @@ fn catalog_pins_release_assets_from_design_doc() {
         ("windows-vulkan", "crispasr-windows-x86_64-vulkan.zip", 38_167_471, "cdace76940ead94b0a44eae2ab36123dd8705f493f6003ac7e82e88cb0796c11"),
         ("windows-cpu", "crispasr-windows-x86_64-cpu.zip", 9_989_655, "f106a1a8a776df11e1515008fde40eb0543f277872068ae2bd97657ebbf92de9"),
         ("macos-arm64", "crispasr-macos-arm64.tar.gz", 19_351_862, "9808020c023e9f4de48295c36424a4e26e354e247de555ab888cf40ceafac7a1"),
+        ("macos-x86_64", "crispasr-macos-x86_64.tar.gz", 19_944_119, "ca6f608bb2d97ddae27e04e903469410c590ace2b731d9183ad8db0a63940d6a"),
+        ("linux-cuda13", "crispasr-linux-x86_64-cuda13.tar.gz", 233_064_256, "11e6eb147179ec49028dd99406ad32f23126c13365625af0e0425faf5a7926b7"),
+        ("linux-vulkan", "crispasr-linux-x86_64-vulkan.tar.gz", 73_202_061, "abc22c8562ec3143c49c9fae9997d9a97efc259e81a971311fdd79452c9553f0"),
+        ("linux-cpu", "crispasr-linux-x86_64.tar.gz", 45_837_612, "aae26dc8092ebd81e37665baef6ddd8f8b405d3f5223d8a6c35b19fcebe59baf"),
+        ("linux-arm64", "crispasr-linux-arm64.tar.gz", 30_815_045, "fa9369b77fa5bbe5f5c3610d6767bef5cf286c6eeb70ed97202f9f3024f7f2a6"),
     ];
     for (id, file, bytes, sha) in expect {
         let v = RuntimeVariant::from_id(id).unwrap();
@@ -32,11 +37,41 @@ fn catalog_pins_release_assets_from_design_doc() {
         assert_eq!(v.download_url(), format!("https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.58/{}", file));
         assert_eq!(serde_json::to_value(v).unwrap(), serde_json::json!(id));
     }
-    assert!(RuntimeVariant::from_id("linux-cpu").is_err());
-    assert_eq!(RuntimeVariant::WindowsCpu.recommended_model(), ("cohere-transcribe-2.0-nano", "q8_0"));
-    for v in [RuntimeVariant::WindowsCuda13, RuntimeVariant::WindowsVulkan, RuntimeVariant::MacosArm64] {
+    assert!(RuntimeVariant::from_id("freebsd-cpu").is_err());
+    for v in [RuntimeVariant::WindowsCpu, RuntimeVariant::MacosX86_64, RuntimeVariant::LinuxCpu, RuntimeVariant::LinuxArm64] {
+        assert_eq!(v.recommended_model(), ("cohere-transcribe-2.0-nano", "q8_0"));
+    }
+    for v in [
+        RuntimeVariant::WindowsCuda13,
+        RuntimeVariant::WindowsVulkan,
+        RuntimeVariant::MacosArm64,
+        RuntimeVariant::LinuxCuda13,
+        RuntimeVariant::LinuxVulkan,
+    ] {
         assert_eq!(v.recommended_model(), ("cohere-transcribe-2.0", "q8_0"));
     }
+}
+
+#[test]
+fn linux_variant_decision_and_core_counting() {
+    let cuda = decide_linux_x86_64_variant(&Ok("NVIDIA GeForce RTX 4090, 580.10, 8.9\n".into()), true);
+    assert_eq!(cuda.variant, RuntimeVariant::LinuxCuda13);
+    let vk = decide_linux_x86_64_variant(&Err("not found".into()), true);
+    assert_eq!(vk.variant, RuntimeVariant::LinuxVulkan);
+    let cpu = decide_linux_x86_64_variant(&Err("not found".into()), false);
+    assert_eq!(cpu.variant, RuntimeVariant::LinuxCpu);
+
+    // Hybrid CPU: 4 P-cores (5000 MHz, 2 threads each) + 4 E-cores (3600 MHz) -> 4 P-cores.
+    let hybrid = [
+        (0, 0, Some(5_000_000)),
+        (0, 0, Some(5_000_000)),
+        (0, 1, Some(5_000_000)),
+        (0, 2, Some(5_000_000)),
+        (0, 3, Some(5_000_000)),
+        (0, 4, Some(3_600_000)),
+        (0, 5, Some(3_600_000)),
+    ];
+    assert_eq!(count_linux_performance_cores(&hybrid), 4);
 }
 
 // ---------------------------------------------------------------- variant detection

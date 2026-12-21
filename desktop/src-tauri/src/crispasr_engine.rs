@@ -290,6 +290,19 @@ impl Server {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
+        if let Some(dir) = runtime.exe_path.parent() {
+            command.current_dir(dir);
+            #[cfg(target_os = "linux")]
+            {
+                let mut paths = vec![dir.to_path_buf()];
+                if let Some(prev) = std::env::var_os("LD_LIBRARY_PATH") {
+                    paths.extend(std::env::split_paths(&prev));
+                }
+                if let Ok(joined) = std::env::join_paths(paths) {
+                    command.env("LD_LIBRARY_PATH", joined);
+                }
+            }
+        }
         let mut process = ServerProcess::spawn(&mut command)
             .map_err(|e| format!("cannot start CrispASR: {e}"))?;
         #[cfg(unix)]
@@ -682,7 +695,7 @@ enum RecordedServer {
 
 #[cfg(unix)]
 fn recorded_server_state(pid: libc::pid_t, exe: &str) -> Result<RecordedServer, String> {
-    let output = Command::new("/bin/ps")
+    let output = Command::new(crate::model_manager::system_tool("ps"))
         .args(["-ww", "-p", &pid.to_string(), "-o", "ppid=,command="])
         .output()
         .map_err(|e| format!("cannot inspect process {pid}: {e}"))?;

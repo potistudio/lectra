@@ -198,7 +198,9 @@ pub fn run_loop(app: AppHandle) {
             TimetableAction::Start => {
                 let Some(m) = tt_now else { continue };
                 let course_id = state.find_or_create_course_by_name(&m.course_title).ok();
-                let source = if cfg!(windows) && m.is_online {
+                // Online class: record Zoom's own audio (Windows / macOS 14.2+ / Linux) when
+                // Zoom is running; otherwise fall back to the microphone.
+                let source = if m.is_online {
                     crate::commands::zoom_capture_source()
                         .unwrap_or(crate::audio_capture::CaptureSource::DefaultInput)
                 } else {

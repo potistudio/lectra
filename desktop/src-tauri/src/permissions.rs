@@ -1,10 +1,14 @@
-//! OS privacy permissions: microphone access request and opening the matching System Settings
-//! pane.
+//! OS privacy permissions: native macOS permission dialogs (microphone, system audio capture,
+//! screen recording, accessibility) and opening the matching System Settings pane.
 //!
-//! - `request_microphone_permission` reads the AVFoundation authorization status (macOS) and,
-//!   when the user has not decided yet, briefly opens the default input stream with `cpal`,
-//!   which makes macOS show its native microphone dialog. It never panics: no input device,
-//!   headless machines and stream errors all map to `unavailable` / `prompted`.
+//! - `request_microphone_permission` calls macOS's native `AVCaptureDevice requestAccessForMediaType:`
+//!   dialog (waiting for the user's answer instead of a brief probe).
+//! - `request_audio_capture_permission` triggers macOS 14.2+'s Core Audio Process Tap permission
+//!   dialog (`NSAudioCaptureUsageDescription`).
+//! - `request_screen_recording_permission` triggers macOS's `CGRequestScreenCaptureAccess()`
+//!   dialog so Zoom window titles can be read.
+//! - `request_accessibility_permission` triggers macOS's `AXIsProcessTrustedWithOptions` prompt
+//!   dialog so Zoom pre-join dialogs can be automated when enabled.
 //! - `open_privacy_settings` only opens a fixed allowlist of `x-apple.systempreferences:` URLs
 //!   via `/usr/bin/open`; callers pass a *kind*, never a URL, so no arbitrary URL can be opened.
 
@@ -26,7 +30,7 @@ pub enum PermissionStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionActionResult {
-    /// Which permission this is about (`"microphone"`).
+    /// Which permission this is about: `microphone | audio_capture | screen_recording | accessibility`.
     pub kind: String,
     pub status: PermissionStatus,
     /// Why: `granted | prompted | denied | restricted | no_device | unknown`. The UI localizes it.
@@ -145,12 +149,25 @@ impl MicAuthorization {
             _ => Self::Unknown,
         }
     }
+
+    pub fn as_precheck_str(self) -> &'static str {
+        match self {
+            Self::Authorized => "granted",
+            Self::Denied | Self::Restricted => "denied",
+            Self::NotDetermined => "not_determined",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+fn kind_result(kind: &str, status: PermissionStatus, reason: &str) -> PermissionActionResult {
+    let settings_kind = matches!(status, PermissionStatus::Denied | PermissionStatus::Prompted)
+        .then(|| kind.to_string());
+    PermissionActionResult { kind: kind.into(), status, reason: reason.into(), settings_kind }
 }
 
 fn result(status: PermissionStatus, reason: &str) -> PermissionActionResult {
-    let settings_kind = matches!(status, PermissionStatus::Denied | PermissionStatus::Prompted)
-        .then(|| "microphone".to_string());
-    PermissionActionResult { kind: "microphone".into(), status, reason: reason.into(), settings_kind }
+    kind_result("microphone", status, reason)
 }
 
 /// Pure mapping from (status before, status after the probe, probe outcome) to the result.
@@ -233,74 +250,173 @@ fn open_and_hold(hold: Duration) -> Result<(), String> {
     Ok(())
 }
 
+/// Pure mapping for Screen Recording permission request outcomes.
+pub fn decide_screen_recording_result(already_granted: bool, requested_granted: bool) -> PermissionActionResult {
+    if already_granted || requested_granted {
+        kind_result("screen_recording", PermissionStatus::Granted, "granted")
+    } else {
+        kind_result("screen_recording", PermissionStatus::Prompted, "prompted")
+    }
+}
+
+/// `lectra_macos_request_audio_capture_permission` return value before macOS 14.2.
+pub const AUDIO_CAPTURE_UNSUPPORTED_OS: i32 = -1;
+
+/// Pure mapping for macOS 14.2+ Core Audio Process Tap ("System Audio Recording Only")
+/// permission requests. macOS has no public API to read this permission, so a probe that ran is
+/// reported honestly as `prompted` (the dialog was shown, or the decision already exists) with
+/// the settings pane to verify it; never as `granted`.
+pub fn decide_audio_capture_result(tap_probe_rc: i32) -> PermissionActionResult {
+    match tap_probe_rc {
+        0 => kind_result("audio_capture", PermissionStatus::Prompted, "prompted"),
+        AUDIO_CAPTURE_UNSUPPORTED_OS => kind_result("audio_capture", PermissionStatus::Unavailable, "unknown"),
+        rc => {
+            eprintln!("Core Audio Process Tap permission probe failed (OSStatus {rc})");
+            kind_result("audio_capture", PermissionStatus::Denied, "denied")
+        }
+    }
+}
+
+/// Pure mapping for macOS Accessibility permission request outcomes.
+pub fn decide_accessibility_result(already_granted: bool, requested_granted: bool) -> PermissionActionResult {
+    if already_granted || requested_granted {
+        kind_result("accessibility", PermissionStatus::Granted, "granted")
+    } else {
+        kind_result("accessibility", PermissionStatus::Prompted, "prompted")
+    }
+}
+
 /// Trigger the OS microphone dialog if needed and report the resulting state.
 pub fn request_microphone_permission() -> PermissionActionResult {
     let before = microphone_authorization();
-    let probe = match before {
-        MicAuthorization::Authorized | MicAuthorization::Denied | MicAuthorization::Restricted => None,
-        MicAuthorization::NotDetermined | MicAuthorization::Unknown => {
-            Some(probe_default_input(Duration::from_millis(300), Duration::from_secs(5)))
+    #[cfg(target_os = "macos")]
+    {
+        match before {
+            MicAuthorization::Authorized | MicAuthorization::Denied | MicAuthorization::Restricted => {
+                decide_microphone_result(before, before, None)
+            }
+            MicAuthorization::NotDetermined => {
+                let after = macos::request_microphone_permission(60_000);
+                decide_microphone_result(before, after, Some(&Ok(())))
+            }
+            MicAuthorization::Unknown => {
+                let probe = probe_default_input(Duration::from_millis(300), Duration::from_secs(5));
+                let after = microphone_authorization();
+                decide_microphone_result(before, after, Some(&probe))
+            }
         }
-    };
-    let after = if probe.is_some() { microphone_authorization() } else { before };
-    decide_microphone_result(before, after, probe.as_ref())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let probe = match before {
+            MicAuthorization::Authorized | MicAuthorization::Denied | MicAuthorization::Restricted => None,
+            MicAuthorization::NotDetermined | MicAuthorization::Unknown => {
+                Some(probe_default_input(Duration::from_millis(300), Duration::from_secs(5)))
+            }
+        };
+        let after = if probe.is_some() { microphone_authorization() } else { before };
+        decide_microphone_result(before, after, probe.as_ref())
+    }
+}
+
+/// Trigger macOS 14.2+'s native "System Audio Recording Only" permission dialog. Other OSes
+/// need no such permission for Zoom capture and report `granted`.
+pub fn request_audio_capture_permission() -> PermissionActionResult {
+    #[cfg(target_os = "macos")]
+    {
+        decide_audio_capture_result(macos::request_audio_capture_permission())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        kind_result("audio_capture", PermissionStatus::Granted, "granted")
+    }
+}
+
+/// Trigger macOS's native Screen Recording permission dialog. macOS applies a new grant only
+/// after Lectra is relaunched, so a fresh request reports `prompted`. Other OSes report `granted`.
+pub fn request_screen_recording_permission() -> PermissionActionResult {
+    #[cfg(target_os = "macos")]
+    {
+        let before = macos::screen_recording_permission_granted();
+        if before {
+            return decide_screen_recording_result(true, true);
+        }
+        let after = macos::request_screen_recording_permission();
+        decide_screen_recording_result(false, after)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        kind_result("screen_recording", PermissionStatus::Granted, "granted")
+    }
+}
+
+/// Trigger macOS's native Accessibility permission dialog (`AXIsProcessTrustedWithOptions`).
+/// Other OSes report `granted` (no such permission gate).
+pub fn request_accessibility_permission() -> PermissionActionResult {
+    #[cfg(target_os = "macos")]
+    {
+        let before = macos::accessibility_permission_granted();
+        if before {
+            return decide_accessibility_result(true, true);
+        }
+        let after = macos::request_accessibility_permission();
+        decide_accessibility_result(false, after)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        kind_result("accessibility", PermissionStatus::Granted, "granted")
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
     use super::MicAuthorization;
-    use std::ffi::{c_char, c_void};
 
-    #[link(name = "AVFoundation", kind = "framework")]
     extern "C" {
-        static AVMediaTypeAudio: *const c_void;
-    }
-
-    #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
-        fn AXIsProcessTrusted() -> bool;
-    }
-
-    #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
-        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn lectra_macos_mic_auth_status() -> i32;
+        fn lectra_macos_request_mic_permission(timeout_ms: u32) -> i32;
+        fn lectra_macos_screen_capture_preflight() -> i32;
+        fn lectra_macos_request_screen_capture_permission() -> i32;
+        fn lectra_macos_accessibility_preflight() -> i32;
+        fn lectra_macos_request_accessibility_permission() -> i32;
+        fn lectra_macos_request_audio_capture_permission() -> i32;
     }
 
     pub fn accessibility_permission_granted() -> bool {
-        // SAFETY: pure read-only CoreFoundation/Accessibility query; never shows UI.
-        unsafe { AXIsProcessTrusted() }
+        // SAFETY: pure read-only AXIsProcessTrusted() call; never shows UI.
+        unsafe { lectra_macos_accessibility_preflight() != 0 }
+    }
+
+    pub fn request_accessibility_permission() -> bool {
+        // SAFETY: AXIsProcessTrustedWithOptions with kAXTrustedCheckOptionPrompt = @YES.
+        unsafe { lectra_macos_request_accessibility_permission() != 0 }
     }
 
     pub fn screen_recording_permission_granted() -> bool {
-        // SAFETY: pure read-only CoreGraphics preflight check (macOS 10.15+); never shows UI.
-        unsafe { CGPreflightScreenCaptureAccess() }
+        // SAFETY: pure read-only CGPreflightScreenCaptureAccess() call; never shows UI.
+        unsafe { lectra_macos_screen_capture_preflight() != 0 }
     }
 
-    #[link(name = "objc")]
-    extern "C" {
-        fn objc_getClass(name: *const c_char) -> *mut c_void;
-        fn sel_registerName(name: *const c_char) -> *mut c_void;
-        fn objc_msgSend();
+    pub fn request_screen_recording_permission() -> bool {
+        // SAFETY: CGRequestScreenCaptureAccess() triggers macOS's Screen Recording prompt.
+        unsafe { lectra_macos_request_screen_capture_permission() != 0 }
     }
 
-    /// `[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]` — a pure status
-    /// read that never shows UI.
+    pub fn request_audio_capture_permission() -> i32 {
+        // SAFETY: creates and tears down a brief private Core Audio Process Tap to trigger
+        // macOS 14.2+'s native System Audio Recording Only dialog.
+        unsafe { lectra_macos_request_audio_capture_permission() }
+    }
+
     pub fn microphone_authorization() -> MicAuthorization {
-        // SAFETY: class/selector names are NUL-terminated literals; objc_msgSend is cast to the
-        // exact signature of `+[AVCaptureDevice authorizationStatusForMediaType:]`
-        // (id self, SEL, NSString*) -> NSInteger. Null class/selector are checked first.
-        unsafe {
-            let class = objc_getClass(c"AVCaptureDevice".as_ptr());
-            let sel = sel_registerName(c"authorizationStatusForMediaType:".as_ptr());
-            if class.is_null() || sel.is_null() || AVMediaTypeAudio.is_null() {
-                return MicAuthorization::Unknown;
-            }
-            let send: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void) -> isize =
-                std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void) -> isize>(
-                    objc_msgSend,
-                );
-            MicAuthorization::from_raw(send(class, sel, AVMediaTypeAudio))
-        }
+        // SAFETY: pure read-only AVCaptureDevice authorizationStatusForMediaType: call.
+        MicAuthorization::from_raw(unsafe { lectra_macos_mic_auth_status() as isize })
+    }
+
+    pub fn request_microphone_permission(timeout_ms: u32) -> MicAuthorization {
+        // SAFETY: calls AVCaptureDevice requestAccessForMediaType: on a background thread
+        // and waits up to `timeout_ms` for the user's answer.
+        MicAuthorization::from_raw(unsafe { lectra_macos_request_mic_permission(timeout_ms) as isize })
     }
 }
 
@@ -386,5 +502,88 @@ mod tests {
         let v = serde_json::to_value(&r).unwrap();
         assert_eq!(v["status"], "denied");
         assert_eq!(v["kind"], "microphone");
+    }
+
+    #[test]
+    fn screen_audio_and_accessibility_permission_decisions() {
+        use PermissionStatus as P;
+        let sc_ok = decide_screen_recording_result(true, true);
+        assert_eq!((sc_ok.kind.as_str(), sc_ok.status), ("screen_recording", P::Granted));
+        assert!(sc_ok.settings_kind.is_none());
+
+        let sc_prompt = decide_screen_recording_result(false, false);
+        assert_eq!((sc_prompt.kind.as_str(), sc_prompt.status), ("screen_recording", P::Prompted));
+        assert_eq!(sc_prompt.settings_kind.as_deref(), Some("screen_recording"));
+
+        let ac_prompt = decide_audio_capture_result(0);
+        assert_eq!((ac_prompt.kind.as_str(), ac_prompt.status), ("audio_capture", P::Prompted));
+        assert_eq!(ac_prompt.settings_kind.as_deref(), Some("audio_capture"));
+
+        let ac_denied = decide_audio_capture_result(-50);
+        assert_eq!((ac_denied.kind.as_str(), ac_denied.status), ("audio_capture", P::Denied));
+        assert_eq!(ac_denied.settings_kind.as_deref(), Some("audio_capture"));
+
+        // macOS < 14.2: no Process Tap at all; not a denial and no settings pane to fix it.
+        let ac_old = decide_audio_capture_result(AUDIO_CAPTURE_UNSUPPORTED_OS);
+        assert_eq!((ac_old.status, ac_old.reason.as_str()), (P::Unavailable, "unknown"));
+        assert!(ac_old.settings_kind.is_none());
+
+        // Every kind returned by a request maps to an allowlisted settings pane.
+        for r in [&sc_prompt, &ac_prompt, &ac_denied] {
+            let k = r.settings_kind.as_deref().unwrap();
+            assert!(PRIVACY_SETTINGS_KINDS.contains(&k));
+            assert!(privacy_settings_urls(k).is_ok());
+        }
+
+        let ax_ok = decide_accessibility_result(true, true);
+        assert_eq!((ax_ok.kind.as_str(), ax_ok.status), ("accessibility", P::Granted));
+        assert!(ax_ok.settings_kind.is_none());
+
+        let ax_prompt = decide_accessibility_result(false, false);
+        assert_eq!((ax_prompt.kind.as_str(), ax_prompt.status), ("accessibility", P::Prompted));
+        assert_eq!(ax_prompt.settings_kind.as_deref(), Some("accessibility"));
+    }
+
+    /// Off macOS the request commands never show UI and report a consistent, allowlisted result.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn non_macos_permission_requests_are_no_ops() {
+        for (r, kind) in [
+            (request_audio_capture_permission(), "audio_capture"),
+            (request_screen_recording_permission(), "screen_recording"),
+            (request_accessibility_permission(), "accessibility"),
+        ] {
+            assert_eq!(r.kind, kind);
+            assert_eq!(r.status, PermissionStatus::Granted);
+            assert!(r.settings_kind.is_none());
+        }
+        assert!(screen_recording_permission_granted());
+        assert!(accessibility_permission_granted());
+        assert_eq!(microphone_authorization(), MicAuthorization::Unknown);
+    }
+
+    #[test]
+    fn mic_precheck_strings() {
+        use MicAuthorization::*;
+        assert_eq!(Authorized.as_precheck_str(), "granted");
+        assert_eq!(Denied.as_precheck_str(), "denied");
+        assert_eq!(Restricted.as_precheck_str(), "denied");
+        assert_eq!(NotDetermined.as_precheck_str(), "not_determined");
+        assert_eq!(Unknown.as_precheck_str(), "unknown");
+        for (raw, want) in [(0, NotDetermined), (1, Restricted), (2, Denied), (3, Authorized), (4, Unknown), (-1, Unknown)] {
+            assert_eq!(MicAuthorization::from_raw(raw), want);
+        }
+    }
+
+    /// The macOS status reads are passive (never prompt) and safe to call from a test thread.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_passive_permission_reads_do_not_prompt() {
+        let _ = screen_recording_permission_granted();
+        let _ = accessibility_permission_granted();
+        assert!(matches!(
+            microphone_authorization(),
+            MicAuthorization::NotDetermined | MicAuthorization::Restricted | MicAuthorization::Denied | MicAuthorization::Authorized
+        ));
     }
 }

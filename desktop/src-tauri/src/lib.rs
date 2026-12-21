@@ -75,6 +75,12 @@ fn data_dir_candidates(app: &tauri::App) -> Vec<PathBuf> {
         let home = PathBuf::from(home);
         if cfg!(target_os = "macos") {
             out.push(home.join("Library").join("Application Support").join(APP_IDENTIFIER));
+        } else if cfg!(target_os = "linux") {
+            let xdg = std::env::var_os("XDG_DATA_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".local").join("share"));
+            out.push(xdg.join(APP_IDENTIFIER));
         }
         out.push(home.join(".lectra"));
     }
@@ -259,6 +265,9 @@ pub fn run() {
             commands::run_asr_runtime_self_test,
             commands::complete_onboarding,
             commands::request_microphone_permission,
+            commands::request_audio_capture_permission,
+            commands::request_screen_recording_permission,
+            commands::request_accessibility_permission,
             commands::open_privacy_settings,
             commands::detect_zoom_meeting,
             commands::get_timetable_summary,

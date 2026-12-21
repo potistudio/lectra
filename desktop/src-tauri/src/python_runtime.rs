@@ -15,10 +15,25 @@ const UV: (&str, &str) = (
     "https://files.pythonhosted.org/packages/11/0b/50e13ebc1eedb36d88524b7740f78351be33213073e3faf81ac8925d0c6e/uv-0.9.18-py3-none-win_amd64.whl",
     "c82b0e2e36b33e2146fba5f0ae6906b9679b3b5fe6a712e5d624e45e441e58e9",
 );
-#[cfg(not(windows))]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const UV: (&str, &str) = (
     "https://files.pythonhosted.org/packages/b7/0b/9487d83adf5b7fd1e20ced33f78adf84cb18239c3d7e91f224cedba46c08/uv-0.9.18-py3-none-macosx_11_0_arm64.whl",
     "cf33f4146fd97e94cdebe6afc5122208eea8c55b65ca4127f5a5643c9717c8b8",
+);
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const UV: (&str, &str) = (
+    "https://files.pythonhosted.org/packages/81/b1/b0e5808e05acb54aa118c625d9f7b117df614703b0cbb89d419d03d117f3/uv-0.9.18-py3-none-macosx_10_12_x86_64.whl",
+    "d91abfd2649987996e3778729140c305ef0f6ff5909f55aac35c3c372544a24f",
+);
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const UV: (&str, &str) = (
+    "https://files.pythonhosted.org/packages/31/91/1042d0966a30e937df500daed63e1f61018714406ce4023c8a6e6d2dcf7c/uv-0.9.18-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "3332188fd8d96a68e5001409a52156dced910bf1bc41ec3066534cffcd46eb68",
+);
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const UV: (&str, &str) = (
+    "https://files.pythonhosted.org/packages/58/92/c8f7ae8900eff8e4ce1f7826d2e1e2ad5a95a5f141abdb539865aff79930/uv-0.9.18-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl",
+    "edf965e9a5c55f74020ac82285eb0dfe7fac4f325ad0a7afc816290269ecfec1",
 );
 
 fn root(app: &Path, moon: bool) -> PathBuf {
@@ -141,7 +156,35 @@ pub fn moonshine_installed(app: &Path) -> bool {
             == Some(include_str!("moonshine-requirements.txt"))
 }
 
+/// Why the pinned Moonshine wheels cannot run on `os`/`arch` (with the macOS version), if so.
+/// `moonshine-voice` 0.1.6 ships only `macosx_15_0_arm64`, `win_amd64` and manylinux
+/// (x86_64 glibc 2.34+, aarch64 2.31+) wheels; failing early gives a clear message instead of a
+/// cryptic resolver error. Pure, for tests.
+pub fn moonshine_platform_issue(os: &str, arch: &str, macos_version: Option<&str>) -> Option<String> {
+    match (os, arch) {
+        ("macos", "aarch64") => match macos_version {
+            Some(v) if !crate::model_manager::macos_at_least(v, 15, 0) => Some(format!(
+                "ライブ文字起こし (Moonshine) には macOS 15 以降が必要です（現在 {v}）/ Live transcription (Moonshine) requires macOS 15+ (found {v})"
+            )),
+            _ => None,
+        },
+        ("macos", _) => Some(
+            "ライブ文字起こし (Moonshine) は Intel Mac に対応していません / Live transcription (Moonshine) is not available on Intel Macs".into(),
+        ),
+        ("windows", "x86_64") | ("linux", "x86_64") | ("linux", "aarch64") => None,
+        (os, arch) => Some(format!(
+            "ライブ文字起こし (Moonshine) は {os}/{arch} に対応していません / Live transcription (Moonshine) is not available on {os}/{arch}"
+        )),
+    }
+}
+
 pub fn ensure_moonshine(app: &Path) -> Result<(), String> {
+    let macos_version = if cfg!(target_os = "macos") { crate::model_manager::os_version() } else { None };
+    if let Some(issue) =
+        moonshine_platform_issue(std::env::consts::OS, std::env::consts::ARCH, macos_version.as_deref())
+    {
+        return Err(issue);
+    }
     static INSTALL: Mutex<()> = Mutex::new(());
     let _guard = lock(&INSTALL);
     if moonshine_installed(app)
@@ -172,6 +215,19 @@ pub async fn install_python_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moonshine_platform_gate_matches_published_wheels() {
+        assert!(moonshine_platform_issue("macos", "aarch64", Some("15.0")).is_none());
+        assert!(moonshine_platform_issue("macos", "aarch64", Some("26.1")).is_none());
+        assert!(moonshine_platform_issue("macos", "aarch64", None).is_none(), "unknown version: let uv decide");
+        assert!(moonshine_platform_issue("macos", "aarch64", Some("14.6")).unwrap().contains("macOS 15"));
+        assert!(moonshine_platform_issue("macos", "x86_64", Some("15.1")).unwrap().contains("Intel"));
+        for (os, arch) in [("windows", "x86_64"), ("linux", "x86_64"), ("linux", "aarch64")] {
+            assert!(moonshine_platform_issue(os, arch, None).is_none(), "{os}/{arch}");
+        }
+        assert!(moonshine_platform_issue("windows", "aarch64", None).is_some());
+    }
     #[test]
     fn packaged_worker_never_uses_path_or_uv_cache() {
         let dir = tempfile::tempdir().unwrap();

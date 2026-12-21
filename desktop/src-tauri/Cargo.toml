@@ -11,14 +11,16 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# Compiles src/macos_bridge.m when the *target* is macOS (build.rs checks CARGO_CFG_TARGET_OS).
+cc = "1"
 
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 cpal = "0.15"
 hex = "0.4"
-# OS secure store for cloud API keys (macOS Keychain / Windows Credential Manager).
-keyring = { version = "3", features = ["apple-native", "windows-native"] }
+# OS secure store for cloud API keys (macOS Keychain / Windows Credential Manager / Linux Secret Service & keyutils).
+keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native-sync-persistent", "crypto-rust"] }
 rfd = "0.15"
 rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
 serde = { version = "1", features = ["derive"] }

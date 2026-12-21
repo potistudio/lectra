@@ -176,13 +176,6 @@ fn http_ok(body: &[u8]) -> Vec<u8> {
     r
 }
 
-fn unused_port_base() -> String {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = l.local_addr().unwrap().port();
-    drop(l);
-    format!("http://127.0.0.1:{}", port)
-}
-
 // ---------------------------------------------------------------------------------- catalog
 
 #[test]
@@ -505,7 +498,11 @@ fn environment_precheck_reports_manual_fallback_and_non_blocking_items() {
     assert!(!p.zoom_sdk_available);
     assert!(p.zoom_manual_fallback);
     assert!(!p.worker_available);
-    assert_eq!(p.audio_permission, "unknown");
+    assert!(
+        matches!(p.audio_permission.as_str(), "granted" | "denied" | "not_determined" | "unknown"),
+        "unexpected audio_permission: {}",
+        p.audio_permission
+    );
     assert!(p.installed_models.is_empty());
     assert!(!p.transcription_ready);
     let item = |id: &str| p.items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("missing {}", id)).clone();
@@ -985,4 +982,80 @@ fn old_mlx_installs_are_reported_as_outdated_and_replaced_on_redownload() {
         // The MLX weights and companions are gone.
         assert_eq!(files_in(&mdir), [NANO_Q8_FILE, "model.json"]);
     }
+}
+
+/// Q3_K_M / Q2_K (UD-Q2_K_XL) pins of the built-in summarizers: exact Hugging Face LFS sizes and
+/// SHA-256s (checked against the `x-linked-size` / `x-linked-etag` of each `resolve/main` file),
+/// ordered from highest precision to smallest, with Q4_K_M still the single default.
+#[test]
+fn llm_catalog_pins_q3_and_q2_quantizations() {
+    let expect: [(&str, &str, [(&str, &str, u64, &str); 2]); 4] = [
+        ("qwen3.5-9b-gguf", "unsloth/Qwen3.5-9B-GGUF", [
+            ("q3_k_m", "Qwen3.5-9B-Q3_K_M.gguf", 4_673_643_744, "8fed90306e4f019e2bf35f3766470b7bc59ea1a9dae00f5ceb20b43cb5514393"),
+            ("q2_k", "Qwen3.5-9B-UD-Q2_K_XL.gguf", 4_121_781_472, "fcea605227c939525a4145349a082f603d7e5df639be3d88b7aa1e883517552c"),
+        ]),
+        ("qwen3.5-4b-gguf", "unsloth/Qwen3.5-4B-GGUF", [
+            ("q3_k_m", "Qwen3.5-4B-Q3_K_M.gguf", 2_293_388_448, "d6981ab4d77ba712b48ef69d69042d75b5e39b9dce5fb5a5b054fd08e06afb95"),
+            ("q2_k", "Qwen3.5-4B-UD-Q2_K_XL.gguf", 1_940_825_248, "79aa0b583c888976013002f66b9f617070d91cf8de6a09dc775983640ac59463"),
+        ]),
+        ("gemma-4-e4b-gguf", "unsloth/gemma-4-E4B-it-GGUF", [
+            ("q3_k_m", "gemma-4-E4B-it-Q3_K_M.gguf", 4_058_137_728, "0980898d0e7d9c75cea05141bf4010393312101ef6cf5b31f8197e0de18655f4"),
+            ("q2_k", "gemma-4-E4B-it-UD-Q2_K_XL.gguf", 3_757_419_648, "cc92186419be169e992a1df01978828a0d4cf3a5962379ff403c8d55f6faff78"),
+        ]),
+        ("gemma-4-12b-gguf", "unsloth/gemma-4-12b-it-GGUF", [
+            ("q3_k_m", "gemma-4-12b-it-Q3_K_M.gguf", 5_693_872_960, "dbf58f4c413b82b27106867eb42f7087e4172a172f6f201e2e11598a6582e504"),
+            ("q2_k", "gemma-4-12b-it-UD-Q2_K_XL.gguf", 4_661_419_840, "aa6e1ccf5cd1c5340c4786f0bda2478181327f14aba2359e51e455d02c90bff3"),
+        ]),
+    ];
+    for (model_id, repo, rows) in expect {
+        let entry = catalog().iter().find(|e| e.model_id == model_id).unwrap_or_else(|| panic!("missing {model_id}"));
+        assert_eq!(entry.default_quantization, "q4_k_m", "{model_id}");
+        let ids: Vec<&str> = entry.quantizations.iter().map(|q| q.id).collect();
+        assert_eq!(&ids[ids.len() - 3..], ["q4_k_m", "q3_k_m", "q2_k"], "{model_id}: {ids:?}");
+        // Strictly smaller files as precision drops (the list reads best → lightest).
+        assert!(entry.quantizations.windows(2).all(|w| w[0].approx_bytes > w[1].approx_bytes), "{model_id}");
+        for (id, file, bytes, sha256) in rows {
+            let q = entry.quantizations.iter().find(|q| q.id == id).unwrap_or_else(|| panic!("{model_id} lacks {id}"));
+            assert_eq!(q.repo_id, Some(repo), "{model_id}/{id}");
+            assert_eq!(q.primary_file, file, "{model_id}/{id}");
+            assert_eq!(q.approx_bytes, bytes, "{model_id}/{id}");
+            assert_eq!(q.primary_sha256, Some(sha256), "{model_id}/{id}");
+            assert!(sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+            assert!(q.peak_memory_bytes.unwrap() > q.approx_bytes);
+            assert!(!q.label.is_empty());
+            // The UD-Q2_K_XL file is labelled as such (honest naming of what is downloaded).
+            if id == "q2_k" {
+                assert!(file.contains("UD-Q2_K_XL") && q.label.contains("UD-XL"), "{model_id}");
+            }
+        }
+    }
+}
+
+#[test]
+fn os_release_pretty_name_parsing() {
+    let ubuntu = "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nID=ubuntu\n";
+    assert_eq!(parse_os_release_pretty_name(ubuntu).as_deref(), Some("Ubuntu 24.04.1 LTS"));
+    assert_eq!(parse_os_release_pretty_name("PRETTY_NAME='Fedora Linux 41'\n").as_deref(), Some("Fedora Linux 41"));
+    assert_eq!(parse_os_release_pretty_name("PRETTY_NAME=Arch\n").as_deref(), Some("Arch"));
+    assert_eq!(parse_os_release_pretty_name("NAME=Debian\nPRETTY_NAME=\"\"\n"), None);
+    assert_eq!(parse_os_release_pretty_name(""), None);
+}
+
+#[test]
+fn platform_support_covers_macos_windows_and_linux() {
+    assert!(platform_support("macos", "aarch64", Some("15.1")).0);
+    assert!(platform_support("macos", "aarch64", Some("14.2")).0);
+    let (ok, detail) = platform_support("macos", "aarch64", Some("14.1"));
+    assert!(!ok && detail.contains("14.2+"), "{detail}");
+    assert!(platform_support("macos", "x86_64", Some("14.6")).0);
+    assert!(!platform_support("macos", "x86_64", Some("13.6")).0);
+    assert!(platform_support("windows", "x86_64", None).0);
+    let (ok, detail) = platform_support("linux", "x86_64", Some("Ubuntu 24.04.1 LTS"));
+    assert!(ok);
+    assert_eq!(detail, "Ubuntu 24.04.1 LTS (x86_64)");
+    let (ok, detail) = platform_support("linux", "aarch64", None);
+    assert!(ok);
+    assert_eq!(detail, "Linux ARM64");
+    assert!(!platform_support("windows", "aarch64", None).0);
+    assert!(!platform_support("freebsd", "x86_64", None).0);
 }

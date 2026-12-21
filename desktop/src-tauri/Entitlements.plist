@@ -5,5 +5,8 @@
   <!-- Hardened runtime: allow microphone capture (required once the app is code-signed). -->
   <key>com.apple.security.device.audio-input</key>
   <true/>
+  <!-- Hardened runtime: allow the opt-in Zoom pre-join automation (osascript → System Events). -->
+  <key>com.apple.security.automation.apple-events</key>
+  <true/>
 </dict>
 </plist>

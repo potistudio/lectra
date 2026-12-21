@@ -111,7 +111,7 @@ pub fn assemble(chunks: &[AudioChunk], session_dir: &Path, tmp_dir: &Path) -> Re
     if ordered.len() == 1 {
         let chunk = ordered[0];
         let src = chunk_file(session_dir, chunk)?;
-        if let Some(wav) = convert_with_afconvert(&src, tmp_dir) {
+        if let Some(wav) = convert_to_wav(&src, tmp_dir) {
             let duration_ms = parse_pcm_wav(&wav).map(|p| pcm_duration_ms(&p));
             return Ok(SessionAudio { mime_type: "audio/wav".into(), bytes: wav, duration_ms, converted: true });
         }
@@ -218,6 +218,16 @@ fn ms_to_frames(ms: i64, rate: u32) -> usize {
     (ms.max(0) as u64 * rate as u64 / 1000) as usize
 }
 
+/// Decode mp3/m4a/flac/etc. to 16 kHz mono PCM WAV: macOS uses `/usr/bin/afconvert`,
+/// other OSes try system `ffmpeg` when installed (best effort; `None` falls back to original).
+pub(crate) fn convert_to_wav(src: &Path, tmp_dir: &Path) -> Option<Vec<u8>> {
+    if cfg!(target_os = "macos") {
+        convert_with_afconvert(src, tmp_dir)
+    } else {
+        convert_with_ffmpeg(src, tmp_dir)
+    }
+}
+
 /// macOS only: decode mp3/m4a/flac/etc. to 16 kHz mono PCM WAV with the system `afconvert`.
 pub(crate) fn convert_with_afconvert(src: &Path, tmp_dir: &Path) -> Option<Vec<u8>> {
     if !cfg!(target_os = "macos") {
@@ -237,6 +247,25 @@ pub(crate) fn convert_with_afconvert(src: &Path, tmp_dir: &Path) -> Option<Vec<u
         .arg("-c")
         .arg("1")
         .arg(src)
+        .arg(&out)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok();
+    let bytes = if status.map(|s| s.success()).unwrap_or(false) { fs::read(&out).ok() } else { None };
+    let _ = fs::remove_file(&out);
+    bytes.filter(|b| parse_pcm_wav(b).is_some() && (b.len() as u64) <= MAX_PLAYBACK_BYTES)
+}
+
+/// Linux / Windows fallback: decode m4a/mp4/aac with `ffmpeg` if available on PATH.
+fn convert_with_ffmpeg(src: &Path, tmp_dir: &Path) -> Option<Vec<u8>> {
+    fs::create_dir_all(tmp_dir).ok()?;
+    let out = tmp_dir.join(format!("playback-{}.wav", uuid::Uuid::new_v4()));
+    let status = crate::asr_runtime::hidden_command("ffmpeg")
+        .args(["-y", "-loglevel", "error", "-i"])
+        .arg(src)
+        .args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
         .arg(&out)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

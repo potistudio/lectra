@@ -75,6 +75,16 @@ pub enum RuntimeVariant {
     WindowsCpu,
     #[serde(rename = "macos-arm64")]
     MacosArm64,
+    #[serde(rename = "macos-x86_64")]
+    MacosX86_64,
+    #[serde(rename = "linux-cuda13")]
+    LinuxCuda13,
+    #[serde(rename = "linux-vulkan")]
+    LinuxVulkan,
+    #[serde(rename = "linux-cpu")]
+    LinuxCpu,
+    #[serde(rename = "linux-arm64")]
+    LinuxArm64,
 }
 
 /// Pinned release asset of one variant (DESIGN §2.1; sha256 = GitHub asset digest).
@@ -86,8 +96,17 @@ pub struct RuntimeAsset {
     pub sha256: &'static str,
 }
 
-pub const ALL_VARIANTS: [RuntimeVariant; 4] =
-    [RuntimeVariant::WindowsCuda13, RuntimeVariant::WindowsVulkan, RuntimeVariant::WindowsCpu, RuntimeVariant::MacosArm64];
+pub const ALL_VARIANTS: [RuntimeVariant; 9] = [
+    RuntimeVariant::WindowsCuda13,
+    RuntimeVariant::WindowsVulkan,
+    RuntimeVariant::WindowsCpu,
+    RuntimeVariant::MacosArm64,
+    RuntimeVariant::MacosX86_64,
+    RuntimeVariant::LinuxCuda13,
+    RuntimeVariant::LinuxVulkan,
+    RuntimeVariant::LinuxCpu,
+    RuntimeVariant::LinuxArm64,
+];
 
 impl RuntimeVariant {
     pub fn id(self) -> &'static str {
@@ -96,6 +115,11 @@ impl RuntimeVariant {
             Self::WindowsVulkan => "windows-vulkan",
             Self::WindowsCpu => "windows-cpu",
             Self::MacosArm64 => "macos-arm64",
+            Self::MacosX86_64 => "macos-x86_64",
+            Self::LinuxCuda13 => "linux-cuda13",
+            Self::LinuxVulkan => "linux-vulkan",
+            Self::LinuxCpu => "linux-cpu",
+            Self::LinuxArm64 => "linux-arm64",
         }
     }
 
@@ -128,6 +152,31 @@ impl RuntimeVariant {
                 19_351_862,
                 "9808020c023e9f4de48295c36424a4e26e354e247de555ab888cf40ceafac7a1",
             ),
+            Self::MacosX86_64 => (
+                "crispasr-macos-x86_64.tar.gz",
+                19_944_119,
+                "ca6f608bb2d97ddae27e04e903469410c590ace2b731d9183ad8db0a63940d6a",
+            ),
+            Self::LinuxCuda13 => (
+                "crispasr-linux-x86_64-cuda13.tar.gz",
+                233_064_256,
+                "11e6eb147179ec49028dd99406ad32f23126c13365625af0e0425faf5a7926b7",
+            ),
+            Self::LinuxVulkan => (
+                "crispasr-linux-x86_64-vulkan.tar.gz",
+                73_202_061,
+                "abc22c8562ec3143c49c9fae9997d9a97efc259e81a971311fdd79452c9553f0",
+            ),
+            Self::LinuxCpu => (
+                "crispasr-linux-x86_64.tar.gz",
+                45_837_612,
+                "aae26dc8092ebd81e37665baef6ddd8f8b405d3f5223d8a6c35b19fcebe59baf",
+            ),
+            Self::LinuxArm64 => (
+                "crispasr-linux-arm64.tar.gz",
+                30_815_045,
+                "fa9369b77fa5bbe5f5c3610d6767bef5cf286c6eeb70ed97202f9f3024f7f2a6",
+            ),
         };
         RuntimeAsset { variant: self, file_name, bytes, sha256 }
     }
@@ -138,11 +187,11 @@ impl RuntimeVariant {
 
     /// Runs inference on a GPU (CUDA / Vulkan / Metal).
     pub fn is_gpu(self) -> bool {
-        !matches!(self, Self::WindowsCpu)
+        !matches!(self, Self::WindowsCpu | Self::MacosX86_64 | Self::LinuxCpu | Self::LinuxArm64)
     }
 
     pub fn is_windows(self) -> bool {
-        !matches!(self, Self::MacosArm64)
+        matches!(self, Self::WindowsCuda13 | Self::WindowsVulkan | Self::WindowsCpu)
     }
 
     pub fn exe_name(self) -> &'static str {
@@ -155,10 +204,16 @@ impl RuntimeVariant {
 
     /// Whether this variant can run on the OS/arch this binary was built for.
     pub fn supported_here(self) -> bool {
-        if self.is_windows() {
-            cfg!(all(windows, target_arch = "x86_64"))
-        } else {
-            cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        match self {
+            Self::WindowsCuda13 | Self::WindowsVulkan | Self::WindowsCpu => {
+                cfg!(all(windows, target_arch = "x86_64"))
+            }
+            Self::MacosArm64 => cfg!(all(target_os = "macos", target_arch = "aarch64")),
+            Self::MacosX86_64 => cfg!(all(target_os = "macos", target_arch = "x86_64")),
+            Self::LinuxCuda13 | Self::LinuxVulkan | Self::LinuxCpu => {
+                cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            }
+            Self::LinuxArm64 => cfg!(all(target_os = "linux", target_arch = "aarch64")),
         }
     }
 
@@ -274,6 +329,37 @@ pub fn decide_windows_variant(nvidia_smi: &Result<String, String>, vulkan_loader
         (RuntimeVariant::WindowsVulkan, "vulkan-1.dll found → Vulkan")
     } else {
         (RuntimeVariant::WindowsCpu, "vulkan-1.dll not found → CPU")
+    };
+    WindowsDecision { variant, reason: format!("{}; {}", cuda_reason, tail), gpus }
+}
+
+/// Pure Linux x86_64 variant decision (CUDA 13 → Vulkan → CPU).
+pub fn decide_linux_x86_64_variant(nvidia_smi: &Result<String, String>, vulkan_loader_present: bool) -> WindowsDecision {
+    let gpus = match nvidia_smi {
+        Ok(out) => parse_nvidia_smi(out),
+        Err(_) => Vec::new(),
+    };
+    if let Some(g) = gpus.iter().find(|g| g.cuda_unsupported_reason.is_none()) {
+        let sm = g.compute_cap.replace('.', "");
+        return WindowsDecision {
+            variant: RuntimeVariant::LinuxCuda13,
+            reason: format!("{} / driver {} / sm_{} → CUDA", g.name, g.driver_version, sm),
+            gpus,
+        };
+    }
+    let cuda_reason = match (nvidia_smi, gpus.first()) {
+        (Err(e), _) => format!("NVIDIA GPU not usable (nvidia-smi: {})", e),
+        (Ok(_), None) => "nvidia-smi reported no GPU".to_string(),
+        (Ok(_), Some(g)) => format!(
+            "{}: {} → CUDA not used",
+            g.name,
+            g.cuda_unsupported_reason.as_deref().unwrap_or("unsupported")
+        ),
+    };
+    let (variant, tail) = if vulkan_loader_present {
+        (RuntimeVariant::LinuxVulkan, "libvulkan.so.1 found → Vulkan")
+    } else {
+        (RuntimeVariant::LinuxCpu, "libvulkan.so.1 not found → CPU")
     };
     WindowsDecision { variant, reason: format!("{}; {}", cuda_reason, tail), gpus }
 }
@@ -418,6 +504,34 @@ fn run_nvidia_smi() -> Result<String, String> {
     Ok(out.stdout)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn has_linux_vulkan_loader() -> bool {
+    const DIRS: &[&str] = &[
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib/aarch64-linux-gnu",
+        "/usr/lib64",
+        "/usr/lib",
+        "/lib/x86_64-linux-gnu",
+        "/lib/aarch64-linux-gnu",
+        "/lib64",
+        "/lib",
+        "/usr/local/lib",
+    ];
+    DIRS.iter().any(|d| Path::new(d).join("libvulkan.so.1").exists())
+}
+
+#[cfg(target_os = "linux")]
+fn run_nvidia_smi_linux() -> Result<String, String> {
+    let mut cmd = hidden_command(system_tool("nvidia-smi"));
+    cmd.args(["--query-gpu=name,driver_version,compute_cap", "--format=csv,noheader"]);
+    let out = run_with_timeout(&mut cmd, PROBE_TIMEOUT)?;
+    if !out.success {
+        let msg = if out.stderr.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() };
+        return Err(format!("exit code {:?}: {}", out.code, msg));
+    }
+    Ok(out.stdout)
+}
+
 /// Pick the variant for this machine (§2.2). Errors only on unsupported platforms.
 pub fn detect() -> Result<RuntimeDetection, String> {
     #[cfg(all(windows, target_arch = "x86_64"))]
@@ -435,9 +549,34 @@ pub fn detect() -> Result<RuntimeDetection, String> {
     {
         Ok(RuntimeDetection::new(RuntimeVariant::MacosArm64, "Apple Silicon → Metal".into()))
     }
-    #[cfg(not(any(all(windows, target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64"))))]
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     {
-        Err("CrispASR runtime is only provided for Windows x64 and macOS Apple Silicon".into())
+        Ok(RuntimeDetection::new(RuntimeVariant::MacosX86_64, "Intel Mac (x86_64) → CPU".into()))
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        let smi = run_nvidia_smi_linux();
+        let vulkan = has_linux_vulkan_loader();
+        let d = decide_linux_x86_64_variant(&smi, vulkan);
+        let mut det = RuntimeDetection::new(d.variant, d.reason);
+        det.gpus = d.gpus;
+        det.nvidia_smi_error = smi.err();
+        det.vulkan_loader_present = Some(vulkan);
+        Ok(det)
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        Ok(RuntimeDetection::new(RuntimeVariant::LinuxArm64, "Linux ARM64 → CPU".into()))
+    }
+    #[cfg(not(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+    )))]
+    {
+        Err(format!("CrispASR runtime is not provided for {}/{}", std::env::consts::OS, std::env::consts::ARCH))
     }
 }
 
@@ -492,6 +631,78 @@ fn core_efficiency_classes() -> Result<Vec<u8>, String> {
     Ok(classes)
 }
 
+/// Count distinct physical performance cores from Linux `(physical_pkg_id, core_id, max_freq_khz)`
+/// tuples. When `max_freq_khz` differs across cores (Intel/ARM big.LITTLE), count cores whose max
+/// frequency is at least 95% of the fastest core. Pure, for tests.
+#[cfg(any(target_os = "linux", test))]
+pub fn count_linux_performance_cores(cores: &[(u32, u32, Option<u64>)]) -> u32 {
+    use std::collections::BTreeMap;
+    let mut unique: BTreeMap<(u32, u32), Option<u64>> = BTreeMap::new();
+    for &(pkg, core, freq) in cores {
+        unique
+            .entry((pkg, core))
+            .and_modify(|e| *e = (*e).max(freq))
+            .or_insert(freq);
+    }
+    if unique.is_empty() {
+        return 0;
+    }
+    let max_freq = unique.values().filter_map(|f| *f).max();
+    match max_freq {
+        Some(max) if max > 0 => {
+            let threshold = max * 95 / 100;
+            let fast = unique
+                .values()
+                .filter(|f| f.map(|v| v >= threshold).unwrap_or(true))
+                .count() as u32;
+            fast.max(1)
+        }
+        _ => unique.len() as u32,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_performance_core_count() -> Result<u32, String> {
+    let mut tuples = Vec::new();
+    if let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let s = name.to_string_lossy();
+            let Some(rest) = s.strip_prefix("cpu") else { continue };
+            if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let base = entry.path();
+            let online = fs::read_to_string(base.join("online"))
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or(1);
+            if online == 0 {
+                continue;
+            }
+            let pkg = fs::read_to_string(base.join("topology/physical_package_id"))
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or(0);
+            let core = fs::read_to_string(base.join("topology/core_id"))
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or_else(|| rest.parse::<u32>().unwrap_or(0));
+            let freq = fs::read_to_string(base.join("cpufreq/cpuinfo_max_freq"))
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok());
+            tuples.push((pkg, core, freq));
+        }
+    }
+    let count = count_linux_performance_cores(&tuples);
+    if count > 0 {
+        return Ok(count);
+    }
+    thread::available_parallelism()
+        .map(|n| (n.get() as u32).max(1))
+        .map_err(|e| format!("cannot determine CPU count: {e}"))
+}
+
 /// Number of performance cores (CrispASR `-t`; more threads than P-cores was measured slower).
 pub fn performance_core_count() -> Result<u32, String> {
     #[cfg(windows)]
@@ -500,22 +711,26 @@ pub fn performance_core_count() -> Result<u32, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let mut cmd = hidden_command(system_tool("sysctl"));
-        cmd.args(["-n", "hw.perflevel0.physicalcpu"]);
-        let out = run_with_timeout(&mut cmd, PROBE_TIMEOUT)?;
-        if !out.success {
-            return Err(format!("sysctl hw.perflevel0.physicalcpu failed: {}", out.stderr.trim()));
+        for key in ["hw.perflevel0.physicalcpu", "hw.physicalcpu"] {
+            let mut cmd = hidden_command(system_tool("sysctl"));
+            cmd.args(["-n", key]);
+            if let Ok(out) = run_with_timeout(&mut cmd, PROBE_TIMEOUT) {
+                if out.success {
+                    if let Some(n) = out.stdout.trim().parse::<u32>().ok().filter(|n| *n > 0) {
+                        return Ok(n);
+                    }
+                }
+            }
         }
-        out.stdout
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| format!("unexpected sysctl output '{}'", out.stdout.trim()))
+        Err("sysctl hw.perflevel0.physicalcpu / hw.physicalcpu failed".into())
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     {
-        Err("performance-core detection is implemented for Windows and macOS only".into())
+        linux_performance_core_count()
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        Err("performance-core detection is not implemented for this OS".into())
     }
 }
 
@@ -693,6 +908,16 @@ pub fn run_self_test(variant: RuntimeVariant, exe: &Path) -> RuntimeSelfTest {
         cmd.arg(flag);
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
+            #[cfg(target_os = "linux")]
+            {
+                let mut paths = vec![dir.to_path_buf()];
+                if let Some(prev) = std::env::var_os("LD_LIBRARY_PATH") {
+                    paths.extend(std::env::split_paths(&prev));
+                }
+                if let Ok(joined) = std::env::join_paths(paths) {
+                    cmd.env("LD_LIBRARY_PATH", joined);
+                }
+            }
         }
         let out = run_with_timeout(&mut cmd, SELF_TEST_TIMEOUT)?;
         if !out.success {

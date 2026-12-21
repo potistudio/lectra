@@ -49,6 +49,16 @@ pub enum LlamaVariant {
     WindowsCpu,
     #[serde(rename = "macos-arm64")]
     MacosArm64,
+    #[serde(rename = "macos-x86_64")]
+    MacosX86_64,
+    #[serde(rename = "linux-vulkan")]
+    LinuxVulkan,
+    #[serde(rename = "linux-cpu")]
+    LinuxCpu,
+    #[serde(rename = "linux-vulkan-arm64")]
+    LinuxVulkanArm64,
+    #[serde(rename = "linux-arm64")]
+    LinuxArm64,
 }
 
 pub(crate) struct LlamaAsset {
@@ -63,6 +73,11 @@ impl LlamaVariant {
             Self::WindowsVulkan => "windows-vulkan",
             Self::WindowsCpu => "windows-cpu",
             Self::MacosArm64 => "macos-arm64",
+            Self::MacosX86_64 => "macos-x86_64",
+            Self::LinuxVulkan => "linux-vulkan",
+            Self::LinuxCpu => "linux-cpu",
+            Self::LinuxVulkanArm64 => "linux-vulkan-arm64",
+            Self::LinuxArm64 => "linux-arm64",
         }
     }
 
@@ -83,13 +98,43 @@ impl LlamaVariant {
                 bytes: 17_066_377,
                 sha256: "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9",
             },
+            Self::MacosX86_64 => LlamaAsset {
+                file_name: "llama-b12977-bin-macos-x64.tar.gz",
+                bytes: 12_780_508,
+                sha256: "3c8fd1a9910907f13bb47481499222bad2ad47d23772347cb1c16663ace83a0f",
+            },
+            Self::LinuxVulkan => LlamaAsset {
+                file_name: "llama-b12977-bin-ubuntu-vulkan-x64.tar.gz",
+                bytes: 36_505_403,
+                sha256: "0c594d3959fc30b3bec61f7a6a488552bc78d97f3793ebd9e96400a4c168381a",
+            },
+            Self::LinuxCpu => LlamaAsset {
+                file_name: "llama-b12977-bin-ubuntu-x64.tar.gz",
+                bytes: 23_770_604,
+                sha256: "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b",
+            },
+            Self::LinuxVulkanArm64 => LlamaAsset {
+                file_name: "llama-b12977-bin-ubuntu-vulkan-arm64.tar.gz",
+                bytes: 29_302_450,
+                sha256: "de471cf4f19b56cf41e08ea224ab821977a5d04073e493719e1b37fea0148611",
+            },
+            Self::LinuxArm64 => LlamaAsset {
+                file_name: "llama-b12977-bin-ubuntu-arm64.tar.gz",
+                bytes: 19_314_037,
+                sha256: "529eec8ca95e3efda5bfe0adc5d9b14ea034dfeb43d6916028f75e74aa071b8d",
+            },
         }
     }
 
     fn exe_name(self) -> &'static str {
         match self {
             Self::WindowsVulkan | Self::WindowsCpu => "llama-server.exe",
-            Self::MacosArm64 => "llama-server",
+            Self::MacosArm64
+            | Self::MacosX86_64
+            | Self::LinuxVulkan
+            | Self::LinuxCpu
+            | Self::LinuxVulkanArm64
+            | Self::LinuxArm64 => "llama-server",
         }
     }
 }
@@ -105,7 +150,27 @@ pub fn detect_variant() -> Option<LlamaVariant> {
     {
         Some(LlamaVariant::MacosArm64)
     }
-    #[cfg(not(any(all(windows, target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64"))))]
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        Some(LlamaVariant::MacosX86_64)
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        let vulkan = crate::asr_runtime::has_linux_vulkan_loader();
+        Some(if vulkan { LlamaVariant::LinuxVulkan } else { LlamaVariant::LinuxCpu })
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        let vulkan = crate::asr_runtime::has_linux_vulkan_loader();
+        Some(if vulkan { LlamaVariant::LinuxVulkanArm64 } else { LlamaVariant::LinuxArm64 })
+    }
+    #[cfg(not(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+    )))]
     {
         None
     }
@@ -490,6 +555,16 @@ impl LlmRuntime {
             .stderr(File::create(&log_file).map(Stdio::from).unwrap_or_else(|_| Stdio::null()));
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
+            #[cfg(target_os = "linux")]
+            {
+                let mut paths = vec![dir.to_path_buf()];
+                if let Some(prev) = std::env::var_os("LD_LIBRARY_PATH") {
+                    paths.extend(std::env::split_paths(&prev));
+                }
+                if let Ok(joined) = std::env::join_paths(paths) {
+                    cmd.env("LD_LIBRARY_PATH", joined);
+                }
+            }
         }
         let mut process = ServerProcess::spawn(&mut cmd).map_err(|e| format!("cannot start llama-server: {e}"))?;
         let health = parse_loopback_http(&format!("{}/health", endpoint.base_url)).ok_or("bad llama-server URL")?;
