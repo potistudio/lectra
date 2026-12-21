@@ -657,7 +657,6 @@
   .card-accent {
     background-color: var(--lectra-panel);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
-    border-left: var(--border-widths-sd-system-dimension-border-extra-thick) solid var(--colors-sd-system-color-impression-primary);
     color: var(--colors-sd-system-color-component-on-surface);
     border-radius: var(--radii-sd-system-dimension-radius-extra-large);
     padding: var(--spacing-sd-system-dimension-spacing-medium) var(--spacing-sd-system-dimension-spacing-large);
