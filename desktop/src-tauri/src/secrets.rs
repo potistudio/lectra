@@ -15,28 +15,53 @@ fn entry(provider: &str) -> Result<keyring::Entry, String> {
 }
 
 pub fn set_api_key(provider: &str, key: &str) -> Result<(), String> {
+    set_api_key_localized(provider, key, "ja")
+}
+
+pub fn set_api_key_localized(provider: &str, key: &str, locale: &str) -> Result<(), String> {
+    let en = locale == "en";
     let key = key.trim();
     if key.is_empty() {
-        return Err("API キーが空です".into());
+        return Err(if en { "API key is empty".into() } else { "API キーが空です".into() });
     }
     if key.len() > 512 || key.chars().any(char::is_whitespace) {
-        return Err("API キーの形式が正しくありません".into());
+        return Err(if en { "Invalid API key format".into() } else { "API キーの形式が正しくありません".into() });
     }
-    entry(provider)?.set_password(key).map_err(|e| format!("OS のキーストアに保存できませんでした: {e}"))
+    entry(provider)?.set_password(key).map_err(|e| if en {
+        format!("Failed to save to the OS key store: {e}")
+    } else {
+        format!("OS のキーストアに保存できませんでした: {e}")
+    })
 }
 
 pub fn get_api_key(provider: &str) -> Result<Option<String>, String> {
+    get_api_key_localized(provider, "ja")
+}
+
+pub fn get_api_key_localized(provider: &str, locale: &str) -> Result<Option<String>, String> {
     match entry(provider)?.get_password() {
         Ok(k) => Ok(Some(k)),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("OS のキーストアを読めませんでした: {e}")),
+        Err(e) => Err(if locale == "en" {
+            format!("Failed to read from the OS key store: {e}")
+        } else {
+            format!("OS のキーストアを読めませんでした: {e}")
+        }),
     }
 }
 
 pub fn delete_api_key(provider: &str) -> Result<(), String> {
+    delete_api_key_localized(provider, "ja")
+}
+
+pub fn delete_api_key_localized(provider: &str, locale: &str) -> Result<(), String> {
     match entry(provider)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("OS のキーストアから削除できませんでした: {e}")),
+        Err(e) => Err(if locale == "en" {
+            format!("Failed to delete from the OS key store: {e}")
+        } else {
+            format!("OS のキーストアから削除できませんでした: {e}")
+        }),
     }
 }
 

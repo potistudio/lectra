@@ -330,7 +330,15 @@ impl LlmRuntime {
     /// Install the runtime for this machine in the background. An install already running (or
     /// a runtime already installed) is left alone.
     pub fn start_install(self: &Arc<Self>) -> Result<LlmRuntimeStatus, String> {
-        let variant = detect_variant().ok_or("この OS では内蔵 AI を使えません / no built-in LLM runtime for this OS")?;
+        self.start_install_localized("ja")
+    }
+
+    pub fn start_install_localized(self: &Arc<Self>, locale: &str) -> Result<LlmRuntimeStatus, String> {
+        let variant = detect_variant().ok_or(if locale == "en" {
+            "Built-in AI is not available on this OS"
+        } else {
+            "この OS では内蔵 AI を使えません"
+        })?;
         self.start_install_from(variant, format!("{}/{}", RELEASE_BASE_URL, variant.asset().file_name))
     }
 

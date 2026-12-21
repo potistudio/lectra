@@ -560,11 +560,18 @@ pub(crate) async fn create_chat_session(
     title: Option<String>,
     course_id: Option<String>,
     provider: Option<String>,
+    locale: Option<String>,
 ) -> Result<ChatSessionSummary, String> {
+    let default_title = if locale.as_deref() == Some("en") {
+        "New Chat"
+    } else {
+        "新しいチャット"
+    };
+    let title: Option<String> = title.filter(|t| !t.trim().is_empty());
     blocking(app, move |s| {
         lock(&s.store)
             .create_chat_session(
-                title.as_deref().unwrap_or("新しいチャット"),
+                title.as_deref().unwrap_or(default_title),
                 course_id.as_deref(),
                 provider.as_deref().unwrap_or("local"),
             )

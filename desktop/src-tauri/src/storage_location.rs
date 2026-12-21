@@ -65,8 +65,17 @@ pub fn recordings_dir(app_dir: &Path) -> PathBuf {
 /// Reject targets that would lose or mix data: relative, the same place, nested in each other,
 /// or an existing non-empty folder.
 pub fn validate_target(current: &Path, target: &Path) -> Result<(), String> {
+    validate_target_localized(current, target, "ja")
+}
+
+pub fn validate_target_localized(current: &Path, target: &Path, locale: &str) -> Result<(), String> {
+    let en = locale == "en";
     if !target.is_absolute() {
-        return Err("保存先は絶対パスで指定してください / the location must be an absolute path".into());
+        return Err(if en {
+            "The location must be an absolute path".into()
+        } else {
+            "保存先は絶対パスで指定してください".into()
+        });
     }
     let norm = |p: &Path| {
         let s = p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
@@ -74,15 +83,27 @@ pub fn validate_target(current: &Path, target: &Path) -> Result<(), String> {
     };
     let (cur, tgt) = (norm(current), norm(target));
     if cur == tgt {
-        return Err("今と同じ場所です / that is already the current location".into());
+        return Err(if en {
+            "That is already the current location".into()
+        } else {
+            "今と同じ場所です".into()
+        });
     }
     if tgt.starts_with(&format!("{cur}/")) || cur.starts_with(&format!("{tgt}/")) {
-        return Err("今の保存先の中や外側のフォルダは選べません / pick a folder that is not inside (or around) the current one".into());
+        return Err(if en {
+            "Pick a folder that is not inside (or around) the current one".into()
+        } else {
+            "今の保存先の中や外側のフォルダは選べません".into()
+        });
     }
     if target.exists() {
         let mut entries = fs::read_dir(target).map_err(|e| format!("cannot read {}: {}", target.display(), e))?;
         if entries.next().is_some() {
-            return Err("空のフォルダを選んでください / pick an empty folder".into());
+            return Err(if en {
+                "Pick an empty folder".into()
+            } else {
+                "空のフォルダを選んでください".into()
+            });
         }
     }
     Ok(())
@@ -113,8 +134,13 @@ fn copy_tree(src: &Path, dst: &Path) -> io::Result<u64> {
 /// Copy the recordings location (`checkpoint` must flush SQLite's WAL into the main file first)
 /// and point the app at the copy. Takes effect on the next start.
 pub fn move_recordings(app_dir: &Path, target: &Path, checkpoint: impl FnOnce() -> Result<(), String>) -> Result<u64, String> {
+    move_recordings_localized(app_dir, target, checkpoint, "ja")
+}
+
+pub fn move_recordings_localized(app_dir: &Path, target: &Path, checkpoint: impl FnOnce() -> Result<(), String>, locale: &str) -> Result<u64, String> {
+    let en = locale == "en";
     let current = recordings_dir(app_dir);
-    validate_target(&current, target)?;
+    validate_target_localized(&current, target, locale)?;
     fs::create_dir_all(target).map_err(|e| format!("cannot create {}: {}", target.display(), e))?;
     checkpoint()?;
     let mut total = 0;
@@ -129,7 +155,11 @@ pub fn move_recordings(app_dir: &Path, target: &Path, checkpoint: impl FnOnce() 
     })();
     if let Err(e) = copied {
         let _ = remove_recordings_entries(target);
-        return Err(format!("コピーに失敗しました（元のデータはそのままです） / copy failed, nothing was changed: {}", e));
+        return Err(if en {
+            format!("Copy failed, nothing was changed: {}", e)
+        } else {
+            format!("コピーに失敗しました（元のデータはそのままです）: {}", e)
+        });
     }
     let mut p = read_pointer(app_dir);
     p.recordings_dir = Some(target.to_string_lossy().into_owned());
@@ -141,11 +171,20 @@ pub fn move_recordings(app_dir: &Path, target: &Path, checkpoint: impl FnOnce() 
 /// Copy the models folder. The caller then saves `models_dir_override = target` and only after
 /// that queues the old folder with [`queue_cleanup`].
 pub fn copy_models(current: &Path, target: &Path) -> Result<u64, String> {
-    validate_target(current, target)?;
+    copy_models_localized(current, target, "ja")
+}
+
+pub fn copy_models_localized(current: &Path, target: &Path, locale: &str) -> Result<u64, String> {
+    let en = locale == "en";
+    validate_target_localized(current, target, locale)?;
     let total = if current.exists() {
         copy_tree(current, target).map_err(|e| {
             let _ = fs::remove_dir_all(target);
-            format!("コピーに失敗しました（元のデータはそのままです） / copy failed, nothing was changed: {}", e)
+            if en {
+                format!("Copy failed, nothing was changed: {}", e)
+            } else {
+                format!("コピーに失敗しました（元のデータはそのままです）: {}", e)
+            }
         })?
     } else {
         fs::create_dir_all(target).map_err(|e| e.to_string())?;

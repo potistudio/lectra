@@ -91,7 +91,9 @@ pub(crate) async fn download_moonshine(
         if cancel.exists() {
             std::fs::remove_file(&cancel).map_err(|e| e.to_string())?;
         }
-        crate::python_runtime::ensure_moonshine(&s.app_dir)?;
+        let lang = s.get_app_settings().map(|x| x.language).unwrap_or_default();
+        let locale = if lang == "en" { "en" } else { "ja" };
+        crate::python_runtime::ensure_moonshine_localized(&s.app_dir, locale)?;
         let mut bridge = worker(&s.app_dir, true);
         let timeout = std::time::Duration::from_millis(bridge.config().request_timeout_ms);
         let result = bridge.call_with_events(

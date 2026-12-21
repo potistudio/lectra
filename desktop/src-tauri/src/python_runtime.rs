@@ -160,28 +160,47 @@ pub fn moonshine_installed(app: &Path) -> bool {
 /// `moonshine-voice` 0.1.6 ships only `macosx_15_0_arm64`, `win_amd64` and manylinux
 /// (x86_64 glibc 2.34+, aarch64 2.31+) wheels; failing early gives a clear message instead of a
 /// cryptic resolver error. Pure, for tests.
+#[cfg(test)]
 pub fn moonshine_platform_issue(os: &str, arch: &str, macos_version: Option<&str>) -> Option<String> {
+    moonshine_platform_issue_localized(os, arch, macos_version, "ja")
+}
+
+pub fn moonshine_platform_issue_localized(os: &str, arch: &str, macos_version: Option<&str>, locale: &str) -> Option<String> {
+    let en = locale == "en";
     match (os, arch) {
         ("macos", "aarch64") => match macos_version {
-            Some(v) if !crate::model_manager::macos_at_least(v, 15, 0) => Some(format!(
-                "ライブ文字起こし (Moonshine) には macOS 15 以降が必要です（現在 {v}）/ Live transcription (Moonshine) requires macOS 15+ (found {v})"
-            )),
+            Some(v) if !crate::model_manager::macos_at_least(v, 15, 0) => Some(if en {
+                format!("Live transcription (Moonshine) requires macOS 15+ (found {v})")
+            } else {
+                format!("ライブ文字起こし (Moonshine) には macOS 15 以降が必要です（現在 {v}）")
+            }),
             _ => None,
         },
         ("macos", _) => Some(
-            "ライブ文字起こし (Moonshine) は Intel Mac に対応していません / Live transcription (Moonshine) is not available on Intel Macs".into(),
+            if en {
+                "Live transcription (Moonshine) is not available on Intel Macs".into()
+            } else {
+                "ライブ文字起こし (Moonshine) は Intel Mac に対応していません".into()
+            },
         ),
         ("windows", "x86_64") | ("linux", "x86_64") | ("linux", "aarch64") => None,
-        (os, arch) => Some(format!(
-            "ライブ文字起こし (Moonshine) は {os}/{arch} に対応していません / Live transcription (Moonshine) is not available on {os}/{arch}"
-        )),
+        (os, arch) => Some(if en {
+            format!("Live transcription (Moonshine) is not available on {os}/{arch}")
+        } else {
+            format!("ライブ文字起こし (Moonshine) は {os}/{arch} に対応していません")
+        }),
     }
 }
 
+#[cfg(test)]
 pub fn ensure_moonshine(app: &Path) -> Result<(), String> {
+    ensure_moonshine_localized(app, "ja")
+}
+
+pub fn ensure_moonshine_localized(app: &Path, locale: &str) -> Result<(), String> {
     let macos_version = if cfg!(target_os = "macos") { crate::model_manager::os_version() } else { None };
     if let Some(issue) =
-        moonshine_platform_issue(std::env::consts::OS, std::env::consts::ARCH, macos_version.as_deref())
+        moonshine_platform_issue_localized(std::env::consts::OS, std::env::consts::ARCH, macos_version.as_deref(), locale)
     {
         return Err(issue);
     }
