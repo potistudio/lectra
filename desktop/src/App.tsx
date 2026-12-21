@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Course,
   Job,
@@ -57,7 +57,6 @@ import {
 import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SettingsPage, SettingsTab } from "./pages/SettingsPage";
 import { useAppUpdater } from "./hooks/useAppUpdater";
-import { mergeUpdateCheckJobs, updateCheckRunId } from "./updateCheckJobs";
 import { useLiveTranscript } from "./hooks/useLiveTranscript";
 
 type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "settings";
@@ -190,10 +189,6 @@ export const App: React.FC = () => {
     seq: number;
   } | null>(null);
   const updater = useAppUpdater();
-  const displayJobs = useMemo(
-    () => mergeUpdateCheckJobs(jobs, updater.checkRuns),
-    [jobs, updater.checkRuns]
-  );
 
   const detailReqId = useRef(0);
   const contentScrollRef = useRef<HTMLElement | null>(null);
@@ -1162,7 +1157,7 @@ export const App: React.FC = () => {
       id: "jobs",
       label: t.nav.jobs,
       icon: "activity",
-      badge: displayJobs.filter((j) => j.status === "queued" || j.status === "running").length || undefined,
+      badge: jobs.filter((j) => j.status === "queued" || j.status === "running").length || undefined,
     },
     { id: "settings", label: t.nav.settings, icon: "gear" },
   ];
@@ -1328,7 +1323,7 @@ export const App: React.FC = () => {
               locale={locale}
               courses={courses}
               sessions={sessions}
-              jobs={displayJobs}
+              jobs={jobs}
               recordingState={recordingState}
               recordingSessionId={recordingSessionId}
               waitingForZoom={waitingForZoom}
@@ -1661,14 +1656,10 @@ export const App: React.FC = () => {
           {page === "jobs" && (
             <JobsPage
               locale={locale}
-              jobs={displayJobs}
+              jobs={jobs}
               sessions={sessions}
               onRefreshJobs={() => void refreshJobsOnly()}
               onRetryJob={async (jobId) => {
-                if (updateCheckRunId(jobId) !== null) {
-                  await updater.checkForUpdates();
-                  return;
-                }
                 try {
                   await desktopApi.retryJob(jobId);
                   await refreshJobsOnly();
@@ -1679,11 +1670,6 @@ export const App: React.FC = () => {
                 }
               }}
               onDeleteJob={async (jobId) => {
-                const runId = updateCheckRunId(jobId);
-                if (runId !== null) {
-                  updater.deleteCheckRun(runId);
-                  return;
-                }
                 try {
                   await desktopApi.deleteJob(jobId);
                   await refreshJobsOnly();
@@ -1693,8 +1679,7 @@ export const App: React.FC = () => {
               }}
               onClearFinishedJobs={async () => {
                 try {
-                  const removed =
-                    (await desktopApi.clearFinishedJobs()) + updater.clearFinishedCheckRuns();
+                  const removed = await desktopApi.clearFinishedJobs();
                   await refreshJobsOnly();
                   if (removed > 0) {
                     showToast(t.jobs.clearedToast.replace("{count}", String(removed)));

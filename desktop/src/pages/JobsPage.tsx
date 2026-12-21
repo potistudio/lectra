@@ -1,15 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { SessionMetadata } from "@lectra/schema";
+import { Job, SessionMetadata } from "@lectra/schema";
 import { Banner, Button, IconButton, ProgressIndicator } from "@serendie/ui";
 import { Locale, getMessages } from "../i18n";
 import { EmptyState, StatusBadge, SymIcon } from "../components/SerendieControls";
-import { UiJob, isUpdateCheckJob } from "../updateCheckJobs";
 
 type JobFilter = "all" | "active" | "succeeded" | "failed";
 
 interface JobsPageProps {
   locale: Locale;
-  jobs: UiJob[];
+  jobs: Job[];
   sessions: SessionMetadata[];
   onRefreshJobs: () => void;
   onRetryJob: (jobId: string) => Promise<void> | void;
@@ -33,7 +32,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   const [retryingId, setRetryingId] = useState<string | null>(null);
 
   // Treat any job carrying an error (including legacy fallback-errored rows) as failed.
-  const effectiveStatus = (job: UiJob): UiJob["status"] =>
+  const effectiveStatus = (job: Job): Job["status"] =>
     job.status === "succeeded" && job.error ? "failed" : job.status;
 
   const counts = useMemo(
@@ -157,14 +156,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                   : "notice";
             const targetSession = sessions.find((s) => s.session_id === job.session_id);
             const canRetry =
-              job.status === "failed" &&
-              (job.kind === "asr" || job.kind === "summarize" || isUpdateCheckJob(job));
-            const updateCheckResult =
-              isUpdateCheckJob(job) && job.status === "succeeded"
-                ? job.result_ref
-                  ? t.jobs.updateAvailable.replace("{version}", job.result_ref)
-                  : t.jobs.upToDate
-                : null;
+              job.status === "failed" && (job.kind === "asr" || job.kind === "summarize");
             return (
               <article key={job.job_id} className="card-subtle stack-xs">
                 <div className="row-between">
@@ -221,7 +213,6 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                 )}
 
                 {targetSession && <div className="muted">{targetSession.title}</div>}
-                {updateCheckResult && <div className="muted">{updateCheckResult}</div>}
                 {job.error && (
                   <Banner
                     type="error"

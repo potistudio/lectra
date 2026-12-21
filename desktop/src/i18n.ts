@@ -492,7 +492,7 @@ const dict = {
       ],
     },
     jobs: {
-      kinds: { asr: "文字起こし", summarize: "要約", embed: "検索用インデックス", export_sync: "同期", update_check: "アップデート確認" } as Record<string, string>,
+      kinds: { asr: "文字起こし", summarize: "要約", embed: "検索用インデックス", export_sync: "同期" } as Record<string, string>,
       statuses: { queued: "待機中", running: "実行中", succeeded: "完了", failed: "失敗", cancelled: "キャンセル" } as Record<string, string>,
       filterAll: "すべて",
       filterActive: "実行中",
@@ -509,8 +509,6 @@ const dict = {
       retrying: "再実行中…",
       retryStarted: "ジョブを再実行しました。",
       empty: "ジョブはありません。",
-      upToDate: "最新バージョンです。",
-      updateAvailable: "v{version} が利用できます。",
     },
     settings: {
       appearanceTitle: "表示・言語",
@@ -1241,7 +1239,7 @@ const dict = {
       ],
     },
     jobs: {
-      kinds: { asr: "Transcription", summarize: "Summary", embed: "Search index", export_sync: "Sync", update_check: "Update check" } as Record<string, string>,
+      kinds: { asr: "Transcription", summarize: "Summary", embed: "Search index", export_sync: "Sync" } as Record<string, string>,
       statuses: { queued: "Queued", running: "Running", succeeded: "Done", failed: "Failed", cancelled: "Cancelled" } as Record<string, string>,
       filterAll: "All",
       filterActive: "Active",
@@ -1258,8 +1256,6 @@ const dict = {
       retrying: "Retrying…",
       retryStarted: "Retried job.",
       empty: "No jobs.",
-      upToDate: "You are on the latest version.",
-      updateAvailable: "v{version} is available.",
     },
     settings: {
       appearanceTitle: "Appearance & Language",
