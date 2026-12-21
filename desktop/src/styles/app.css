@@ -369,6 +369,14 @@
     corner-shape: squircle;
   }
 
+  [data-scope="switch"][data-part="control"][data-state="checked"]:not([data-disabled]) {
+    background-color: var(--colors-sd-system-color-impression-primary);
+  }
+
+  [data-scope="switch"][data-part="control"][data-state="checked"]:not([data-disabled]) [data-part="thumb"] {
+    background-color: var(--colors-sd-system-color-impression-on-primary);
+  }
+
   [data-scope="switch"][data-part="thumb"] {
     border-radius: var(--radii-sd-system-dimension-radius-small);
     corner-shape: squircle;

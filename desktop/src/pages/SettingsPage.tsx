@@ -146,13 +146,33 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     [t.settings.retentionUnlimited, t.settings.retentionDaysOption, t.settings.retentionCustom]
   );
 
-  const asrModelOptions = useMemo(
-    () => [
-      { value: "cohere-transcribe-2.0", label: t.settings.cohere2bOption },
-      { value: "cohere-transcribe-2.0-nano", label: t.settings.cohereNanoOption },
-    ],
-    [t.settings.cohere2bOption, t.settings.cohereNanoOption]
+  const modelPanel = (category: "asr" | "llm") => (
+    <ModelDownloaderPanel
+      locale={locale}
+      models={models}
+      selectedIds={category === "asr"
+        ? [settings.defaultAsrModel, settings.liveAsrModel]
+        : [settings.defaultLlmModel]}
+      selfTestByModel={selfTestByModel}
+      testingModelId={testingModelId}
+      category={category}
+      recommendedAsrModelId={recommendedAsrModelId}
+      onDownload={onDownloadModel}
+      onCancel={onCancelDownload}
+      onVerify={onVerifyModel}
+      onDelete={onDeleteModel}
+      onSelfTest={onSelfTestModel}
+    />
   );
+
+  const asrOption = (value: string, label: string) => {
+    const model = models.find((m) => m.model_id === value);
+    return { value, label: model ? `${label} · ${t.models.states[model.state]}` : label };
+  };
+  const asrModelOptions = [
+    asrOption("cohere-transcribe-2.0", t.settings.cohere2bOption),
+    asrOption("cohere-transcribe-2.0-nano", t.settings.cohereNanoOption),
+  ];
 
   const executionTargetOptions = useMemo(
     () => [
@@ -906,7 +926,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <SerendieSelect
                 id="settings-live-asr-model"
                 label={t.settings.liveAsrModelLabel}
-                items={[...asrModelOptions, ...models.filter((m) => m.model_id.startsWith("moonshine-")).map((m) => ({ value: m.model_id, label: m.display_name }))]}
+                items={[...asrModelOptions, ...models.filter((m) => m.model_id.startsWith("moonshine-")).map((m) => asrOption(m.model_id, m.display_name))]}
                 value={settings.liveAsrModel}
                 onChange={(val) => onUpdateSettings({ liveAsrModel: val })}
               />
@@ -924,6 +944,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 />
               )}
             </div>
+            {models.some((m) => !["installed", "downloading", "verifying"].includes(m.state) &&
+              (m.model_id === settings.defaultAsrModel || m.model_id === settings.liveAsrModel)) && (
+              <p role="status">{t.settings.downloadSelectedModel}</p>
+            )}
+            {modelPanel("asr")}
           </section>
 
           <section className="card stack">
@@ -937,7 +962,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               settings={settings}
               models={models}
               onUpdateSettings={onUpdateSettings}
-              onDownloadModel={(id, quant) => onDownloadModel(id, quant)}
             />
             {hasServer && (
               <>
@@ -961,27 +985,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </div>
               </>
             )}
+            {modelPanel("llm")}
           </section>
 
-          <section className="card stack">
-            <h2 className="card-title">
-              <SymIcon name="download" size="sm" className="sd-icon-primary" />
-              {isJa ? "モデル" : "Models"}
-            </h2>
-            <ModelDownloaderPanel
-              locale={locale}
-              models={models}
-              selfTestByModel={selfTestByModel}
-              testingModelId={testingModelId}
-              initialCategory="asr"
-              recommendedAsrModelId={recommendedAsrModelId}
-              onDownload={onDownloadModel}
-              onCancel={onCancelDownload}
-              onVerify={onVerifyModel}
-              onDelete={onDeleteModel}
-              onSelfTest={onSelfTestModel}
-            />
-          </section>
+
         </div>
       )}
 

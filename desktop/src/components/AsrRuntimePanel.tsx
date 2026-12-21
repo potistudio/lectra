@@ -210,11 +210,11 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
             <div className="runtime-meta-cell">
               <div className="runtime-meta-label">{t.asrRuntime.installedEngineLabel}</div>
               <div className="runtime-meta-value">
-                {status?.variant
+                {state === "installed" && status?.variant
                   ? variantLabel(status.variant)
                   : t.asrRuntime.states.not_installed}
               </div>
-              {status?.variant && (
+              {state === "installed" && status?.variant && (
                 <div className="muted mono tabular-nums">
                   {t.asrRuntime.versionLabel} {status.version}
                 </div>
@@ -232,7 +232,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
               {renderGpuSummary()}
             </div>
             <div className="runtime-meta-cell">
-              <div className="runtime-meta-label">{t.asrRuntime.chosenEngineLabel}</div>
+              <div className="runtime-meta-label">{t.asrRuntime.recommendedBackendLabel}</div>
               {detection && detectedVariantInfo ? (
                 <div className="runtime-meta-value">
                   {variantLabel(detection.variant)} ·{" "}

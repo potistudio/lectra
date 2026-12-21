@@ -84,7 +84,7 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   theme: "light",
   aiProfile: "local_standard",
   cloudProvider: "openai",
-  cloudModelId: "gpt-4.1-mini",
+  cloudModelId: "gpt-5.4-mini",
   cloudBaseUrl: "",
   summaryEngine: "builtin",
   autoRecordZoom: false,
@@ -282,6 +282,10 @@ export const App: React.FC = () => {
   );
 
   const models = [...standardModels, ...liveModels];
+  const missingAsrId = errorMsg?.match(/ASR model (\S+) is not installed: install the GGUF model first/)?.[1];
+  const errorDescription = missingAsrId
+    ? t.settings.missingAsrModel.replace("{model}", models.find((m) => m.model_id === missingAsrId)?.display_name ?? missingAsrId)
+    : errorMsg?.includes("LECTRA_RUNTIME_MISSING") ? t.models.python.missing : errorMsg;
 
   const refreshPrecheck = useCallback(async () => {
     try {
@@ -1071,7 +1075,7 @@ export const App: React.FC = () => {
                 <DismissibleBanner
                   type="error"
                   title={locale === "ja" ? "エラー" : "Error"}
-                  description={errorMsg.includes("LECTRA_RUNTIME_MISSING") ? t.models.python.missing : errorMsg}
+                  description={errorDescription ?? ""}
                   icon="alert-circle"
                   onDismiss={() => setErrorMsg(null)}
                 />
@@ -1112,7 +1116,6 @@ export const App: React.FC = () => {
                   void handleRequestAccessibilityPermission()
                 }
                 onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}
-                onDownloadModel={handleDownloadModel}
                 onDownloadPreset={handleDownloadPreset}
                 onSelfTestModel={(id) => void handleSelfTestModel(id)}
                 onUpdateSettings={(patch) => void persistSettings(patch)}
@@ -1292,7 +1295,7 @@ export const App: React.FC = () => {
                 <DismissibleBanner
                   type="error"
                   title={locale === "ja" ? "エラー" : "Error"}
-                  description={errorMsg.includes("LECTRA_RUNTIME_MISSING") ? t.models.python.missing : errorMsg}
+                  description={errorDescription ?? ""}
                   icon="alert-circle"
                   onDismiss={() => setErrorMsg(null)}
                 />

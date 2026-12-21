@@ -1,5 +1,5 @@
 import React, { useId, useState } from "react";
-import { Banner, Button, Divider, ProgressIndicator, TabItem, Tabs, TextField } from "@serendie/ui";
+import { Banner, Button, Divider, ProgressIndicator, TextField } from "@serendie/ui";
 import { ModelItem, SelfTestResult } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { QuantizationSelector, formatDownloadBytes } from "./QuantizationSelector";
@@ -12,8 +12,8 @@ interface ModelDownloaderPanelProps {
   models: ModelItem[];
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
-  initialCategory?: ModelCategory;
-  lockedCategory?: ModelCategory;
+  category: ModelCategory;
+  selectedIds: string[];
   /** Engine-aware recommended ASR model id (e.g. 2B on GPU, Nano on CPU). */
   recommendedAsrModelId?: string | null;
   onDownload: (
@@ -33,8 +33,8 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
   models,
   selfTestByModel,
   testingModelId,
-  initialCategory = "asr",
-  lockedCategory,
+  category,
+  selectedIds,
   recommendedAsrModelId,
   onDownload,
   onCancel,
@@ -43,7 +43,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
   onSelfTest,
 }) => {
   const reactId = useId();
-  const [selectedCategory, setSelectedCategory] = useState<ModelCategory>(initialCategory);
+  const [showAll, setShowAll] = useState(false);
   const [selectedQuant, setSelectedQuant] = useState<Record<string, string>>({});
   const [expandedSourceId, setExpandedSourceId] = useState<string | null>(null);
   const [expandedQuantChangeId, setExpandedQuantChangeId] = useState<string | null>(null);
@@ -51,8 +51,13 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
   const [expectedHashes, setExpectedHashes] = useState<Record<string, string>>({});
   const t = getMessages(locale);
 
-  const activeCategory = lockedCategory ?? selectedCategory;
-  const filtered = models.filter((m) => m.category === activeCategory);
+  const priority = (m: ModelItem) => {
+    const index = selectedIds.indexOf(m.model_id);
+    return index < 0 ? selectedIds.length : index;
+  };
+  const filtered = models.filter((m) => m.category === category).sort((a, b) => priority(a) - priority(b));
+  const current = filtered.filter((m) => selectedIds.includes(m.model_id) ||
+    m.state === "downloading" || m.state === "verifying" || m.state === "failed" || m.model_id === testingModelId);
 
   const statusIconName = (state: ModelItem["state"], isOutdated: boolean): SymbolName => {
     if (isOutdated) return "alert-triangle";
@@ -74,22 +79,8 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
 
   return (
     <div className="stack-sm">
-      {!lockedCategory && (
-        <Tabs
-          value={activeCategory}
-          onValueChange={(details) => {
-            if (details.value === "asr" || details.value === "llm") {
-              setSelectedCategory(details.value);
-            }
-          }}
-        >
-          <TabItem title={t.models.catAsr} value="asr" />
-          <TabItem title={t.models.catLlm} value="llm" />
-        </Tabs>
-      )}
-
       <div className="stack-sm">
-        {filtered.map((model) => {
+        {(showAll ? filtered : current).map((model) => {
           const moonshine = model.model_id.startsWith("moonshine-");
           const pct = Math.min(100, Math.max(0, Math.round(model.progress * 100)));
           const testResult = selfTestByModel[model.model_id];
@@ -421,6 +412,12 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
             </div>
           );
         })}
+        {current.length < filtered.length && (
+          <Button type="button" styleType="outlined" size="small" aria-expanded={showAll}
+            onClick={() => setShowAll(!showAll)}>
+            {showAll ? t.models.hideOthers : t.models.showOthers}
+          </Button>
+        )}
       </div>
     </div>
   );

@@ -27,10 +27,10 @@ const PROVIDER_LABEL: Record<Exclude<CloudProvider, "custom">, string> = {
 };
 
 const CLOUD_MODEL_PRESETS: Record<CloudProvider, string[]> = {
-  gemini: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
-  openai: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini"],
-  anthropic: ["claude-sonnet-4-5", "claude-3-5-haiku-latest"],
-  openrouter: ["google/gemini-2.5-flash", "openai/gpt-4.1-mini", "anthropic/claude-sonnet-4-5"],
+  gemini: [DEFAULT_CLOUD_MODEL.gemini, "gemini-3.5-flash-lite"],
+  openai: [DEFAULT_CLOUD_MODEL.openai, "gpt-5.4"],
+  anthropic: [DEFAULT_CLOUD_MODEL.anthropic, "claude-haiku-5-5"],
+  openrouter: [DEFAULT_CLOUD_MODEL.openrouter, "google/gemini-3.8-flash", "anthropic/claude-sonnet-5.5"],
   cerebras: ["qwen-3.8-27b", "gpt-oss-120b", "inkling-2-small"],
   custom: ["text-basic", "text-standard", "text-premium"],
 };
@@ -49,7 +49,6 @@ interface SummaryEngineCardProps {
   settings: LocalSettingsState;
   models: ModelItem[];
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
-  onDownloadModel: (modelId: string, quantization?: string) => void;
   workerReady: boolean;
   onboarding?: boolean;
   selectedLlmQuantization?: string;
@@ -63,7 +62,6 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   settings,
   models,
   onUpdateSettings,
-  onDownloadModel,
   workerReady,
   onboarding,
   selectedLlmQuantization,
@@ -187,7 +185,6 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
       selectedLlm.available_quantizations[0]?.id ??
       "q4_k_m"
     : "q4_k_m";
-  const activeLlmQuantOption = selectedLlm?.available_quantizations.find((q) => q.id === activeLlmQuant) ?? null;
   const llmQuantDiffers = Boolean(
     selectedLlm &&
       selectedLlm.state === "installed" &&
@@ -283,33 +280,16 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                 >
                   {llmQuantDiffers ? t.modelMissing : modelState(selectedLlm)}
                 </StatusBadge>
-                {!onboarding &&
-                  (selectedLlm.state !== "installed" || llmQuantDiffers) &&
-                  selectedLlm.state !== "downloading" &&
-                  selectedLlm.state !== "verifying" && (
-                    <Button
-                      type="button"
-                      styleType="outlined"
-                      size="small"
-                      onClick={() => onDownloadModel(selectedLlm.model_id, activeLlmQuant)}
-                    >
-                      {t.download} (
-                      {formatDownloadBytes(
-                        activeLlmQuantOption?.approx_bytes ?? selectedLlm.total_bytes
-                      )}
-                      )
-                    </Button>
-                  )}
               </div>
             )}
           </div>
           {selectedLlm && t.builtinModelNotes[selectedLlm.model_id] && (
             <div className="muted">{t.builtinModelNotes[selectedLlm.model_id]}</div>
           )}
-          {selectedLlm && selectedLlm.available_quantizations.length > 0 && (
+          {onboarding && selectedLlm && selectedLlm.available_quantizations.length > 0 && (
             <QuantizationSelector
               locale={locale}
-              modelId={onboarding ? `onboarding-${selectedLlm.model_id}` : `settings-${selectedLlm.model_id}`}
+              modelId={`onboarding-${selectedLlm.model_id}`}
               category="llm"
               options={selectedLlm.available_quantizations}
               value={activeLlmQuant}

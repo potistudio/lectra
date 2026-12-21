@@ -54,12 +54,6 @@ interface OnboardingPageProps {
   onRequestScreenRecordingPermission: () => void;
   onRequestAccessibilityPermission: () => void;
   onOpenPrivacySettings: (kind: PrivacySettingsKind) => void;
-  onDownloadModel: (
-    modelId: string,
-    quantization?: string,
-    sourceUrl?: string,
-    expectedSha256?: string
-  ) => void;
   onDownloadPreset: (modelIds: string[], quantizations?: Record<string, string>) => void;
   onSelfTestModel: (modelId: string) => void;
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
@@ -146,7 +140,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   onRequestScreenRecordingPermission,
   onRequestAccessibilityPermission,
   onOpenPrivacySettings,
-  onDownloadModel,
   onDownloadPreset,
   onSelfTestModel,
   onUpdateSettings,
@@ -895,7 +888,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             settings={settings}
             models={models}
             onUpdateSettings={onUpdateSettings}
-            onDownloadModel={(id, quant) => onDownloadModel(id, quant)}
             workerReady={!!worker.ready}
             onboarding
             selectedLlmQuantization={activeLlmQuant}

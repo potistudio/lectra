@@ -286,10 +286,10 @@ export type CloudProvider = "openai" | "anthropic" | "gemini" | "openrouter" | "
 export const CLOUD_PROVIDERS: CloudProvider[] = ["openai", "anthropic", "gemini", "openrouter", "cerebras", "custom"];
 /** Starting model id per provider; the user can type any model the provider offers. */
 export const DEFAULT_CLOUD_MODEL: Record<CloudProvider, string> = {
-  openai: "gpt-4.1-mini",
+  openai: "gpt-5.4-mini",
   anthropic: "claude-sonnet-5-5",
-  gemini: "gemini-2.5-flash",
-  openrouter: "openai/gpt-4.1-mini",
+  gemini: "gemini-3.8-flash",
+  openrouter: "openai/gpt-5.4-mini",
   cerebras: "qwen-3.8-27b",
   custom: "text-standard",
 };
@@ -784,7 +784,7 @@ let demoSettings: LocalSettingsState = {
   theme: "light",
   aiProfile: "local_standard",
   cloudProvider: "openai",
-  cloudModelId: "gpt-4.1-mini",
+  cloudModelId: "gpt-5.4-mini",
   cloudBaseUrl: "",
   summaryEngine: "builtin",
   autoRecordZoom: false,
@@ -957,7 +957,7 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     theme: raw.theme === "dark" ? "dark" : "light",
     aiProfile: (raw.ai_profile as AiProfile) ?? "local_standard",
     cloudProvider: String(raw.cloud_provider ?? "openai"),
-    cloudModelId: String(raw.cloud_model_id ?? "gpt-4.1-mini"),
+    cloudModelId: String(raw.cloud_model_id ?? "gpt-5.4-mini"),
     cloudBaseUrl: String(raw.cloud_base_url ?? ""),
     summaryEngine:
       raw.summary_engine === "none" ||
