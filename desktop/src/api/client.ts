@@ -34,10 +34,6 @@ export interface LiveTranscriptSnapshot {
     start_ms: number;
     confirmed: string;
     tentative: string;
-    /** Code-point index in `confirmed` where the latest agreed rewrite begins. */
-    revised_from?: number | null;
-    /** Changes on every rewrite of confirmed text. */
-    revision?: number;
   } | null;
   skipped_audio: boolean;
 }

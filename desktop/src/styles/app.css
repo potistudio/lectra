@@ -1720,34 +1720,33 @@
     gap: var(--spacing-sd-system-dimension-spacing-small);
   }
 
-  .live-text-confirmed {
+  /* Live text flows in per character and eases from tentative to confirmed. */
+  @keyframes lectra-live-char-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  .live-char {
+    /* backwards (not forwards): after the fade, color/opacity transitions take over. */
+    animation: lectra-live-char-in var(--lectra-motion-normal) var(--lectra-ease-out) backwards;
+    transition: color var(--lectra-motion-slow) var(--lectra-ease-out),
+      opacity var(--lectra-motion-slow) var(--lectra-ease-out);
+  }
+
+  .live-char.is-confirmed {
     color: var(--colors-sd-system-color-component-on-surface);
   }
 
-  .live-text-tentative {
+  .live-char.is-tentative {
     color: var(--colors-sd-system-color-component-on-surface-variant);
     opacity: 0.62;
   }
 
-  /* Confirmed text the model just rewrote: settle from the tentative look instead of snapping. */
-  @keyframes lectra-live-revise {
-    from {
-      color: var(--colors-sd-system-color-component-on-surface-variant);
-      opacity: 0.62;
-    }
-    to {
-      color: var(--colors-sd-system-color-component-on-surface);
-      opacity: 1;
-    }
-  }
-
-  .live-text-revised {
-    animation: lectra-live-revise var(--lectra-motion-slow) var(--lectra-ease-out) both;
-  }
-
   @media (prefers-reduced-motion: reduce) {
-    .live-text-revised {
+    .live-char {
       animation: none;
+      transition: none;
     }
   }
 

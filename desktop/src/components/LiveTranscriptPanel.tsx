@@ -16,26 +16,51 @@ interface LiveTranscriptPanelProps {
   onOpenSettings: () => void;
 }
 
-/** Confirmed live text; the part the model just rewrote fades in from the tentative style. */
-function ConfirmedText({
-  text,
-  revisedFrom,
-  revision,
-}: {
-  text: string;
-  revisedFrom: number | null;
-  revision: number;
-}) {
-  const chars = Array.from(text);
-  if (revisedFrom === null || revisedFrom >= chars.length) {
-    return <span className="live-text-confirmed">{text}</span>;
-  }
+/** Per-character fade stagger, so a batch of new text flows in instead of appearing at once. */
+const CHAR_STAGGER_MS = 18;
+const MAX_STAGGER_STEPS = 20;
+
+function FlowChar({ ch, confirmed, delayMs }: { ch: string; confirmed: boolean; delayMs: number }) {
+  // Fixed at mount: changing animation-delay later would restart a finished fade.
+  const [delay] = useState(delayMs);
   return (
-    <span className="live-text-confirmed">
-      {chars.slice(0, revisedFrom).join("")}
-      <span key={revision} className="live-text-revised">
-        {chars.slice(revisedFrom).join("")}
-      </span>
+    <span
+      className={`live-char ${confirmed ? "is-confirmed" : "is-tentative"}`}
+      style={{ animationDelay: `${delay}ms` }}
+    >
+      {ch}
+    </span>
+  );
+}
+
+/**
+ * Live text rendered per character: new or rewritten characters fade in one after another,
+ * and tentative characters ease to the confirmed color when they are promoted.
+ */
+function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: number }) {
+  const chars = Array.from(text);
+  const previous = React.useRef<string[]>([]);
+  let unchanged = 0;
+  while (
+    unchanged < chars.length &&
+    unchanged < previous.current.length &&
+    chars[unchanged] === previous.current[unchanged]
+  ) {
+    unchanged += 1;
+  }
+  React.useEffect(() => {
+    previous.current = chars;
+  });
+  return (
+    <span>
+      {chars.map((ch, i) => (
+        <FlowChar
+          key={`${i}:${ch}`}
+          ch={ch}
+          confirmed={i < confirmedChars}
+          delayMs={Math.min(Math.max(i - unchanged, 0), MAX_STAGGER_STEPS) * CHAR_STAGGER_MS}
+        />
+      ))}
     </span>
   );
 }
@@ -53,6 +78,16 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
   const segments = snapshot?.segments ?? [];
   const active = snapshot?.active ?? null;
   const hasAnyText = segments.length > 0 || active !== null;
+  // Keys by start time (not list index), so trimming old lines keeps DOM nodes, and the active
+  // line keeps its node when it is committed with the same start time.
+  const lineKey = (startMs: number, seen: Map<number, number>) => {
+    const n = seen.get(startMs) ?? 0;
+    seen.set(startMs, n + 1);
+    return `${startMs}-${n}`;
+  };
+  const seenStarts = new Map<number, number>();
+  const lineKeys = segments.map((segment) => lineKey(segment.start_ms, seenStarts));
+  const activeKey = active ? lineKey(active.start_ms, seenStarts) : "";
   const showTranscript = hasAnyText || snapshot?.status === "listening";
   const lines = React.useRef<HTMLOListElement>(null);
   React.useLayoutEffect(() => {
@@ -121,29 +156,29 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
           <div className="live-transcript-viewport" onScroll={({ currentTarget }) =>
             currentTarget.classList.toggle("has-scrolled", currentTarget.scrollTop > 0)}>
             <ol ref={lines} className="stack-xs live-transcript-lines">
-              {segments.map((segment, index) => (
-                <li className="live-transcript-line" key={`${segment.start_ms}-${index}`}>
-                  <span className="muted mono tabular-nums">{formatMsShort(segment.start_ms)}</span>
-                  <span>{segment.text}</span>
-                </li>
-              ))}
-              {active && (
-                <li className="live-transcript-line" key={`active-${active.start_ms}`}>
-                  <span className="muted mono tabular-nums">{formatMsShort(active.start_ms)}</span>
-                  <span>
-                    {active.confirmed && (
-                      <ConfirmedText
-                        text={active.confirmed}
-                        revisedFrom={active.revised_from ?? null}
-                        revision={active.revision ?? 0}
-                      />
+              {[
+                ...segments.map((segment, index) => (
+                  <li className="live-transcript-line" key={lineKeys[index]}>
+                    <span className="muted mono tabular-nums">{formatMsShort(segment.start_ms)}</span>
+                    {/* The newest line keeps its per-character spans so finishing it doesn't snap. */}
+                    {index === segments.length - 1 ? (
+                      <FlowingText text={segment.text} confirmedChars={Infinity} />
+                    ) : (
+                      <span>{segment.text}</span>
                     )}
-                    {active.tentative && (
-                      <span className="live-text-tentative">{active.tentative}</span>
-                    )}
-                  </span>
-                </li>
-              )}
+                  </li>
+                )),
+                // Same array as the committed lines, so the active line keeps its node on commit.
+                active && (
+                  <li className="live-transcript-line" key={activeKey}>
+                    <span className="muted mono tabular-nums">{formatMsShort(active.start_ms)}</span>
+                    <FlowingText
+                      text={active.confirmed + active.tentative}
+                      confirmedChars={Array.from(active.confirmed).length}
+                    />
+                  </li>
+                ),
+              ]}
             </ol>
           </div>
         </div>

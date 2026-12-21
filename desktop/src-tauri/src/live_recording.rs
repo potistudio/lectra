@@ -56,10 +56,6 @@ struct LiveActiveSegment {
     start_ms: i64,
     confirmed: String,
     tentative: String,
-    /// Character index in `confirmed` where the latest agreed rewrite begins (UI fades it in).
-    revised_from: Option<usize>,
-    /// Bumped on every rewrite of confirmed text so the UI can replay the fade.
-    revision: u32,
 }
 
 #[derive(Default)]
@@ -76,8 +72,6 @@ pub(crate) struct LiveTranscript {
     last_hypothesis: String,
     /// Moonshine line currently shown as the active (in-progress) segment.
     active_line: Option<u64>,
-    revised_from: Option<usize>,
-    revision: u32,
     skipped_audio: bool,
 }
 
@@ -141,8 +135,6 @@ impl LiveTranscript {
             start_ms: self.active_start_ms.unwrap_or(0),
             confirmed: self.confirmed_prefix.clone(),
             tentative: self.tentative_suffix.clone(),
-            revised_from: self.revised_from,
-            revision: self.revision,
         })
     }
 
@@ -179,15 +171,7 @@ impl LiveTranscript {
                 && !self.last_hypothesis.starts_with(&self.confirmed_prefix)
                 && !trimmed.starts_with(&self.confirmed_prefix)
             {
-                let kept = self
-                    .confirmed_prefix
-                    .chars()
-                    .zip(agreed.chars())
-                    .take_while(|(a, b)| a == b)
-                    .count();
                 self.confirmed_prefix = agreed.to_owned();
-                self.revised_from = Some(kept);
-                self.revision = self.revision.wrapping_add(1);
             }
         }
         if let Some(rest) = trimmed.strip_prefix(&self.confirmed_prefix) {
@@ -203,7 +187,6 @@ impl LiveTranscript {
     fn clear_active(&mut self) {
         self.active_start_ms = None;
         self.active_line = None;
-        self.revised_from = None;
         self.confirmed_prefix.clear();
         self.tentative_suffix.clear();
         self.last_hypothesis.clear();
@@ -760,23 +743,13 @@ mod tests {
 
         // One contradicting hypothesis: confirmed text stays put (no flicker).
         live.apply_preview(0, "ここよりどこへ行く");
-        let a = live.active_segment().unwrap();
-        assert_eq!(a.confirmed, "タコよりどこ");
-        assert_eq!((a.revised_from, a.revision), (None, 0));
+        assert_eq!(live.active_segment().unwrap().confirmed, "タコよりどこ");
 
         // A second hypothesis agreeing on the rewrite replaces the confirmed text.
         live.apply_preview(0, "ここよりどこへ行くのが");
         let a = live.active_segment().unwrap();
         assert_eq!(a.confirmed, "ここよりどこへ行く");
         assert_eq!(a.tentative, "のが");
-        assert_eq!((a.revised_from, a.revision), (Some(0), 1));
-
-        // Normal growth keeps the last rewrite marker; a new utterance clears it.
-        live.apply_preview(0, "ここよりどこへ行くのがいい");
-        assert_eq!(live.active_segment().unwrap().revised_from, Some(0));
-        live.apply_commit(0, vec![]);
-        live.apply_preview(5_000, "次");
-        assert_eq!(live.active_segment().unwrap().revised_from, None);
     }
 
     #[test]
