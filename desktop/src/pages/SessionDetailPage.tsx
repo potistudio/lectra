@@ -17,7 +17,8 @@ import {
 } from "@serendie/ui";
 import type { GenerationProgress, RevisionInfo, SessionAudio } from "../api/client";
 import { GenerationProgressCard } from "../components/GenerationProgressCard";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { HighlightText } from "../components/HighlightText";
 import {
   ConfirmDialog,
@@ -446,7 +447,8 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   onDeleteSummary,
   onNotify,
 }) => {
-  const t = getMessages(locale);
+  const t = useMessages();
+  const { t: translate } = useTranslation();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeSegRef = useRef<HTMLElement | null>(null);
   const [tab, setTab] = useState<"transcript" | "summary">("transcript");
@@ -565,10 +567,10 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           r.parent_revision_id === null || r.origin === "asr"
             ? t.detail.revOriginOriginal
             : r.origin === "manual"
-              ? t.detail.revOriginManual.replace("{num}", num)
+              ? translate("detail.revOriginManual", { num })
               : r.origin === "clean"
-                ? t.detail.revOriginClean.replace("{num}", num)
-                : t.detail.revOriginServer.replace("{num}", num);
+                ? translate("detail.revOriginClean", { num })
+                : translate("detail.revOriginServer", { num });
         const parsed = new Date(r.created_at);
         const localTime = Number.isNaN(parsed.getTime()) ? "" : revTimeFormatter.format(parsed);
         return {
@@ -576,7 +578,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
           label: localTime ? `${originLabel} (${localTime})` : originLabel,
         };
       }),
-    [revisionInfos, revTimeFormatter, t.detail]
+    [revisionInfos, revTimeFormatter, t.detail, translate]
   );
 
   const totalMs = audioDurationMs || Math.max(session?.duration_ms ?? 0, 1);
@@ -1106,7 +1108,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                   {transcriptQuery && (
                     <div className="row transcript-search-meta">
                       <StatusBadge tone="notice" size="small" tabular>
-                        {t.detail.matchCount.replace("{count}", String(filteredSegments.length))}
+                        {translate("detail.matchCount", { count: filteredSegments.length })}
                       </StatusBadge>
                       <IconButton
                         shape="rectangle"
@@ -1337,7 +1339,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                           size="xs"
                         />
                         <span className="tabular-nums">
-                          {t.detail.evidenceToggle.replace("{count}", String(sum.citations.length))}
+                          {translate("detail.evidenceToggle", { count: sum.citations.length })}
                         </span>
                       </button>
                       {expandedEvidence === sum.summary_id && (
@@ -1372,10 +1374,9 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
         title={t.detail.deleteSummaryTitle}
         description={
           pendingSummaryDelete
-            ? t.detail.deleteSummaryConfirm.replace(
-                "{title}",
-                resolveTemplateLabel(pendingSummaryDelete.template_id)
-              )
+            ? translate("detail.deleteSummaryConfirm", {
+                title: resolveTemplateLabel(pendingSummaryDelete.template_id),
+              })
             : ""
         }
         confirmLabel={t.detail.deleteSummaryAction}

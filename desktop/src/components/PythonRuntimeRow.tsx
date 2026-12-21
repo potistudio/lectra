@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, ProgressIndicator } from "@serendie/ui";
 import { desktopApi } from "../api/client";
-import { getMessages, Locale } from "../i18n";
+import { useMessages, Locale } from "../i18n";
 import { SymIcon } from "./SerendieControls";
 
 export function usePythonRuntime(enabled = true) {
@@ -39,7 +39,7 @@ export function PythonRuntimeRow({ locale, runtime, repair = false, statusOnly =
   repair?: boolean;
   statusOnly?: boolean;
 }) {
-  const t = getMessages(locale).models.python;
+  const t = useMessages().models.python;
   const { ready, stage, error, install } = runtime;
   return (
     <div className="stack-xs">

@@ -2,7 +2,8 @@ import React, { useMemo } from "react";
 import { Banner, Button, ProgressIndicator, Switch } from "@serendie/ui";
 import { isTauriRuntime } from "../api/client";
 import { AppUpdaterController, UpdateCheckIntervalHours } from "../hooks/useAppUpdater";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { SerendieSelect, StatusBadge, SymIcon } from "./SerendieControls";
 import { SummaryMarkdown } from "./SummaryMarkdown";
 
@@ -23,7 +24,8 @@ function formatCheckedTime(iso: string, locale: Locale): string {
 }
 
 export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale, updater }) => {
-  const t = getMessages(locale).updater;
+  const t = useMessages().updater;
+  const { t: translate } = useTranslation();
   const { currentVersion, state, prefs } = updater;
 
   const intervalItems = useMemo(
@@ -78,7 +80,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale, updater })
             label={t.autoCheck}
             helperText={
               prefs.lastCheckedAt
-                ? t.lastChecked.replace("{time}", formatCheckedTime(prefs.lastCheckedAt, locale))
+                ? translate("updater.lastChecked", { time: formatCheckedTime(prefs.lastCheckedAt, locale) })
                 : undefined
             }
             checked={prefs.autoCheck}
@@ -118,7 +120,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale, updater })
               v{state.version}
             </StatusBadge>
             <span className="section-label">
-              {t.availableTitle.replace("{version}", state.version)}
+              {translate("updater.availableTitle", { version: state.version })}
             </span>
           </div>
           {state.body.trim() && (
@@ -144,7 +146,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale, updater })
         <div className="stack-xs">
           <div className="row-between">
             <span className="muted">
-              {t.downloading.replace("{version}", state.version)}
+              {translate("updater.downloading", { version: state.version })}
             </span>
             {pct !== undefined && <span className="muted mono tabular-nums">{pct}%</span>}
           </div>

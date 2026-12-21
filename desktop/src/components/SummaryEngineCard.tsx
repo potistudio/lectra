@@ -13,7 +13,8 @@ import {
   defaultLlmFor,
   desktopApi,
 } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { useLlmRuntime } from "../hooks/useLlmRuntime";
 import { QuantizationSelector, formatDownloadBytes } from "./QuantizationSelector";
 import { SerendieSelect, StatusBadge, SymIcon, SymbolName } from "./SerendieControls";
@@ -67,7 +68,8 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   selectedLlmQuantization,
   onChangeLlmQuantization,
 }) => {
-  const t = getMessages(locale).summaryEngine;
+  const t = useMessages().summaryEngine;
+  const { t: translate } = useTranslation();
   const engine = settings.summaryEngine;
   const provider = (CLOUD_PROVIDERS as string[]).includes(settings.cloudProvider)
     ? (settings.cloudProvider as CloudProvider)
@@ -138,7 +140,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     setTestResult(null);
     setError(null);
     try {
-      await desktopApi.setCloudApiKey(provider, keyDraft);
+      await desktopApi.setCloudApiKey(provider, keyDraft, locale);
       setKeyDraft("");
       await loadKeys();
     } catch (e) {
@@ -153,7 +155,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     setTestResult(null);
     setError(null);
     try {
-      await desktopApi.deleteCloudApiKey(provider);
+      await desktopApi.deleteCloudApiKey(provider, locale);
       await loadKeys();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -230,7 +232,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     m.state === "installed"
       ? t.modelReady
       : m.state === "downloading" || m.state === "verifying"
-        ? t.modelDownloading.replace("{pct}", String(Math.round(m.progress * 100)))
+        ? translate("summaryEngine.modelDownloading", { pct: Math.round(m.progress * 100) })
         : t.modelMissing;
 
   return (
@@ -462,8 +464,8 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
               <div className="row">
                 <StatusBadge tone={testResult.ok ? "positive" : "negative"} size="small" tabular>
                   {testResult.ok
-                    ? t.testSuccess.replace("{ms}", String(testResult.latency_ms))
-                    : t.testFailed.replace("{message}", testResult.message)}
+                    ? translate("summaryEngine.testSuccess", { ms: testResult.latency_ms })
+                    : translate("summaryEngine.testFailed", { message: testResult.message })}
                 </StatusBadge>
               </div>
             )}
@@ -474,7 +476,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
       {error && (
         <Banner
           type="error"
-          title={locale === "ja" ? "エラー" : "Error"}
+          title={translate("common.error")}
           description={error}
         />
       )}
@@ -487,18 +489,20 @@ export function BuiltinRuntimeRow({ locale, runtime, statusOnly = false }: {
   runtime: ReturnType<typeof useLlmRuntime>;
   statusOnly?: boolean;
 }) {
-  const t = getMessages(locale).summaryEngine;
+  const msgs = useMessages();
+  const t = msgs.summaryEngine;
+  const { t: translate } = useTranslation();
   return (
     <div className="stack-xs">
       <div className="row-between">
         <div className="stack-xs">
           <span className="section-label">{t.runtimeTitle}</span>
-          {runtime.installed && <span className="muted">{getMessages(locale).models.python.ready}</span>}
+          {runtime.installed && <span className="muted">{msgs.models.python.ready}</span>}
           {!runtime.installed && !runtime.active && runtime.status?.supported && (
             <span className="muted tabular-nums">
               {statusOnly
-                ? `${getMessages(locale).models.python.missingStatus}（${formatDownloadBytes(runtime.status.total_bytes)}）`
-                : t.runtimeHint.replace("{size}", formatDownloadBytes(runtime.status.total_bytes))}
+                ? `${msgs.models.python.missingStatus}（${formatDownloadBytes(runtime.status.total_bytes)}）`
+                : translate("summaryEngine.runtimeHint", { size: formatDownloadBytes(runtime.status.total_bytes) })}
             </span>
           )}
         </div>
@@ -526,15 +530,16 @@ export const LlmRuntimeProgress: React.FC<{
   locale: Locale;
   runtime: ReturnType<typeof useLlmRuntime>;
 }> = ({ locale, runtime }) => {
-  const t = getMessages(locale).summaryEngine;
+  const t = useMessages().summaryEngine;
+  const { t: translate } = useTranslation();
   const st = runtime.status;
   const err = runtime.error ?? (st?.state === "failed" ? st.error : null);
   if (err) {
     return (
       <Banner
         type="error"
-        title={locale === "ja" ? "セットアップ失敗" : "Setup Failed"}
-        description={t.runtimeFailed.replace("{error}", err)}
+        title={translate("summaryEngine.setupFailed")}
+        description={translate("summaryEngine.runtimeFailed", { error: err })}
       />
     );
   }
@@ -546,9 +551,10 @@ export const LlmRuntimeProgress: React.FC<{
       <div className="stack-xs">
         <div className="row-between">
           <span className="muted mono tabular-nums">
-            {t.runtimeDownloading
-              .replace("{done}", formatDownloadBytes(st.downloaded_bytes))
-              .replace("{total}", formatDownloadBytes(st.total_bytes))}
+            {translate("summaryEngine.runtimeDownloading", {
+              done: formatDownloadBytes(st.downloaded_bytes),
+              total: formatDownloadBytes(st.total_bytes),
+            })}
           </span>
           <Button type="button" styleType="outlined" size="small" onClick={() => void runtime.cancel()}>
             {t.cancel}
@@ -560,6 +566,6 @@ export const LlmRuntimeProgress: React.FC<{
   }
   if (st.state === "installed") return null;
   return (
-    <div className="muted tabular-nums">{t.runtimeHint.replace("{size}", formatDownloadBytes(st.total_bytes))}</div>
+    <div className="muted tabular-nums">{translate("summaryEngine.runtimeHint", { size: formatDownloadBytes(st.total_bytes) })}</div>
   );
 };

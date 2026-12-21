@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { formatMsShort } from "@lectra/schema";
 import { Button, ProgressIndicator, TextField } from "@serendie/ui";
 import { LiveTranscriptSnapshot, ModelItem, desktopApi, isTauriRuntime } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
 import { SymIcon } from "./SerendieControls";
 
 interface LiveTranscriptPanelProps {
@@ -229,7 +229,7 @@ function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: n
 export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
   locale, snapshot, error, paused, model, startingDownload, onDownload, onOpenSettings,
 }) => {
-  const t = getMessages(locale);
+  const t = useMessages();
   const live = t.liveRecording;
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState("");

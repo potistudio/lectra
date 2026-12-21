@@ -2,7 +2,8 @@ import React, { useMemo, useState } from "react";
 import { Course, RecordingState, SessionMetadata, formatMsShort } from "@lectra/schema";
 import { Button, Divider, IconButton, ModalDialog, TextField } from "@serendie/ui";
 import { DeletedSessionItem } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { HighlightText } from "../components/HighlightText";
 import {
   ConfirmDialog,
@@ -53,7 +54,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   onRestoreSession,
   onEmptyTrash,
 }) => {
-  const t = getMessages(locale);
+  const t = useMessages();
+  const { t: translate } = useTranslation();
   const date = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }), [locale]);
   const time = useMemo(
     () =>
@@ -264,7 +266,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               <SymIcon name="trash" size="xs" />
               <span>
                 {deletedSessions.length > 0
-                  ? t.library.trashCount.replace("{count}", String(deletedSessions.length))
+                  ? translate("library.trashCount", { count: deletedSessions.length })
                   : t.library.trashTab}
               </span>
             </button>
@@ -285,9 +287,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             ) : (
               <>
                 <span className="muted mono tabular-nums">
-                  {t.library.countSummary
-                    .replace("{shown}", String(filtered.length))
-                    .replace("{total}", String(sessions.length))}
+                  {translate("library.countSummary", {
+                    shown: filtered.length,
+                    total: sessions.length,
+                  })}
                 </span>
                 {hasActiveFilters && (
                   <Button styleType="ghost" size="small" onClick={resetFilters}>
@@ -434,10 +437,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     <HighlightText text={item.title} query={query} />
                   </strong>
                   <span className="muted mono tabular-nums">
-                    {t.library.deletedAtLabel.replace(
-                      "{date}",
-                      `${date.format(delDate)} ${time.format(delDate)}`
-                    )}
+                    {translate("library.deletedAtLabel", {
+                      date: `${date.format(delDate)} ${time.format(delDate)}`,
+                    })}
                   </span>
                 </div>
                 <div className="row">
@@ -708,7 +710,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       >
         <div className="stack-sm">
           <p className="text-body">
-            {pendingDelete ? t.library.deleteConfirm.replace("{title}", pendingDelete.title) : ""}
+            {pendingDelete ? translate("library.deleteConfirm", { title: pendingDelete.title }) : ""}
           </p>
           <div className="row">
             <Button
@@ -735,7 +737,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         title={t.library.deletePermanentTitle}
         description={
           pendingHardDelete
-            ? t.library.deletePermanentConfirm.replace("{title}", pendingHardDelete.title)
+            ? translate("library.deletePermanentConfirm", { title: pendingHardDelete.title })
             : ""
         }
         confirmLabel={t.library.deletePermanent}
@@ -753,10 +755,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       <ConfirmDialog
         isOpen={confirmEmptyTrash}
         title={t.library.emptyTrashTitle}
-        description={t.library.emptyTrashConfirm.replace(
-          "{count}",
-          String(deletedSessions.length)
-        )}
+        description={translate("library.emptyTrashConfirm", {
+          count: deletedSessions.length,
+        })}
         confirmLabel={t.library.emptyTrashBtn}
         cancelLabel={t.library.cancelRename}
         danger
@@ -770,7 +771,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         title={t.library.deleteCourse}
         description={
           pendingDeleteCourse
-            ? t.library.deleteCourseConfirm.replace("{name}", pendingDeleteCourse.name)
+            ? translate("library.deleteCourseConfirm", { name: pendingDeleteCourse.name })
             : ""
         }
         confirmLabel={t.library.deleteCourse}

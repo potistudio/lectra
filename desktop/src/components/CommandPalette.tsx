@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Course, SearchHit, SessionMetadata, formatMsShort } from "@lectra/schema";
 import { IconButton, TextField } from "@serendie/ui";
 import { desktopApi } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
 import { HighlightText } from "./HighlightText";
 import { StatusBadge, SymIcon, SymbolName } from "./SerendieControls";
 
@@ -56,7 +56,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onNavigate,
   onOpenSession,
 }) => {
-  const t = getMessages(locale);
+  const t = useMessages();
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);

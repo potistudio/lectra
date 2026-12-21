@@ -17,7 +17,8 @@ import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { AppUpdateCard } from "../components/AppUpdateCard";
 import { AppUpdaterController } from "../hooks/useAppUpdater";
 import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
 import { useLlmRuntime } from "../hooks/useLlmRuntime";
 import { BuiltinRuntimeRow, SummaryEngineCard } from "../components/SummaryEngineCard";
@@ -124,8 +125,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     if (requestedTab) setTab(requestedTab.tab);
   }, [requestedTab]);
   const [customRetentionMode, setCustomRetentionMode] = useState(false);
-  const t = getMessages(locale);
-  const isJa = locale === "ja";
+  const t = useMessages();
+  const { t: translate } = useTranslation();
   const worker = usePythonRuntime(tab === "models");
   const runtime = useLlmRuntime(tab === "models");
 
@@ -137,13 +138,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const retentionOptions = useMemo(
     () => [
       { value: "0", label: t.settings.retentionUnlimited },
-      { value: "30", label: t.settings.retentionDaysOption.replace("{days}", "30") },
-      { value: "90", label: t.settings.retentionDaysOption.replace("{days}", "90") },
-      { value: "180", label: t.settings.retentionDaysOption.replace("{days}", "180") },
-      { value: "365", label: t.settings.retentionDaysOption.replace("{days}", "365") },
+      { value: "30", label: translate("settings.retentionDaysOption", { days: "30" }) },
+      { value: "90", label: translate("settings.retentionDaysOption", { days: "90" }) },
+      { value: "180", label: translate("settings.retentionDaysOption", { days: "180" }) },
+      { value: "365", label: translate("settings.retentionDaysOption", { days: "365" }) },
       { value: "custom", label: t.settings.retentionCustom },
     ],
-    [t.settings.retentionUnlimited, t.settings.retentionDaysOption, t.settings.retentionCustom]
+    [t.settings.retentionUnlimited, t.settings.retentionCustom, translate]
   );
 
   const modelPanel = (category: "asr" | "llm") => (
@@ -176,23 +177,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const executionTargetOptions = useMemo(
     () => [
-      { value: "local", label: isJa ? "この PC" : "This PC" },
-      { value: "server_preferred", label: isJa ? "サーバー優先" : "Server preferred" },
-      { value: "server_only", label: isJa ? "サーバーのみ" : "Server only" },
+      { value: "local", label: t.settings.executionTargetLocal },
+      { value: "server_preferred", label: t.settings.executionTargetServerPreferred },
+      { value: "server_only", label: t.settings.executionTargetServerOnly },
     ],
-    [isJa]
+    [t.settings.executionTargetLocal, t.settings.executionTargetServerPreferred, t.settings.executionTargetServerOnly]
   );
 
   const autoJoinLeadOptions = useMemo(
     () => [
       { value: "0", label: t.timetable.autoJoinLeadAtStart },
-      { value: "1", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "1") },
-      { value: "3", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "3") },
-      { value: "5", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "5") },
-      { value: "10", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "10") },
-      { value: "15", label: t.timetable.autoJoinLeadMinutesBefore.replace("{min}", "15") },
+      { value: "1", label: translate("timetable.autoJoinLeadMinutesBefore", { min: "1" }) },
+      { value: "3", label: translate("timetable.autoJoinLeadMinutesBefore", { min: "3" }) },
+      { value: "5", label: translate("timetable.autoJoinLeadMinutesBefore", { min: "5" }) },
+      { value: "10", label: translate("timetable.autoJoinLeadMinutesBefore", { min: "10" }) },
+      { value: "15", label: translate("timetable.autoJoinLeadMinutesBefore", { min: "15" }) },
     ],
-    [t.timetable.autoJoinLeadAtStart, t.timetable.autoJoinLeadMinutesBefore]
+    [t.timetable.autoJoinLeadAtStart, translate]
   );
 
   const [retentionRunning, setRetentionRunning] = useState(false);
@@ -233,9 +234,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       const report = await desktopApi.runAudioRetentionCleanup();
       if (report.sessions_cleaned > 0) {
         setRetentionResult(
-          t.settings.retentionCleaned
-            .replace("{sessions}", String(report.sessions_cleaned))
-            .replace("{size}", formatDownloadBytes(report.bytes_freed))
+          translate("settings.retentionCleaned", {
+            sessions: report.sessions_cleaned,
+            size: formatDownloadBytes(report.bytes_freed),
+          })
         );
       } else {
         setRetentionResult(t.settings.retentionNoExpired);
@@ -263,9 +265,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           }
         }}
       >
-        <TabItem title={isJa ? "一般・録音" : "General & Recording"} value="general" />
-        <TabItem title={isJa ? "AI・モデル" : "AI & Models"} value="models" />
-        <TabItem title={isJa ? "ストレージ" : "Storage"} value="storage" />
+        <TabItem title={t.settings.tabGeneral} value="general" />
+        <TabItem title={t.settings.tabAiModels} value="models" />
+        <TabItem title={t.settings.tabStorage} value="storage" />
         <TabItem title={t.settings.about} value="about" />
       </Tabs>
 
@@ -334,7 +336,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div className="switch-row">
                 <Switch
                   label={
-                    isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"
+                    t.settings.zoomAutoFillTitle
                   }
                   checked={settings.zoomAutoFillTitle}
                   onCheckedChange={(details) =>
@@ -433,30 +435,33 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div className="card-subtle stack-xs">
                 <div className="row-between">
                   <strong>
-                    {t.timetable.summaryLine
-                      .replace("{name}", timetableSummary.timetable_name ?? "")
-                      .replace("{count}", String(timetableSummary.course_count))}
+                    {translate("timetable.summaryLine", {
+                      name: timetableSummary.timetable_name ?? "",
+                      count: timetableSummary.course_count,
+                    })}
                   </strong>
                   {timetableSummary.active_term && (
                     <StatusBadge tone="primary" size="small">
-                      {t.timetable.activeTerm.replace("{term}", timetableSummary.active_term)}
+                      {translate("timetable.activeTerm", { term: timetableSummary.active_term })}
                     </StatusBadge>
                   )}
                 </div>
                 {timetableSummary.current_match && (
                   <div className="muted tabular-nums">
-                    {t.timetable.currentClass
-                      .replace("{title}", timetableSummary.current_match.suggested_title)
-                      .replace("{start}", timetableSummary.current_match.start_time)
-                      .replace("{end}", timetableSummary.current_match.end_time)}
+                    {translate("timetable.currentClass", {
+                      title: timetableSummary.current_match.suggested_title,
+                      start: timetableSummary.current_match.start_time,
+                      end: timetableSummary.current_match.end_time,
+                    })}
                   </div>
                 )}
                 {timetableSummary.next_match && (
                   <div className="muted tabular-nums">
-                    {t.timetable.nextClass
-                      .replace("{title}", timetableSummary.next_match.suggested_title)
-                      .replace("{start}", timetableSummary.next_match.start_time)
-                      .replace("{end}", timetableSummary.next_match.end_time)}
+                    {translate("timetable.nextClass", {
+                      title: timetableSummary.next_match.suggested_title,
+                      start: timetableSummary.next_match.start_time,
+                      end: timetableSummary.next_match.end_time,
+                    })}
                   </div>
                 )}
               </div>
@@ -687,7 +692,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         leftIcon={<SymIcon name="external-link" size="xs" />}
                         onClick={() => onOpenPrivacySettings("accessibility")}
                       >
-                        {isJa ? "アクセシビリティ設定を開く" : "Accessibility Settings"}
+                        {t.settings.openAccessibilitySettings}
                       </Button>
                     </div>
                     <Divider color="light" />
@@ -793,7 +798,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <section className="card stack">
               <h2 className="card-title">
                 <SymIcon name="shield" size="sm" className="sd-icon-primary" />
-                {isJa ? "macOS の権限" : "macOS Permissions"}
+                {t.settings.macosPermissionsHeading}
               </h2>
               <div className="row">
                 {!micPermissionOk && (
@@ -803,7 +808,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     leftIcon={<SymIcon name="mic" size="xs" />}
                     onClick={onRequestMicPermission}
                   >
-                    {isJa ? "マイクを許可" : "Allow Microphone"}
+                    {t.settings.allowMicrophone}
                   </Button>
                 )}
                 <Button
@@ -812,7 +817,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   leftIcon={<SymIcon name="volume-high" size="xs" />}
                   onClick={onRequestAudioCapturePermission}
                 >
-                  {isJa ? "システム音声を許可" : "Allow System Audio"}
+                  {t.settings.allowSystemAudio}
                 </Button>
                 {!screenRecordingPermissionOk && (
                   <Button
@@ -821,7 +826,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     leftIcon={<SymIcon name="video" size="xs" />}
                     onClick={onRequestScreenRecordingPermission}
                   >
-                    {isJa ? "画面収録を許可" : "Allow Screen Recording"}
+                    {t.settings.allowScreenRecording}
                   </Button>
                 )}
                 {!accessibilityPermissionOk && (
@@ -831,7 +836,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     leftIcon={<SymIcon name="shield" size="xs" />}
                     onClick={onRequestAccessibilityPermission}
                   >
-                    {isJa ? "アクセシビリティを許可" : "Allow Accessibility"}
+                    {t.settings.allowAccessibility}
                   </Button>
                 )}
               </div>
@@ -842,7 +847,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   leftIcon={<SymIcon name="external-link" size="xs" />}
                   onClick={() => onOpenPrivacySettings("microphone")}
                 >
-                  {isJa ? "マイク設定" : "Microphone Settings"}
+                  {t.settings.micSettings}
                 </Button>
                 <Button
                   styleType="outlined"
@@ -850,7 +855,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   leftIcon={<SymIcon name="external-link" size="xs" />}
                   onClick={() => onOpenPrivacySettings("audio_capture")}
                 >
-                  {isJa ? "システム音声の設定" : "System Audio Settings"}
+                  {t.common.systemAudioSettings}
                 </Button>
                 <Button
                   styleType="outlined"
@@ -858,7 +863,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   leftIcon={<SymIcon name="external-link" size="xs" />}
                   onClick={() => onOpenPrivacySettings("screen_recording")}
                 >
-                  {isJa ? "画面収録の設定" : "Screen Recording Settings"}
+                  {t.common.screenRecordingSettings}
                 </Button>
                 <Button
                   styleType="outlined"
@@ -866,7 +871,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   leftIcon={<SymIcon name="external-link" size="xs" />}
                   onClick={() => onOpenPrivacySettings("accessibility")}
                 >
-                  {isJa ? "アクセシビリティ設定" : "Accessibility Settings"}
+                  {t.settings.accessibilitySettings}
                 </Button>
               </div>
             </section>
@@ -987,7 +992,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             )}
             {modelPanel("llm")}
           </section>
-
 
         </div>
       )}

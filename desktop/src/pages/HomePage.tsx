@@ -16,7 +16,8 @@ import {
 } from "@serendie/ui";
 import { RecordingAudioSource, TimetableMatch, ZoomWindowStatus, isTauriRuntime } from "../api/client";
 import { AppUpdaterController } from "../hooks/useAppUpdater";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { HighlightText } from "../components/HighlightText";
 import {
   DangerButton,
@@ -95,8 +96,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   updater,
   onOpenUpdateSettings,
 }) => {
-  const t = getMessages(locale);
-  const isJa = locale === "ja";
+  const t = useMessages();
+  const { t: translate } = useTranslation();
   const [title, setTitle] = useState("");
   const [courseId, setCourseId] = useState<string>("");
   const zoomCaptureSupported = zoomStatus?.audio_capture_supported ?? false;
@@ -256,7 +257,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                     v{updater.state.version}
                   </StatusBadge>
                   <span className="section-label">
-                    {t.updater.availableTitle.replace("{version}", updater.state.version)}
+                    {translate("updater.availableTitle", { version: updater.state.version })}
                   </span>
                 </div>
               </div>
@@ -288,7 +289,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           <div className="row-between">
             <span className="muted">
               {updater.state.kind === "downloading"
-                ? t.updater.downloading.replace("{version}", updater.state.version)
+                ? translate("updater.downloading", { version: updater.state.version })
                 : t.updater.restarting}
             </span>
             {updateDownloadPct !== undefined && (
@@ -314,14 +315,12 @@ export const HomePage: React.FC<HomePageProps> = ({
             <SymIcon name="video" size="md" className="sd-icon-primary" />
             <div>
               <div className="section-label">
-                {isJa ? "Zoom 会議を検出:" : "Zoom Meeting Detected:"}{" "}
+                {t.home.zoomDetected}{" "}
                 <span>{zoomStatus.suggested_title ?? zoomStatus.raw_window_title}</span>
               </div>
               {zoomStatus.matched_course_name && (
                 <div className="muted">
-                  {isJa
-                    ? `科目：${zoomStatus.matched_course_name}`
-                    : `Course: ${zoomStatus.matched_course_name}`}
+                  {translate("home.zoomCourse", { course: zoomStatus.matched_course_name ?? "" })}
                 </div>
               )}
             </div>
@@ -335,7 +334,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 if (zoomStatus.matched_course_id) setCourseId(zoomStatus.matched_course_id);
               }}
             >
-              {isJa ? "タイトルに反映" : "Use Title"}
+              {t.home.useTitle}
             </Button>
             <Button
               styleType="filled"
@@ -438,19 +437,13 @@ export const HomePage: React.FC<HomePageProps> = ({
               size="small"
               leftIcon={<SymIcon name="refresh" size="xs" />}
               onClick={onRefreshZoom}
-              title={isJa ? "Zoom 会議ウィンドウを再確認" : "Check active Zoom window"}
+              title={t.home.zoomCheckWindow}
             >
               {zoomStatus?.in_meeting
-                ? isJa
-                  ? "Zoom 会議中"
-                  : "Zoom In Meeting"
+                ? t.home.zoomInMeeting
                 : zoomStatus?.zoom_running
-                  ? isJa
-                    ? "Zoom 待機中"
-                    : "Zoom Idle"
-                  : isJa
-                    ? "Zoom 確認"
-                    : "Check Zoom"}
+                  ? t.home.zoomIdle
+                  : t.home.zoomCheck}
             </Button>
             <StatusBadge
               tone={isRecording ? "negative" : isPaused ? "notice" : "neutral"}
@@ -577,7 +570,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           {isActive && (
             <div className="recorder-meter-box panel-transition">
               <div className="stack-xs recorder-elapsed-col">
-                <div className="muted">{isJa ? "録音時間" : "Elapsed"}</div>
+                <div className="muted">{t.home.elapsed}</div>
                 <RecordingElapsedClock
                   recordingState={recordingState}
                   elapsedBaseMs={elapsedBaseMs}
@@ -609,7 +602,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           {searchQuery.trim() !== "" && (
             <>
               <StatusBadge tone="notice" size="small" tabular>
-                {t.home.searchHitsCount.replace("{count}", String(searchHits.length))}
+                {translate("home.searchHitsCount", { count: searchHits.length })}
               </StatusBadge>
               <IconButton
                 shape="rectangle"

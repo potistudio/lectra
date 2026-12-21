@@ -1,7 +1,8 @@
 import React, { useId, useState } from "react";
 import { Banner, Button, Divider, ProgressIndicator, TextField } from "@serendie/ui";
 import { ModelItem, SelfTestResult } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { QuantizationSelector, formatDownloadBytes } from "./QuantizationSelector";
 import { StatusBadge, StatusTone, SymIcon, SymbolName } from "./SerendieControls";
 
@@ -49,7 +50,8 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
   const [expandedQuantChangeId, setExpandedQuantChangeId] = useState<string | null>(null);
   const [sourceUrls, setSourceUrls] = useState<Record<string, string>>({});
   const [expectedHashes, setExpectedHashes] = useState<Record<string, string>>({});
-  const t = getMessages(locale);
+  const t = useMessages();
+  const { t: translate } = useTranslation();
 
   const priority = (m: ModelItem) => {
     const index = selectedIds.indexOf(m.model_id);
@@ -171,7 +173,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
               {!isOutdated && model.error && (
                 <Banner
                   type="error"
-                  title={locale === "ja" ? "エラー" : "Error"}
+                  title={translate("common.error")}
                   description={model.error}
                 />
               )}
@@ -185,7 +187,7 @@ export const ModelDownloaderPanel: React.FC<ModelDownloaderPanelProps> = ({
                     value={pct}
                     max={100}
                     className="sd-progress-full"
-                    aria-label={t.models.progressAriaLabel.replace("{name}", model.display_name)}
+                    aria-label={translate("models.progressAriaLabel", { name: model.display_name })}
                   />
                   <div className="row-between muted mono tabular-nums">
                     <span>
