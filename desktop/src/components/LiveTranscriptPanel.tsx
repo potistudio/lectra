@@ -23,16 +23,17 @@ const MAX_REVEAL_WINDOW_MS = 700;
 const MAX_REVEAL_LAG_MS = 500;
 
 function FlowChar({ ch, confirmed, delayMs }: { ch: string; confirmed: boolean; delayMs: number }) {
-  // Fixed at mount: changing animation-delay later would restart a finished fade.
+  // Not rendered until its turn, so a waiting character never reserves blank space in the line.
+  // The delay is fixed at mount; the fade itself runs when the span is inserted.
+  const [shown, setShown] = useState(delayMs <= 0);
   const [delay] = useState(delayMs);
-  return (
-    <span
-      className={`live-char ${confirmed ? "is-confirmed" : "is-tentative"}`}
-      style={{ animationDelay: `${Math.round(delay)}ms` }}
-    >
-      {ch}
-    </span>
-  );
+  React.useEffect(() => {
+    if (shown) return;
+    const timer = window.setTimeout(() => setShown(true), delay);
+    return () => window.clearTimeout(timer);
+  }, [shown, delay]);
+  if (!shown) return null;
+  return <span className={`live-char ${confirmed ? "is-confirmed" : "is-tentative"}`}>{ch}</span>;
 }
 
 interface RevealState {
