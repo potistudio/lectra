@@ -37,6 +37,9 @@ function FlowChar({ ch, confirmed, delayMs }: { ch: string; confirmed: boolean; 
 
 interface RevealState {
   chars: string[];
+  /** Stable identity per character, so unchanged characters keep their DOM node. */
+  ids: number[];
+  nextId: number;
   /** When the next new character may start fading in (performance.now() clock). */
   revealAt: number;
   changedAt: number;
@@ -44,42 +47,111 @@ interface RevealState {
   windowMs: number;
 }
 
+/** Above this many DP cells the changed middle is treated as fully new (keeps updates cheap). */
+const MAX_ALIGN_CELLS = 40_000;
+
+/**
+ * Carry character identities from the previous text to the next one: common prefix and suffix
+ * keep theirs, and the changed middle is aligned by longest common subsequence, so a word the
+ * model rewrites early in a long line does not re-create (and re-fade) everything after it.
+ */
+function alignIds(prev: RevealState, chars: string[]): { ids: number[]; fresh: boolean[]; nextId: number } {
+  const old = prev.chars;
+  let head = 0;
+  while (head < old.length && head < chars.length && old[head] === chars[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < old.length - head &&
+    tail < chars.length - head &&
+    old[old.length - 1 - tail] === chars[chars.length - 1 - tail]
+  ) {
+    tail += 1;
+  }
+  const a = old.slice(head, old.length - tail);
+  const b = chars.slice(head, chars.length - tail);
+  // matchOf[j] = index in `a` matched to b[j], or -1.
+  const matchOf = new Array<number>(b.length).fill(-1);
+  if (a.length > 0 && b.length > 0 && a.length * b.length <= MAX_ALIGN_CELLS) {
+    const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+    for (let x = a.length - 1; x >= 0; x -= 1) {
+      for (let y = b.length - 1; y >= 0; y -= 1) {
+        lcs[x][y] = a[x] === b[y] ? lcs[x + 1][y + 1] + 1 : Math.max(lcs[x + 1][y], lcs[x][y + 1]);
+      }
+    }
+    let x = 0;
+    let y = 0;
+    while (x < a.length && y < b.length) {
+      if (a[x] === b[y]) {
+        matchOf[y] = x;
+        x += 1;
+        y += 1;
+      } else if (lcs[x + 1][y] >= lcs[x][y + 1]) {
+        x += 1;
+      } else {
+        y += 1;
+      }
+    }
+  }
+  let nextId = prev.nextId;
+  const ids: number[] = [];
+  const fresh: boolean[] = [];
+  chars.forEach((_, i) => {
+    if (i < head) {
+      ids.push(prev.ids[i]);
+      fresh.push(false);
+    } else if (i >= chars.length - tail) {
+      ids.push(prev.ids[old.length - (chars.length - i)]);
+      fresh.push(false);
+    } else if (matchOf[i - head] >= 0) {
+      ids.push(prev.ids[head + matchOf[i - head]]);
+      fresh.push(false);
+    } else {
+      ids.push(nextId);
+      nextId += 1;
+      fresh.push(true);
+    }
+  });
+  return { ids, fresh, nextId };
+}
+
 /**
  * Live text rendered per character. Text arrives in batches every poll; instead of showing a
  * batch at once and then pausing, its new characters are spread evenly over the time until the
- * next batch is expected, in order, so the text flows at a steady pace. Tentative characters
- * ease to the confirmed color when promoted.
+ * next batch is expected, in order, so the text flows at a steady pace. Characters that did not
+ * change keep their node (and stay visible) even when earlier text is rewritten. Tentative
+ * characters ease to the confirmed color when promoted.
  */
 function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: number }) {
   const chars = Array.from(text);
-  const state = React.useRef<RevealState>({ chars: [], revealAt: 0, changedAt: 0, windowMs: 350 });
+  const state = React.useRef<RevealState>({
+    chars: [],
+    ids: [],
+    nextId: 0,
+    revealAt: 0,
+    changedAt: 0,
+    windowMs: 350,
+  });
   const prev = state.current;
-  let unchanged = 0;
-  while (
-    unchanged < chars.length &&
-    unchanged < prev.chars.length &&
-    chars[unchanged] === prev.chars[unchanged]
-  ) {
-    unchanged += 1;
-  }
   // Render stays pure (StrictMode renders twice): compute here, commit in the effect below.
-  const fresh = chars.length - unchanged;
-  const delays: number[] = [];
-  let next: RevealState = { ...prev, chars };
-  if (fresh > 0) {
+  const { ids, fresh, nextId } = alignIds(prev, chars);
+  const freshCount = fresh.filter(Boolean).length;
+  const delays = new Map<number, number>();
+  let next: RevealState = { ...prev, chars, ids, nextId };
+  if (freshCount > 0) {
     const now = performance.now();
     const gap = prev.changedAt ? now - prev.changedAt : prev.windowMs;
     const windowMs = Math.min(
       MAX_REVEAL_WINDOW_MS,
       Math.max(MIN_REVEAL_WINDOW_MS, prev.windowMs * 0.6 + gap * 0.4)
     );
-    const step = windowMs / fresh;
+    const step = windowMs / freshCount;
     let at = Math.max(now, Math.min(prev.revealAt, now + MAX_REVEAL_LAG_MS));
-    for (let i = 0; i < fresh; i += 1) {
-      delays.push(at - now);
+    fresh.forEach((isFresh, i) => {
+      if (!isFresh) return;
+      delays.set(ids[i], at - now);
       at += step;
-    }
-    next = { chars, revealAt: at, changedAt: now, windowMs };
+    });
+    next = { chars, ids, nextId, revealAt: at, changedAt: now, windowMs };
   }
   React.useEffect(() => {
     state.current = next;
@@ -88,10 +160,10 @@ function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: n
     <span>
       {chars.map((ch, i) => (
         <FlowChar
-          key={`${i}:${ch}`}
+          key={ids[i]}
           ch={ch}
           confirmed={i < confirmedChars}
-          delayMs={i < unchanged ? 0 : delays[i - unchanged]}
+          delayMs={delays.get(ids[i]) ?? 0}
         />
       ))}
     </span>
