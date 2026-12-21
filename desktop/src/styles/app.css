@@ -1729,6 +1729,28 @@
     opacity: 0.62;
   }
 
+  /* Confirmed text the model just rewrote: settle from the tentative look instead of snapping. */
+  @keyframes lectra-live-revise {
+    from {
+      color: var(--colors-sd-system-color-component-on-surface-variant);
+      opacity: 0.62;
+    }
+    to {
+      color: var(--colors-sd-system-color-component-on-surface);
+      opacity: 1;
+    }
+  }
+
+  .live-text-revised {
+    animation: lectra-live-revise var(--lectra-motion-slow) var(--lectra-ease-out) both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .live-text-revised {
+      animation: none;
+    }
+  }
+
   .live-transcript-line > span:last-child,
   .live-answer {
     overflow-wrap: anywhere;

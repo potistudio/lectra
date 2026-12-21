@@ -30,7 +30,15 @@ export interface LiveTranscriptSnapshot {
   session_id: string;
   status: "listening" | "missing_model" | "missing_runtime" | "busy" | "no_capture";
   segments: { start_ms: number; text: string }[];
-  active?: { start_ms: number; confirmed: string; tentative: string } | null;
+  active?: {
+    start_ms: number;
+    confirmed: string;
+    tentative: string;
+    /** Code-point index in `confirmed` where the latest agreed rewrite begins. */
+    revised_from?: number | null;
+    /** Changes on every rewrite of confirmed text. */
+    revision?: number;
+  } | null;
   skipped_audio: boolean;
 }
 

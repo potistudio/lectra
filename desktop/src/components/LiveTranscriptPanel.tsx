@@ -16,6 +16,30 @@ interface LiveTranscriptPanelProps {
   onOpenSettings: () => void;
 }
 
+/** Confirmed live text; the part the model just rewrote fades in from the tentative style. */
+function ConfirmedText({
+  text,
+  revisedFrom,
+  revision,
+}: {
+  text: string;
+  revisedFrom: number | null;
+  revision: number;
+}) {
+  const chars = Array.from(text);
+  if (revisedFrom === null || revisedFrom >= chars.length) {
+    return <span className="live-text-confirmed">{text}</span>;
+  }
+  return (
+    <span className="live-text-confirmed">
+      {chars.slice(0, revisedFrom).join("")}
+      <span key={revision} className="live-text-revised">
+        {chars.slice(revisedFrom).join("")}
+      </span>
+    </span>
+  );
+}
+
 export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
   locale, snapshot, error, paused, model, startingDownload, onDownload, onOpenSettings,
 }) => {
@@ -108,7 +132,11 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
                   <span className="muted mono tabular-nums">{formatMsShort(active.start_ms)}</span>
                   <span>
                     {active.confirmed && (
-                      <span className="live-text-confirmed">{active.confirmed}</span>
+                      <ConfirmedText
+                        text={active.confirmed}
+                        revisedFrom={active.revised_from ?? null}
+                        revision={active.revision ?? 0}
+                      />
                     )}
                     {active.tentative && (
                       <span className="live-text-tentative">{active.tentative}</span>
