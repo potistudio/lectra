@@ -19,6 +19,8 @@ interface AsrRuntimePanelProps {
   status: AsrRuntimeStatus | null;
   runningSelfTest: boolean;
   actionError: string | null;
+  selectedVariant?: AsrRuntimeVariant | null;
+  onSelectVariant?: (variant: AsrRuntimeVariant) => void;
   onDetect: () => void;
   onInstall: (variant?: AsrRuntimeVariant) => void;
   onCancelInstall: () => void;
@@ -38,6 +40,8 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
   status,
   runningSelfTest,
   actionError,
+  selectedVariant: controlledVariant,
+  onSelectVariant,
   onDetect,
   onInstall,
   onCancelInstall,
@@ -47,11 +51,16 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
   const t = getMessages(locale);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [selectedVariant, setSelectedVariant] = useState<AsrRuntimeVariant | null>(null);
+  const [internalSelectedVariant, setInternalSelectedVariant] = useState<AsrRuntimeVariant | null>(null);
+  const selectedVariant = controlledVariant !== undefined ? controlledVariant : internalSelectedVariant;
+  const updateSelectedVariant = (next: AsrRuntimeVariant) => {
+    setInternalSelectedVariant(next);
+    onSelectVariant?.(next);
+  };
 
   useEffect(() => {
     if (!detection) return;
-    setSelectedVariant((prev) => {
+    setInternalSelectedVariant((prev) => {
       if (prev && detection.variants.some((v) => v.variant === prev)) return prev;
       return detection.variant;
     });
@@ -167,9 +176,11 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
           {mode !== "settings" && <div className="muted">{t.asrRuntime.subtitleOnboarding}</div>}
         </div>
         <div className="row">
-          <StatusBadge tone={statusTone()} icon={statusIconName()}>
-            {statusText}
-          </StatusBadge>
+          {(mode === "settings" || state !== "not_installed") && (
+            <StatusBadge tone={statusTone()} icon={statusIconName()}>
+              {statusText}
+            </StatusBadge>
+          )}
           <Button
             type="button"
             styleType="outlined"
@@ -242,12 +253,12 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
             </div>
             <div className="runtime-meta-cell">
               <div className="runtime-meta-label">{t.asrRuntime.chosenEngineLabel}</div>
-              {detection && detectedVariantInfo ? (
+              {detection && chosenVariantInfo && activeChosenVariant ? (
                 <>
-                  <div className="runtime-meta-value">{variantLabel(detection.variant)}</div>
+                  <div className="runtime-meta-value">{variantLabel(activeChosenVariant)}</div>
                   <div className="muted mono tabular-nums">
                     {t.asrRuntime.downloadSizeLabel}{" "}
-                    {formatDownloadBytes(detectedVariantInfo.download_bytes)}
+                    {formatDownloadBytes(chosenVariantInfo.download_bytes)}
                   </div>
                 </>
               ) : (
@@ -336,7 +347,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
 
       {/* Primary Action Row */}
       <div className="row">
-        {!busy && state !== "installed" && detection && detectedVariantInfo && (
+        {mode === "settings" && !busy && state !== "installed" && detection && detectedVariantInfo && (
           <Button
             type="button"
             styleType="filled"
@@ -363,7 +374,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
           </Button>
         )}
 
-        {!busy && state === "installed" && (
+        {mode === "settings" && !busy && state === "installed" && (
           <Button
             type="button"
             styleType="outlined"
@@ -376,7 +387,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
           </Button>
         )}
 
-        {detection && detection.variants.length > 0 && (
+        {detection && detection.variants.length > 1 && (
           <Button
             type="button"
             styleType="outlined"
@@ -407,7 +418,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
               disabled={busy}
               onValueChange={(details) => {
                 if (details.value) {
-                  setSelectedVariant(details.value as AsrRuntimeVariant);
+                  updateSelectedVariant(details.value as AsrRuntimeVariant);
                 }
               }}
               className="variant-list"
@@ -420,7 +431,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
                     key={v.variant}
                     className={`variant-option ${isSelected ? "selected" : ""}`}
                     onClick={() => {
-                      if (!busy) setSelectedVariant(v.variant);
+                      if (!busy) updateSelectedVariant(v.variant);
                     }}
                   >
                     <div className="row">
@@ -453,7 +464,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
             </RadioGroup>
           </fieldset>
 
-          {activeChosenVariant && chosenVariantInfo && (
+          {mode === "settings" && activeChosenVariant && chosenVariantInfo && (
             <div className="row">
               <Button
                 type="button"

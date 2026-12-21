@@ -354,6 +354,12 @@
   }
 
   .sd-progress-full {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .sd-progress-full > * {
     width: 100%;
   }
 
@@ -1463,6 +1469,8 @@
 
   .variant-fieldset,
   .quant-fieldset {
+    width: 100%;
+    min-width: 0;
     border: none;
     margin: var(--spacing-sd-system-dimension-spacing-none);
     padding: var(--spacing-sd-system-dimension-spacing-none);

@@ -31,6 +31,10 @@ interface SettingsPageProps {
   zoomCaptureSupported: boolean;
   /** Show the macOS privacy panes (microphone dialog, audio capture, screen recording, accessibility). */
   showMacPermissions: boolean;
+  /** macOS Microphone permission state (true on non-macOS). */
+  micPermissionOk?: boolean;
+  /** macOS Screen Recording permission state (true on non-macOS). */
+  screenRecordingPermissionOk?: boolean;
   /** macOS Accessibility trust state (true on non-macOS). */
   accessibilityPermissionOk?: boolean;
   locale: Locale;
@@ -61,6 +65,9 @@ interface SettingsPageProps {
   onDeleteModel: (modelId: string) => void;
   onSelfTestModel: (modelId: string) => void;
   onRequestMicPermission: () => void;
+  onRequestAudioCapturePermission: () => void;
+  onRequestScreenRecordingPermission: () => void;
+  onRequestAccessibilityPermission: () => void;
   onOpenPrivacySettings: (kind: PrivacySettingsKind) => void;
   onOpenOnboarding: () => void;
   timetableSummary: TimetableSummary | null;
@@ -75,6 +82,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   locale,
   zoomCaptureSupported,
   showMacPermissions,
+  micPermissionOk = true,
+  screenRecordingPermissionOk = true,
   accessibilityPermissionOk = true,
   settings,
   models,
@@ -98,6 +107,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onDeleteModel,
   onSelfTestModel,
   onRequestMicPermission,
+  onRequestAudioCapturePermission,
+  onRequestScreenRecordingPermission,
+  onRequestAccessibilityPermission,
   onOpenPrivacySettings,
   onOpenOnboarding,
   timetableSummary,
@@ -764,14 +776,46 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 {isJa ? "macOS の権限" : "macOS Permissions"}
               </h2>
               <div className="row">
+                {!micPermissionOk && (
+                  <Button
+                    styleType="filled"
+                    size="small"
+                    leftIcon={<SymIcon name="mic" size="xs" />}
+                    onClick={onRequestMicPermission}
+                  >
+                    {isJa ? "マイクを許可" : "Allow Microphone"}
+                  </Button>
+                )}
                 <Button
                   styleType="filled"
                   size="small"
-                  leftIcon={<SymIcon name="mic" size="xs" />}
-                  onClick={onRequestMicPermission}
+                  leftIcon={<SymIcon name="volume-high" size="xs" />}
+                  onClick={onRequestAudioCapturePermission}
                 >
-                  {isJa ? "マイクを許可" : "Allow Microphone"}
+                  {isJa ? "システム音声を許可" : "Allow System Audio"}
                 </Button>
+                {!screenRecordingPermissionOk && (
+                  <Button
+                    styleType="filled"
+                    size="small"
+                    leftIcon={<SymIcon name="video" size="xs" />}
+                    onClick={onRequestScreenRecordingPermission}
+                  >
+                    {isJa ? "画面収録を許可" : "Allow Screen Recording"}
+                  </Button>
+                )}
+                {!accessibilityPermissionOk && (
+                  <Button
+                    styleType="filled"
+                    size="small"
+                    leftIcon={<SymIcon name="shield" size="xs" />}
+                    onClick={onRequestAccessibilityPermission}
+                  >
+                    {isJa ? "アクセシビリティを許可" : "Allow Accessibility"}
+                  </Button>
+                )}
+              </div>
+              <div className="row">
                 <Button
                   styleType="outlined"
                   size="small"
@@ -893,7 +937,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               settings={settings}
               models={models}
               onUpdateSettings={onUpdateSettings}
-              onDownloadModel={(id) => onDownloadModel(id)}
+              onDownloadModel={(id, quant) => onDownloadModel(id, quant)}
             />
             {hasServer && (
               <>

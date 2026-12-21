@@ -46,18 +46,33 @@ export function PythonRuntimeRow({ locale, runtime, repair = false, statusOnly =
       <div className="row-between">
         <div className="stack-xs">
           <span className="section-label">{t.title}</span>
-          <span className="muted" role="status">
-            {stage !== undefined ? t.stages[stage] : ready ? t.ready : statusOnly ? t.missingStatus : t.hint}
-          </span>
+          {!statusOnly && (
+            <span className="muted" role="status">
+              {stage !== undefined ? t.stages[stage] : ready ? t.ready : t.hint}
+            </span>
+          )}
         </div>
-        {stage === undefined && !statusOnly && (!ready || repair) && (
-          <Button styleType="outlined" size="small" disabled={ready === undefined}
-            leftIcon={<SymIcon name={ready ? "refresh" : "download"} size="xs" />} onClick={install}>
-            {error ? t.retry : ready ? t.repair : t.install}
-          </Button>
+        {statusOnly ? (
+          <span className="muted" role="status">
+            {stage !== undefined ? t.stages[stage] : ready ? t.ready : t.missingStatus}
+          </span>
+        ) : (
+          stage === undefined && (!ready || repair) && (
+            <Button styleType="outlined" size="small" disabled={ready === undefined}
+              leftIcon={<SymIcon name={ready ? "refresh" : "download"} size="xs" />} onClick={install}>
+              {error ? t.retry : ready ? t.repair : t.install}
+            </Button>
+          )
         )}
       </div>
-      {stage !== undefined && <ProgressIndicator type="linear" size="small" aria-label={t.stages[stage]} />}
+      {stage !== undefined && (
+        <ProgressIndicator
+          type="linear"
+          size="small"
+          className="sd-progress-full"
+          aria-label={t.stages[stage]}
+        />
+      )}
       {error && <div role="alert">{t.failed} {error}</div>}
     </div>
   );

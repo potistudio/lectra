@@ -15,11 +15,10 @@ import {
   desktopApi,
 } from "../api/client";
 import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
-import { ModelDownloaderPanel } from "../components/ModelDownloaderPanel";
-import { QuantizationSelector } from "../components/QuantizationSelector";
+import { QuantizationSelector, formatDownloadBytes } from "../components/QuantizationSelector";
 import { Locale, getMessages } from "../i18n";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
-import { BuiltinRuntimeRow, LlmRuntimeProgress, SummaryEngineCard } from "../components/SummaryEngineCard";
+import { LlmRuntimeProgress, SummaryEngineCard } from "../components/SummaryEngineCard";
 import { useLlmRuntime } from "../hooks/useLlmRuntime";
 import { SerendieSelect, StatusBadge, SymIcon, SymbolName } from "../components/SerendieControls";
 
@@ -35,7 +34,7 @@ interface OnboardingPageProps {
   settings: LocalSettingsState;
   selfTestByModel: Record<string, SelfTestResult | undefined>;
   testingModelId: string | null;
-  permissionResult: PermissionActionResult | null;
+  permissionResults: Partial<Record<PrivacySettingsKind, PermissionActionResult>>;
   asrRuntimeDetection: AsrRuntimeDetection | null;
   detectingAsrRuntime: boolean;
   asrRuntimeDetectError: string | null;
@@ -51,6 +50,9 @@ interface OnboardingPageProps {
   onChangeTheme: (theme: "light" | "dark") => void;
   onRefreshPrecheck: () => void;
   onRequestMicPermission: () => void;
+  onRequestAudioCapturePermission: () => void;
+  onRequestScreenRecordingPermission: () => void;
+  onRequestAccessibilityPermission: () => void;
   onOpenPrivacySettings: (kind: PrivacySettingsKind) => void;
   onDownloadModel: (
     modelId: string,
@@ -59,9 +61,6 @@ interface OnboardingPageProps {
     expectedSha256?: string
   ) => void;
   onDownloadPreset: (modelIds: string[], quantizations?: Record<string, string>) => void;
-  onCancelDownload: (modelId: string) => void;
-  onVerifyModel: (modelId: string) => void;
-  onDeleteModel: (modelId: string) => void;
   onSelfTestModel: (modelId: string) => void;
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
   onComplete: () => void;
@@ -76,6 +75,8 @@ export interface OnboardingResumeState {
   step: Step;
   reopened?: boolean;
   asrQuantByModel?: Record<string, string>;
+  llmQuantByModel?: Record<string, string>;
+  selectedAsrVariant?: AsrRuntimeVariant | null;
 }
 
 export function readOnboardingResumeState(): OnboardingResumeState | null {
@@ -92,6 +93,14 @@ export function readOnboardingResumeState(): OnboardingResumeState | null {
         parsed.asrQuantByModel && typeof parsed.asrQuantByModel === "object"
           ? parsed.asrQuantByModel
           : undefined,
+      llmQuantByModel:
+        parsed.llmQuantByModel && typeof parsed.llmQuantByModel === "object"
+          ? parsed.llmQuantByModel
+          : undefined,
+      selectedAsrVariant:
+        typeof parsed.selectedAsrVariant === "string"
+          ? (parsed.selectedAsrVariant as AsrRuntimeVariant)
+          : null,
     };
   } catch {
     return null;
@@ -117,7 +126,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   settings,
   selfTestByModel,
   testingModelId,
-  permissionResult,
+  permissionResults,
   asrRuntimeDetection,
   detectingAsrRuntime,
   asrRuntimeDetectError,
@@ -133,12 +142,12 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   onChangeTheme,
   onRefreshPrecheck,
   onRequestMicPermission,
+  onRequestAudioCapturePermission,
+  onRequestScreenRecordingPermission,
+  onRequestAccessibilityPermission,
   onOpenPrivacySettings,
   onDownloadModel,
   onDownloadPreset,
-  onCancelDownload,
-  onVerifyModel,
-  onDeleteModel,
   onSelfTestModel,
   onUpdateSettings,
   onComplete,
@@ -148,12 +157,26 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   const [step, setStep] = useState<Step>(
     savedResume?.step === 4 && settings.aiProfile === "recording_only" ? 5 : savedResume?.step ?? 1
   );
-  const [showCustomModels, setShowCustomModels] = useState(false);
   const [asrQuantByModel, setAsrQuantByModel] = useState<Record<string, string>>(
     savedResume?.asrQuantByModel ?? {}
   );
+  const [llmQuantByModel, setLlmQuantByModel] = useState<Record<string, string>>(
+    savedResume?.llmQuantByModel ?? {}
+  );
+  const [selectedAsrVariant, setSelectedAsrVariant] = useState<AsrRuntimeVariant | null>(
+    savedResume?.selectedAsrVariant ?? null
+  );
+  const [requestedPerms, setRequestedPerms] = useState<Partial<Record<PrivacySettingsKind, boolean>>>({});
   const isJa = locale === "ja";
   const t = getMessages(locale);
+
+  useEffect(() => {
+    if (!asrRuntimeDetection) return;
+    setSelectedAsrVariant((prev) => {
+      if (prev && asrRuntimeDetection.variants.some((v) => v.variant === prev)) return prev;
+      return asrRuntimeDetection.variant;
+    });
+  }, [asrRuntimeDetection]);
 
   // Persist onboarding step so if macOS restarts the app after granting Screen Recording /
   // Accessibility permissions, the wizard resumes cleanly from the exact same step.
@@ -163,12 +186,14 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         step,
         reopened: Boolean(onCloseReopen),
         asrQuantByModel,
+        llmQuantByModel,
+        selectedAsrVariant,
       };
       window.localStorage.setItem(ONBOARDING_RESUME_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage errors
     }
-  }, [step, onCloseReopen, asrQuantByModel]);
+  }, [step, onCloseReopen, asrQuantByModel, llmQuantByModel, selectedAsrVariant]);
 
   // Re-check macOS permissions automatically when returning from System Settings.
   useEffect(() => {
@@ -179,8 +204,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   }, [precheck.is_macos, step, onRefreshPrecheck]);
 
   const recordingOnly = settings.aiProfile === "recording_only";
-  const selectedProfile = recordingOnly ? "recording_only"
-    : settings.defaultAsrModel === "cohere-transcribe-2.0-nano" ? "local_light" : "local_standard";
+  const selectedProfile = recordingOnly
+    ? "recording_only"
+    : settings.defaultAsrModel === "cohere-transcribe-2.0-nano"
+      ? "local_light"
+      : "local_standard";
   const installedCount = models.filter((m) => m.state === "installed").length;
   const recommendedQuant = asrRuntimeDetection?.recommended_quantization ?? "q8_0";
 
@@ -194,7 +222,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
 
   const selectProfile = (profile: AiProfile) => {
     if (profile === "recording_only") {
-      setShowCustomModels(false);
       onUpdateSettings({ aiProfile: profile });
       return;
     }
@@ -207,8 +234,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   const activeBundleAsrId = recordingOnly ? null : settings.defaultAsrModel;
   const needsWorker = !recordingOnly && settings.summaryEngine !== "none";
   const needsLlmRuntime = !recordingOnly && settings.summaryEngine === "builtin";
+  const activeLlmId = needsLlmRuntime ? settings.defaultLlmModel : null;
   const targetBundleIds = activeBundleAsrId
-    ? [...new Set([activeBundleAsrId, settings.liveAsrModel, ...(needsLlmRuntime ? [settings.defaultLlmModel] : [])])]
+    ? [...new Set([activeBundleAsrId, settings.liveAsrModel, ...(activeLlmId ? [activeLlmId] : [])])]
     : [];
   const activeBundleAsrModel = activeBundleAsrId
     ? models.find((m) => m.model_id === activeBundleAsrId) ?? null
@@ -218,6 +246,18 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       activeBundleAsrModel?.selected_quantization ??
       recommendedQuant
     : recommendedQuant;
+
+  const activeLlmModel = activeLlmId
+    ? models.find((m) => m.model_id === activeLlmId) ?? null
+    : null;
+  const activeLlmQuant = activeLlmId
+    ? llmQuantByModel[activeLlmId] ??
+      activeLlmModel?.selected_quantization ??
+      activeLlmModel?.available_quantizations.find((q) => q.is_default)?.id ??
+      "q4_k_m"
+    : "q4_k_m";
+
+  const liveAsrModelObj = models.find((m) => m.model_id === settings.liveAsrModel) ?? null;
 
   const llmRuntime = useLlmRuntime();
   const worker = usePythonRuntime();
@@ -229,34 +269,72 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     setCloudError("");
     if (step !== 5 || !needsCloudKey) return;
     let active = true;
-    void desktopApi.listCloudApiKeys().then((keys) => {
-      if (active) setCloudReady(keys.some((key) => key.provider === settings.cloudProvider && key.configured));
-    }).catch((error) => { if (active) setCloudError(String(error)); });
-    return () => { active = false; };
+    void desktopApi
+      .listCloudApiKeys()
+      .then((keys) => {
+        if (active) setCloudReady(keys.some((key) => key.provider === settings.cloudProvider && key.configured));
+      })
+      .catch((error) => {
+        if (active) setCloudError(String(error));
+      });
+    return () => {
+      active = false;
+    };
   }, [step, needsCloudKey, settings.cloudProvider]);
+
   const cloudMissing =
     needsCloudKey &&
     (!cloudReady ||
       !settings.cloudModelId.trim() ||
       (settings.cloudProvider === "custom" && !settings.cloudBaseUrl.trim()));
   const runtimeState = asrRuntimeStatus?.state;
-  const downloadsActive = worker.stage !== undefined || startingRuntimeInstall || runningRuntimeSelfTest ||
-    runtimeState === "downloading" || runtimeState === "verifying" || runtimeState === "extracting" ||
-    llmRuntime.active || pendingDownloads.length > 0 ||
+  const effectiveAsrVariant = selectedAsrVariant ?? asrRuntimeDetection?.variant ?? null;
+  const runtimeMatchesSelected =
+    runtimeState === "installed" &&
+    (!effectiveAsrVariant || !asrRuntimeStatus?.variant || asrRuntimeStatus.variant === effectiveAsrVariant);
+
+  const downloadsActive =
+    worker.stage !== undefined ||
+    startingRuntimeInstall ||
+    runningRuntimeSelfTest ||
+    runtimeState === "downloading" ||
+    runtimeState === "verifying" ||
+    runtimeState === "extracting" ||
+    llmRuntime.active ||
+    pendingDownloads.length > 0 ||
     models.some((model) => model.state === "downloading" || model.state === "verifying");
+
+  const expectedQuantFor = (id: string): string | undefined => {
+    if (id === activeBundleAsrId) return activeBundleAsrQuant;
+    if (id === activeLlmId) return activeLlmQuant;
+    return undefined;
+  };
+
   const bundleReady = targetBundleIds.every((id) => {
     const model = models.find((item) => item.model_id === id);
-    return model?.state === "installed" &&
-      (id !== activeBundleAsrId || model.selected_quantization === activeBundleAsrQuant);
+    const expectedQuant = expectedQuantFor(id);
+    return (
+      model?.state === "installed" &&
+      (!expectedQuant || model.selected_quantization === expectedQuant)
+    );
   });
-  const downloadsReady = bundleReady && (!activeBundleAsrId || runtimeState === "installed") &&
-    (!needsWorker || worker.ready === true) && (!needsLlmRuntime || llmRuntime.installed);
+  const downloadsReady =
+    bundleReady &&
+    (!activeBundleAsrId || runtimeMatchesSelected) &&
+    (!needsWorker || worker.ready === true) &&
+    (!needsLlmRuntime || llmRuntime.installed);
   const finishReady = downloadsReady && !cloudMissing;
-  const cannotInstall = (needsWorker && worker.ready === undefined) ||
+  const cannotInstall =
+    (needsWorker && worker.ready === undefined) ||
     (needsLlmRuntime && llmRuntime.status?.supported === false);
+
   const startBundle = () => {
-    const quants = activeBundleAsrId ? { [activeBundleAsrId]: activeBundleAsrQuant } : undefined;
-    if (activeBundleAsrId && runtimeState !== "installed") onInstallAsrRuntime(asrRuntimeDetection?.variant);
+    const quants: Record<string, string> = {};
+    if (activeBundleAsrId) quants[activeBundleAsrId] = activeBundleAsrQuant;
+    if (activeLlmId) quants[activeLlmId] = activeLlmQuant;
+    if (activeBundleAsrId && !runtimeMatchesSelected) {
+      onInstallAsrRuntime(effectiveAsrVariant ?? undefined);
+    }
     if (needsWorker && !worker.ready) void worker.install();
     if (needsLlmRuntime && !llmRuntime.installed) void llmRuntime.start();
     onDownloadPreset(targetBundleIds, quants);
@@ -278,22 +356,22 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   }[] = [
     {
       id: "local_standard",
-      title: isJa ? "標準" : "Standard",
+      title: "Cohere Transcribe 2.0",
       badge: isRecommendedProfile("local_standard")
         ? t.onboarding.recommendedByEngine
-        : "GPU / RAM 8GB+",
+        : "2B · GPU",
       desc: t.onboarding.standardDesc,
       icon: "star",
       iconTone: "sd-icon-primary",
     },
     {
       id: "local_light",
-      title: isJa ? "軽量" : "Light",
+      title: "Cohere Transcribe 2.0 Nano",
       badge: isRecommendedProfile("local_light")
         ? t.onboarding.recommendedByEngine
         : isJa
-          ? "CPU・省メモリ"
-          : "CPU / Low RAM",
+          ? "450M · 軽量"
+          : "450M · Light",
       desc: t.onboarding.lightDesc,
       icon: "cpu",
       iconTone: "sd-icon-positive",
@@ -307,6 +385,35 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       iconTone: "sd-icon-muted",
     },
   ];
+
+  // macOS permission card helper:
+  // - If already granted: hide the "Allow" button; show Settings jump only if user triggered it here.
+  // - Before clicking "Allow": show ONLY the "Allow" native dialog button (no Settings jump clutter).
+  // - After clicking "Allow": reveal the matching System Settings jump button.
+  const triggerPermission = (kind: PrivacySettingsKind, fn: () => void) => {
+    setRequestedPerms((prev) => ({ ...prev, [kind]: true }));
+    fn();
+  };
+
+  const micRes = permissionResults.microphone;
+  const micGranted = precheck.audio_permission_ok || micRes?.status === "granted";
+  const micInteracted = Boolean(requestedPerms.microphone || micRes);
+
+  const audioCapRes = permissionResults.audio_capture;
+  const audioCapGranted = audioCapRes?.status === "granted";
+  const audioCapInteracted = Boolean(requestedPerms.audio_capture || audioCapRes);
+
+  const screenRes = permissionResults.screen_recording;
+  const screenGranted = precheck.screen_recording_permission_ok || screenRes?.status === "granted";
+  const screenInteracted = Boolean(requestedPerms.screen_recording || screenRes);
+
+  const accessRes = permissionResults.accessibility;
+  const accessGranted = precheck.accessibility_permission_ok || accessRes?.status === "granted";
+  const accessInteracted = Boolean(requestedPerms.accessibility || accessRes);
+
+  const asrRuntimeBusy =
+    runtimeState === "downloading" || runtimeState === "verifying" || runtimeState === "extracting";
+  const asrRuntimePct = Math.min(100, Math.max(0, Math.round((asrRuntimeStatus?.progress ?? 0) * 100)));
 
   return (
     <div className="stack">
@@ -361,8 +468,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               title={isJa ? "macOS の権限について" : "macOS Permissions"}
               description={
                 isJa
-                  ? "権限を許可する際に macOS から「終了して再度開く」を求められても、再起動後はこの画面からそのまま再開できます。"
-                  : "If macOS asks to Quit & Reopen after granting a permission, setup will automatically resume from this step."
+                  ? "各「許可する」ボタンを押すと macOS の確認ダイアログが表示されます。権限変更時に「終了して再度開く」を求められても、再起動後はこの画面から再開できます。"
+                  : "Click \"Allow\" to open macOS's native permission dialog. If macOS asks to Quit & Reopen, setup automatically resumes from this step."
               }
             />
           )}
@@ -370,119 +477,193 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           <div className="grid-2">
             {precheck.is_macos && (
               <>
+                {/* 1. Microphone */}
                 <div className="card-subtle stack-sm">
                   <div className="row-between">
                     <span className="row section-label">
                       <SymIcon name="mic" size="sm" className="sd-icon-primary" />
                       {isJa ? "マイク" : "Microphone"}
                     </span>
-                    <StatusBadge
-                      tone={
-                        permissionResult?.status === "granted" || precheck.audio_permission_ok
-                          ? "positive"
-                          : "notice"
-                      }
-                      size="small"
-                    >
-                      {permissionResult?.status === "granted" || precheck.audio_permission_ok
-                        ? t.onboarding.micGranted
-                        : t.onboarding.micUnchecked}
-                    </StatusBadge>
-                  </div>
-                  {permissionResult && permissionResult.status !== "granted" && (
-                    <div className="muted">
-                      {t.onboarding.micReasons[permissionResult.reason] ?? ""}
-                    </div>
-                  )}
-                  <div className="row">
-                    <Button
-                      styleType="filled"
-                      size="small"
-                      leftIcon={<SymIcon name="mic" size="xs" />}
-                      onClick={onRequestMicPermission}
-                    >
-                      {isJa ? "許可する" : "Allow"}
-                    </Button>
-                    <Button
-                      styleType="outlined"
-                      size="small"
-                      leftIcon={<SymIcon name="external-link" size="xs" />}
-                      onClick={() => onOpenPrivacySettings("microphone")}
-                    >
-                      {isJa ? "システム設定を開く" : "Open System Settings"}
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="card-subtle stack-sm">
-                  <div className="row-between">
-                    <span className="section-label">
-                      {isJa ? "システム音声・画面収録" : "System Audio & Screen Recording"}
-                    </span>
-                    <StatusBadge
-                      tone={precheck.screen_recording_permission_ok ? "positive" : "notice"}
-                      size="small"
-                    >
-                      {precheck.screen_recording_permission_ok
-                        ? t.onboarding.micGranted
-                        : t.onboarding.micUnchecked}
+                    <StatusBadge tone={micGranted ? "positive" : "notice"} size="small">
+                      {micGranted ? t.onboarding.micGranted : t.onboarding.micUnchecked}
                     </StatusBadge>
                   </div>
                   <div className="muted">
-                    {isJa
-                      ? "Zoom の音声と会議名の取得に使います。"
-                      : "Used to capture Zoom audio and the meeting name."}
+                    {micRes && !micGranted
+                      ? t.onboarding.micReasons[micRes.reason] ?? ""
+                      : isJa
+                        ? "対面講義の録音や自分の声の同時録音に使います。"
+                        : "Used for in-person lecture recording and your own voice track."}
+                  </div>
+                  {(!micGranted || micInteracted) && (
+                    <div className="row">
+                      {!micGranted && (
+                        <Button
+                          styleType="filled"
+                          size="small"
+                          leftIcon={<SymIcon name="mic" size="xs" />}
+                          onClick={() => triggerPermission("microphone", onRequestMicPermission)}
+                        >
+                          {isJa ? "許可する" : "Allow"}
+                        </Button>
+                      )}
+                      {micInteracted && (
+                        <Button
+                          styleType="outlined"
+                          size="small"
+                          leftIcon={<SymIcon name="external-link" size="xs" />}
+                          onClick={() => onOpenPrivacySettings("microphone")}
+                        >
+                          {isJa ? "システム設定を開く" : "Open System Settings"}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. System Audio Recording (Zoom Audio Tap) */}
+                <div className="card-subtle stack-sm">
+                  <div className="row-between">
+                    <span className="row section-label">
+                      <SymIcon name="volume-high" size="sm" className="sd-icon-primary" />
+                      {isJa ? "システム音声（Zoom 録音）" : "System Audio (Zoom Capture)"}
+                    </span>
+                    <StatusBadge
+                      tone={audioCapGranted ? "positive" : audioCapInteracted ? "primary" : "notice"}
+                      size="small"
+                    >
+                      {audioCapGranted
+                        ? t.onboarding.micGranted
+                        : audioCapInteracted
+                          ? isJa
+                            ? "確認済み"
+                            : "Requested"
+                          : t.onboarding.micUnchecked}
+                    </StatusBadge>
+                  </div>
+                  <div className="muted">
+                    {audioCapRes
+                      ? t.onboarding.audioCaptureReasons[audioCapRes.reason] ?? ""
+                      : isJa
+                        ? "Zoom の講義音声だけを取り込むために使います（macOS 14.2+）。"
+                        : "Used to capture only Zoom lecture audio (macOS 14.2+)."}
                   </div>
                   <div className="row">
-                    <Button
-                      styleType="outlined"
-                      size="small"
-                      leftIcon={<SymIcon name="external-link" size="xs" />}
-                      onClick={() => onOpenPrivacySettings("audio_capture")}
-                    >
-                      {isJa ? "システム音声の設定" : "System Audio Settings"}
-                    </Button>
-                    <Button
-                      styleType="outlined"
-                      size="small"
-                      leftIcon={<SymIcon name="external-link" size="xs" />}
-                      onClick={() => onOpenPrivacySettings("screen_recording")}
-                    >
-                      {isJa ? "画面収録の設定" : "Screen Recording Settings"}
-                    </Button>
+                    {!audioCapGranted && (
+                      <Button
+                        styleType="filled"
+                        size="small"
+                        leftIcon={<SymIcon name="volume-high" size="xs" />}
+                        onClick={() =>
+                          triggerPermission("audio_capture", onRequestAudioCapturePermission)
+                        }
+                      >
+                        {isJa ? "許可する" : "Allow"}
+                      </Button>
+                    )}
+                    {audioCapInteracted && (
+                      <Button
+                        styleType="outlined"
+                        size="small"
+                        leftIcon={<SymIcon name="external-link" size="xs" />}
+                        onClick={() => onOpenPrivacySettings("audio_capture")}
+                      >
+                        {isJa ? "システム音声の設定" : "System Audio Settings"}
+                      </Button>
+                    )}
                   </div>
                 </div>
 
+                {/* 3. Screen Recording (Zoom Window Title Detection) */}
+                <div className="card-subtle stack-sm">
+                  <div className="row-between">
+                    <span className="row section-label">
+                      <SymIcon name="video" size="sm" className="sd-icon-primary" />
+                      {isJa ? "画面収録（Zoom 会議名）" : "Screen Recording (Zoom Title)"}
+                    </span>
+                    <StatusBadge tone={screenGranted ? "positive" : "notice"} size="small">
+                      {screenGranted ? t.onboarding.micGranted : t.onboarding.micUnchecked}
+                    </StatusBadge>
+                  </div>
+                  <div className="muted">
+                    {screenRes && !screenGranted
+                      ? t.onboarding.screenRecordingReasons[screenRes.reason] ?? ""
+                      : isJa
+                        ? "Zoom の会議名を読み取って自動タイトル入力・自動録音に使います（画面録画は行いません）。"
+                        : "Reads Zoom window titles for auto-titling and auto-recording (never records screen video)."}
+                  </div>
+                  {(!screenGranted || screenInteracted) && (
+                    <div className="row">
+                      {!screenGranted && (
+                        <Button
+                          styleType="filled"
+                          size="small"
+                          leftIcon={<SymIcon name="video" size="xs" />}
+                          onClick={() =>
+                            triggerPermission("screen_recording", onRequestScreenRecordingPermission)
+                          }
+                        >
+                          {isJa ? "許可する" : "Allow"}
+                        </Button>
+                      )}
+                      {screenInteracted && (
+                        <Button
+                          styleType="outlined"
+                          size="small"
+                          leftIcon={<SymIcon name="external-link" size="xs" />}
+                          onClick={() => onOpenPrivacySettings("screen_recording")}
+                        >
+                          {isJa ? "画面収録の設定" : "Screen Recording Settings"}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 4. Accessibility (Zoom Auto-Join) */}
                 <div className="card-subtle stack-sm">
                   <div className="row-between">
                     <span className="row section-label">
                       <SymIcon name="shield" size="sm" className="sd-icon-primary" />
                       {isJa ? "アクセシビリティ（Zoom 自動参加）" : "Accessibility (Zoom Auto-Join)"}
                     </span>
-                    <StatusBadge
-                      tone={precheck.accessibility_permission_ok ? "positive" : "notice"}
-                      size="small"
-                    >
-                      {precheck.accessibility_permission_ok
-                        ? t.onboarding.micGranted
-                        : t.onboarding.micUnchecked}
+                    <StatusBadge tone={accessGranted ? "positive" : "notice"} size="small">
+                      {accessGranted ? t.onboarding.micGranted : t.onboarding.micUnchecked}
                     </StatusBadge>
                   </div>
                   <div className="muted">
-                    {isJa
-                      ? "Zoom の参加確認画面を自動で進めるために使います。"
-                      : "Used to automatically confirm Zoom pre-join dialogs."}
+                    {accessRes && !accessGranted
+                      ? t.onboarding.accessibilityReasons[accessRes.reason] ?? ""
+                      : isJa
+                        ? "Zoom の参加確認画面を自動で進めるために使います。"
+                        : "Used to automatically confirm Zoom pre-join dialogs."}
                   </div>
-                  <div className="row">
-                    <Button
-                      styleType="outlined"
-                      size="small"
-                      leftIcon={<SymIcon name="external-link" size="xs" />}
-                      onClick={() => onOpenPrivacySettings("accessibility")}
-                    >
-                      {isJa ? "アクセシビリティ設定を開く" : "Open Accessibility Settings"}
-                    </Button>
-                  </div>
+                  {(!accessGranted || accessInteracted) && (
+                    <div className="row">
+                      {!accessGranted && (
+                        <Button
+                          styleType="filled"
+                          size="small"
+                          leftIcon={<SymIcon name="shield" size="xs" />}
+                          onClick={() =>
+                            triggerPermission("accessibility", onRequestAccessibilityPermission)
+                          }
+                        >
+                          {isJa ? "許可する" : "Allow"}
+                        </Button>
+                      )}
+                      {accessInteracted && (
+                        <Button
+                          styleType="outlined"
+                          size="small"
+                          leftIcon={<SymIcon name="external-link" size="xs" />}
+                          onClick={() => onOpenPrivacySettings("accessibility")}
+                        >
+                          {isJa ? "アクセシビリティ設定を開く" : "Open Accessibility Settings"}
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -527,10 +708,67 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               </div>
             </div>
           </div>
+
+          <Divider color="light" />
+
+          <div className="stack-xs">
+            <h4 className="section-label">{t.settings.recordingTitle}</h4>
+            <div>
+              <div className="switch-row">
+                <Switch
+                  label={
+                    isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"
+                  }
+                  checked={settings.zoomAutoFillTitle}
+                  onCheckedChange={(details) =>
+                    onUpdateSettings({ zoomAutoFillTitle: details.checked })
+                  }
+                />
+              </div>
+              <div className="switch-row">
+                <Switch
+                  label={t.zoomAuto.autoStartLabel}
+                  helperText={zoomCaptureSupported ? undefined : t.zoomAuto.unsupportedNote}
+                  disabled={!zoomCaptureSupported}
+                  checked={settings.zoomAutoStart}
+                  onCheckedChange={(details) =>
+                    onUpdateSettings({
+                      zoomAutoStart: details.checked,
+                      autoRecordZoom: details.checked,
+                    })
+                  }
+                />
+              </div>
+              <div className="switch-row">
+                <Switch
+                  label={t.zoomAuto.autoStopLabel}
+                  helperText={
+                    zoomCaptureSupported ? t.zoomAuto.autoStopHint : t.zoomAuto.unsupportedNote
+                  }
+                  disabled={!zoomCaptureSupported || !settings.zoomAutoStart}
+                  checked={settings.zoomAutoStop}
+                  onCheckedChange={(details) =>
+                    onUpdateSettings({ zoomAutoStop: details.checked })
+                  }
+                />
+              </div>
+              <div className="switch-row">
+                <Switch
+                  label={t.zoomAuto.micTrackLabel}
+                  helperText={
+                    zoomCaptureSupported ? t.zoomAuto.micTrackHint : t.zoomAuto.unsupportedNote
+                  }
+                  disabled={!zoomCaptureSupported}
+                  checked={settings.captureMic}
+                  onCheckedChange={(details) => onUpdateSettings({ captureMic: details.checked })}
+                />
+              </div>
+            </div>
+          </div>
         </section>
       )}
 
-      {/* Step 2: Runtime (CrispASR) */}
+      {/* Step 2: Runtime Selection (selection only — downloaded in Step 5) */}
       {step === 2 && (
         <section className="card stack">
           <AsrRuntimePanel
@@ -542,26 +780,26 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             status={asrRuntimeStatus}
             runningSelfTest={runningRuntimeSelfTest}
             actionError={asrRuntimeActionError}
+            selectedVariant={selectedAsrVariant}
+            onSelectVariant={setSelectedAsrVariant}
             onDetect={onDetectAsrRuntime}
             onInstall={onInstallAsrRuntime}
             onCancelInstall={onCancelAsrRuntimeInstall}
             onRunSelfTest={onRunAsrRuntimeSelfTest}
           />
-          <Divider color="light" />
-          <PythonRuntimeRow locale={locale} runtime={worker} />
-          <Divider color="light" />
-          <BuiltinRuntimeRow locale={locale} runtime={llmRuntime} />
-          <p className="muted">{t.onboarding.runtimeLater}</p>
         </section>
       )}
 
-      {/* Step 3: Profile Selection + ASR Quantization + Custom Model Picker */}
+      {/* Step 3: Transcription Models (Post-Recording + Live Real-Time — selection only) */}
       {step === 3 && (
         <section className="card stack">
-          <h3 className="card-title">
-            <SymIcon name="star" size="sm" className="sd-icon-primary" />
-            {t.onboarding.asrModelTitle}
-          </h3>
+          <div className="stack-xs">
+            <h3 className="card-title">
+              <SymIcon name="star" size="sm" className="sd-icon-primary" />
+              {t.onboarding.postAsrSectionTitle}
+            </h3>
+            <p className="muted">{t.onboarding.postAsrSectionHint}</p>
+          </div>
 
           <div className="grid-3">
             {profileCards.map((card) => {
@@ -592,17 +830,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             })}
           </div>
 
-          {!recordingOnly && (
-            <SerendieSelect
-              id="setup-live-model"
-              label={t.settings.liveAsrModelLabel}
-              items={models.filter((m) => m.category === "asr").map((m) => ({ value: m.model_id, label: m.display_name }))}
-              value={settings.liveAsrModel}
-              onChange={(liveAsrModel) => onUpdateSettings({ liveAsrModel })}
-            />
-          )}
-
-          {activeBundleAsrModel && activeBundleAsrModel.available_quantizations.length > 1 && (
+          {!recordingOnly && activeBundleAsrModel && activeBundleAsrModel.available_quantizations.length > 1 && (
             <div className="card-subtle stack-sm">
               <strong className="section-label">{activeBundleAsrModel.display_name}</strong>
               <QuantizationSelector
@@ -623,45 +851,39 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           {!recordingOnly && (
             <>
               <Divider color="light" />
-
-              <div>
-                <Button
-                  type="button"
-                  styleType="outlined"
-                  size="small"
-                  aria-expanded={showCustomModels}
-                  leftIcon={<SymIcon name="slider-horizontal" size="xs" />}
-                  onClick={() => setShowCustomModels((v) => !v)}
-                >
-                  {showCustomModels
-                    ? isJa
-                      ? "閉じる"
-                      : "Close"
-                    : t.onboarding.manageModels}
-                </Button>
-              </div>
-
-              {showCustomModels && (
-                <ModelDownloaderPanel
-                  locale={locale}
-                  models={models}
-                  selfTestByModel={selfTestByModel}
-                  testingModelId={testingModelId}
-                  lockedCategory="asr"
-                  recommendedAsrModelId={recommendedAsrModelId}
-                  onDownload={onDownloadModel}
-                  onCancel={onCancelDownload}
-                  onVerify={onVerifyModel}
-                  onDelete={onDeleteModel}
-                  onSelfTest={onSelfTestModel}
+              <div className="card-subtle stack-sm">
+                <div className="stack-xs">
+                  <h4 className="section-label">{t.onboarding.liveAsrSectionTitle}</h4>
+                  <p className="muted">{t.onboarding.liveAsrSectionHint}</p>
+                </div>
+                <SerendieSelect
+                  id="setup-live-model"
+                  label={t.settings.liveAsrModelLabel}
+                  items={models
+                    .filter((m) => m.category === "asr")
+                    .map((m) => ({ value: m.model_id, label: m.display_name }))}
+                  value={settings.liveAsrModel}
+                  onChange={(liveAsrModel) => onUpdateSettings({ liveAsrModel })}
                 />
-              )}
+                {liveAsrModelObj &&
+                  liveAsrModelObj.model_id.startsWith("moonshine-") &&
+                  liveAsrModelObj.available_quantizations.length > 0 && (
+                    <QuantizationSelector
+                      locale={locale}
+                      modelId={liveAsrModelObj.model_id}
+                      options={liveAsrModelObj.available_quantizations}
+                      value={liveAsrModelObj.selected_quantization}
+                      readOnly
+                      onChange={() => {}}
+                    />
+                  )}
+              </div>
             </>
           )}
         </section>
       )}
 
-      {/* Step 4: Summary engine */}
+      {/* Step 4: Summary engine + LLM quantization & benchmark scores (selection only) */}
       {step === 4 && (
         <section className="card stack">
           <h3 className="card-title">
@@ -673,42 +895,46 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             settings={settings}
             models={models}
             onUpdateSettings={onUpdateSettings}
-            onDownloadModel={(id) => onDownloadModel(id)}
+            onDownloadModel={(id, quant) => onDownloadModel(id, quant)}
             workerReady={!!worker.ready}
             onboarding
+            selectedLlmQuantization={activeLlmQuant}
+            onChangeLlmQuantization={(modelId, quantId) =>
+              setLlmQuantByModel((prev) => ({ ...prev, [modelId]: quantId }))
+            }
           />
         </section>
       )}
 
-      {/* Step 5: Download Selected Bundle + Zoom Auto-Title & Finish */}
+      {/* Step 5: One-Shot Batch Download of Selected Runtimes & Models */}
       {step === 5 && (
         <section className="card stack">
           <h3 className="card-title">
-            <SymIcon name="check-circle" size="sm" className="sd-icon-positive" />
-            {isJa ? "仕上げ" : "Finish"}
+            <SymIcon name="download" size="sm" className="sd-icon-primary" />
+            {t.onboarding.step5Title}
           </h3>
 
           {cloudError && <Banner type="error" title={t.summaryEngine.cloudTitle} description={cloudError} />}
-          {cloudMissing && cloudReady !== undefined && <p className="muted" role="status">{t.onboarding.cloudMissing}</p>}
+          {cloudMissing && cloudReady !== undefined && (
+            <p className="muted" role="status">
+              {t.onboarding.cloudMissing}
+            </p>
+          )}
           {recordingOnly && <p className="muted">{t.onboarding.recordingOnlyHint}</p>}
           {!recordingOnly && (asrRuntimeActionError || asrRuntimeStatus?.error) && (
-            <Banner type="error" title={t.settings.asrEngineTitle} description={asrRuntimeActionError ?? asrRuntimeStatus?.error ?? ""} />
+            <Banner
+              type="error"
+              title={t.settings.asrEngineTitle}
+              description={asrRuntimeActionError ?? asrRuntimeStatus?.error ?? ""}
+            />
           )}
 
           {targetBundleIds.length > 0 && (
             <div className="card-subtle stack-sm">
               <div className="row-between">
-                <div className="stack-xs">
-                  <strong className="section-label">
-                    {selectedProfile === "local_standard"
-                      ? isJa
-                        ? "標準"
-                        : "Standard"
-                      : isJa
-                        ? "軽量"
-                        : "Light"}
-                  </strong>
-                </div>
+                <strong className="section-label">
+                  {isJa ? "選択した実行環境とモデル" : "Selected runtimes & models"}
+                </strong>
                 <Button
                   type="button"
                   styleType="filled"
@@ -720,36 +946,96 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   {downloadsActive ? t.onboarding.downloadsInProgress : t.onboarding.downloadBundle}
                 </Button>
               </div>
-              <div className="row-between">
-                <span className="section-label">{t.settings.asrEngineTitle}</span>
-                <span className="muted">{t.asrRuntime.states[runtimeState ?? "not_installed"]}</span>
+
+              {/* CrispASR Runtime Row */}
+              <div className="stack-xs">
+                <div className="row-between">
+                  <span className="section-label">
+                    {t.settings.asrEngineTitle}
+                    {effectiveAsrVariant ? ` (${t.asrRuntime.variants[effectiveAsrVariant]})` : ""}
+                  </span>
+                  <span className="muted tabular-nums">
+                    {runtimeMatchesSelected
+                      ? t.asrRuntime.states.installed
+                      : asrRuntimeBusy
+                        ? `${t.asrRuntime.states[runtimeState]} ${asrRuntimePct}%`
+                        : t.asrRuntime.states[runtimeState ?? "not_installed"]}
+                  </span>
+                </div>
+                {asrRuntimeBusy && asrRuntimeStatus && (
+                  <div className="stack-xs">
+                    <ProgressIndicator
+                      type="linear"
+                      size="small"
+                      value={asrRuntimePct}
+                      max={100}
+                      className="sd-progress-full"
+                      aria-label={t.asrRuntime.progressAriaLabel}
+                    />
+                    {asrRuntimeStatus.total_bytes > 0 && (
+                      <span className="muted mono tabular-nums">
+                        {formatDownloadBytes(asrRuntimeStatus.downloaded_bytes)} /{" "}
+                        {formatDownloadBytes(asrRuntimeStatus.total_bytes)}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
+
               {needsWorker && <PythonRuntimeRow locale={locale} runtime={worker} statusOnly />}
               {needsLlmRuntime && (
                 <div className="stack-xs">
                   <div className="row-between">
                     <span className="section-label">{t.summaryEngine.runtimeTitle}</span>
-                    <span className="muted">{llmRuntime.installed ? t.models.python.ready : t.models.python.missingStatus}</span>
+                    <span className="muted">
+                      {llmRuntime.installed ? t.models.python.ready : t.models.python.missingStatus}
+                    </span>
                   </div>
                   {!llmRuntime.installed && <LlmRuntimeProgress locale={locale} runtime={llmRuntime} />}
                 </div>
               )}
+
               <Divider color="light" />
               <ul className="stack-sm bundle-downloads">
                 {targetBundleIds.map((id) => {
                   const model = models.find((item) => item.model_id === id);
-                  const starting = pendingDownloads.includes(id) && model?.state !== "downloading" && model?.state !== "verifying";
+                  const expectedQuant = expectedQuantFor(id);
+                  const starting =
+                    pendingDownloads.includes(id) &&
+                    model?.state !== "downloading" &&
+                    model?.state !== "verifying";
                   const downloading = model?.state === "downloading";
                   const percent = Math.round((model?.progress ?? 0) * 100);
-                  const state = id === activeBundleAsrId && model?.state === "installed" &&
-                    model.selected_quantization !== activeBundleAsrQuant ? "not_installed" : model?.state;
+                  const state =
+                    expectedQuant &&
+                    model?.state === "installed" &&
+                    model.selected_quantization !== expectedQuant
+                      ? "not_installed"
+                      : model?.state;
                   const name = model?.display_name ?? id;
+                  const quantSuffix = expectedQuant ? ` (${expectedQuant.toUpperCase()})` : "";
+                  const roleTag =
+                    id === settings.liveAsrModel && id !== activeBundleAsrId
+                      ? ` · ${t.liveRecording.title}`
+                      : id === activeLlmId
+                        ? ` · ${t.summaryEngine.title}`
+                        : "";
+                  const quantBytes = expectedQuant
+                    ? model?.available_quantizations.find((q) => q.id === expectedQuant)?.approx_bytes
+                    : model?.total_bytes;
                   return (
                     <li key={id} className="stack-xs">
                       <div className="row-between">
                         <span>
-                          {name}{id === activeBundleAsrId ? ` (${activeBundleAsrQuant})` : ""}
-                          {id === settings.liveAsrModel && id !== activeBundleAsrId && ` · ${t.liveRecording.title}`}
+                          {name}
+                          {quantSuffix}
+                          {roleTag}
+                          {quantBytes ? (
+                            <span className="muted mono tabular-nums">
+                              {" "}
+                              · {formatDownloadBytes(quantBytes)}
+                            </span>
+                          ) : null}
                         </span>
                         <span className="muted tabular-nums">
                           {starting ? t.onboarding.downloadStarting : t.models.states[state ?? "not_installed"]}
@@ -757,8 +1043,14 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                         </span>
                       </div>
                       {(starting || downloading || state === "verifying") && (
-                        <ProgressIndicator type="linear" size="small" value={downloading && !starting ? percent : undefined}
-                          max={100} className="sd-progress-full" aria-label={t.models.progressAriaLabel.replace("{name}", name)} />
+                        <ProgressIndicator
+                          type="linear"
+                          size="small"
+                          value={downloading && !starting ? percent : undefined}
+                          max={100}
+                          className="sd-progress-full"
+                          aria-label={t.models.progressAriaLabel.replace("{name}", name)}
+                        />
                       )}
                       {model?.error && <div className="muted">{model.error}</div>}
                     </li>
@@ -787,80 +1079,23 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             </div>
           )}
 
-          {!recordingOnly && Object.entries(selfTestByModel).map(([modelId, res]) =>
-            res ? (
-              <div key={modelId} className="row">
-                <StatusBadge
-                  tone={res.ok ? "positive" : "notice"}
-                  icon="check-shield"
-                  tabular
-                >
-                  {modelId}: {res.message} ({res.elapsed_ms} ms)
-                </StatusBadge>
-              </div>
-            ) : null
-          )}
-
-          <Divider color="light" />
-
-          <div>
-            <div className="switch-row">
-              <Switch
-                label={
-                  isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"
-                }
-                checked={settings.zoomAutoFillTitle}
-                onCheckedChange={(details) =>
-                  onUpdateSettings({ zoomAutoFillTitle: details.checked })
-                }
-              />
-            </div>
-            <div className="switch-row">
-              <Switch
-                label={t.zoomAuto.autoStartLabel}
-                helperText={zoomCaptureSupported ? undefined : t.zoomAuto.unsupportedNote}
-                disabled={!zoomCaptureSupported}
-                checked={settings.zoomAutoStart}
-                onCheckedChange={(details) =>
-                  onUpdateSettings({
-                    zoomAutoStart: details.checked,
-                    autoRecordZoom: details.checked,
-                  })
-                }
-              />
-            </div>
-            <div className="switch-row">
-              <Switch
-                label={t.zoomAuto.autoStopLabel}
-                helperText={
-                  zoomCaptureSupported ? t.zoomAuto.autoStopHint : t.zoomAuto.unsupportedNote
-                }
-                disabled={!zoomCaptureSupported || !settings.zoomAutoStart}
-                checked={settings.zoomAutoStop}
-                onCheckedChange={(details) =>
-                  onUpdateSettings({ zoomAutoStop: details.checked })
-                }
-              />
-            </div>
-            <div className="switch-row">
-              <Switch
-                label={t.zoomAuto.micTrackLabel}
-                helperText={
-                  zoomCaptureSupported ? t.zoomAuto.micTrackHint : t.zoomAuto.unsupportedNote
-                }
-                disabled={!zoomCaptureSupported}
-                checked={settings.captureMic}
-                onCheckedChange={(details) => onUpdateSettings({ captureMic: details.checked })}
-              />
-            </div>
-          </div>
+          {!recordingOnly &&
+            Object.entries(selfTestByModel).map(([modelId, res]) =>
+              res ? (
+                <div key={modelId} className="row">
+                  <StatusBadge tone={res.ok ? "positive" : "notice"} icon="check-shield" tabular>
+                    {modelId}: {res.message} ({res.elapsed_ms} ms)
+                  </StatusBadge>
+                </div>
+              ) : null
+            )}
         </section>
       )}
 
       {/* Footer Navigation */}
-      {(downloadsActive || (step === 5 && !downloadsReady)) && (
+      {downloadsActive && (
         <p className="muted" role="status">
-          {downloadsActive ? t.onboarding.downloadWait : t.onboarding.downloadRequired}
+          {t.onboarding.downloadWait}
         </p>
       )}
       <div className="row-between">
@@ -870,7 +1105,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           size="small"
           disabled={step === 1 || downloadsActive}
           leftIcon={<SymIcon name="arrow-left" size="xs" />}
-          onClick={() => setStep((s) => recordingOnly && s === 5 ? 3 : Math.max(1, s - 1) as Step)}
+          onClick={() =>
+            setStep((s) => (recordingOnly && s === 5 ? 3 : Math.max(1, s - 1)) as Step)
+          }
         >
           {isJa ? "戻る" : "Back"}
         </Button>
@@ -882,7 +1119,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             size="medium"
             disabled={downloadsActive}
             rightIcon={<SymIcon name="arrow-right" size="sm" />}
-            onClick={() => setStep((s) => recordingOnly && s === 3 ? 5 : Math.min(5, s + 1) as Step)}
+            onClick={() =>
+              setStep((s) => (recordingOnly && s === 3 ? 5 : Math.min(5, s + 1)) as Step)
+            }
           >
             {isJa ? "次へ" : "Next"}
           </Button>

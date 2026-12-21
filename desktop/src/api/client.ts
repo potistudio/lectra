@@ -322,8 +322,10 @@ export interface CloudKeyStatus {
 export type HelpLinkId = `${Exclude<CloudProvider, "custom">}_keys`;
 
 export interface PermissionActionResult {
+  kind?: string;
   status: "granted" | "prompted" | "denied" | "unavailable";
   reason: string;
+  settings_kind?: string | null;
 }
 
 export interface ZoomWindowStatus {
@@ -384,7 +386,16 @@ export type ModelInstallState =
   | "failed"
   | "cancelled";
 
-export type AsrRuntimeVariant = "windows-cuda13" | "windows-vulkan" | "windows-cpu" | "macos-arm64";
+export type AsrRuntimeVariant =
+  | "windows-cuda13"
+  | "windows-vulkan"
+  | "windows-cpu"
+  | "macos-arm64"
+  | "macos-x86_64"
+  | "linux-cuda13"
+  | "linux-vulkan"
+  | "linux-cpu"
+  | "linux-arm64";
 
 export interface AsrRuntimeGpuInfo {
   name: string;
@@ -851,8 +862,10 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_k_m",
     available_quantizations: [
-      { id: "q4_k_m", label: "Q4_K_M (推奨 · 省メモリ)", approx_bytes: 5_680_522_464, is_default: true, peak_memory_bytes: 7_180_522_464, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
       { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 9_527_502_048, is_default: false, peak_memory_bytes: 11_027_502_048, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q4_k_m", label: "Q4_K_M (推奨 · バランス)", approx_bytes: 5_680_522_464, is_default: true, peak_memory_bytes: 7_180_522_464, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q3_k_m", label: "Q3_K_M (省メモリ)", approx_bytes: 4_673_643_744, is_default: false, peak_memory_bytes: 6_173_643_744, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q2_k", label: "Q2_K (超軽量 · UD-XL)", approx_bytes: 4_121_781_472, is_default: false, peak_memory_bytes: 5_621_781_472, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
     ],
     has_default_source: true,
   },
@@ -869,8 +882,10 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_k_m",
     available_quantizations: [
-      { id: "q4_k_m", label: "Q4_K_M (推奨 · 省メモリ)", approx_bytes: 2_740_937_888, is_default: true, peak_memory_bytes: 4_240_937_888, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
       { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_482_403_488, is_default: false, peak_memory_bytes: 5_982_403_488, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q4_k_m", label: "Q4_K_M (推奨 · バランス)", approx_bytes: 2_740_937_888, is_default: true, peak_memory_bytes: 4_240_937_888, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q3_k_m", label: "Q3_K_M (省メモリ)", approx_bytes: 2_293_388_448, is_default: false, peak_memory_bytes: 3_793_388_448, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q2_k", label: "Q2_K (超軽量 · UD-XL)", approx_bytes: 1_940_825_248, is_default: false, peak_memory_bytes: 3_440_825_248, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
     ],
     has_default_source: true,
   },
@@ -887,8 +902,10 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_k_m",
     available_quantizations: [
-      { id: "q4_k_m", label: "Q4_K_M (推奨 · 省メモリ)", approx_bytes: 4_977_171_584, is_default: true, peak_memory_bytes: 6_477_171_584, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
       { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 8_192_953_472, is_default: false, peak_memory_bytes: 9_692_953_472, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q4_k_m", label: "Q4_K_M (推奨 · バランス)", approx_bytes: 4_977_171_584, is_default: true, peak_memory_bytes: 6_477_171_584, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q3_k_m", label: "Q3_K_M (省メモリ)", approx_bytes: 4_058_137_728, is_default: false, peak_memory_bytes: 5_558_137_728, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q2_k", label: "Q2_K (超軽量 · UD-XL)", approx_bytes: 3_757_419_648, is_default: false, peak_memory_bytes: 5_257_419_648, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
     ],
     has_default_source: true,
   },
@@ -905,12 +922,18 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_k_m",
     available_quantizations: [
-      { id: "q4_k_m", label: "Q4_K_M (推奨 · 省メモリ)", approx_bytes: 7_121_861_440, is_default: true, peak_memory_bytes: 8_621_861_440, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
       { id: "q5_k_m", label: "Q5_K_M (高精度)", approx_bytes: 8_413_576_000, is_default: false, peak_memory_bytes: 9_913_576_000, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q4_k_m", label: "Q4_K_M (推奨 · バランス)", approx_bytes: 7_121_861_440, is_default: true, peak_memory_bytes: 8_621_861_440, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q3_k_m", label: "Q3_K_M (省メモリ)", approx_bytes: 5_693_872_960, is_default: false, peak_memory_bytes: 7_193_872_960, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q2_k", label: "Q2_K (超軽量 · UD-XL)", approx_bytes: 4_661_419_840, is_default: false, peak_memory_bytes: 6_161_419_840, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
     ],
     has_default_source: true,
   },
 ];
+
+let demoMicGranted = false;
+let demoScreenGranted = false;
+let demoAccessibilityGranted = false;
 
 const activeDownloadTimers = new Map<string, number>();
 const demoCloudKeys = new Set<CloudProvider>();
@@ -2133,9 +2156,9 @@ export const desktopApi = {
       recommended_tier_hint: "デスクトップアプリ (.app) で実機チェックが実行されます",
       models_dir: "(browser demo)",
       disk_free_gb: 64.5,
-      audio_permission_ok: true,
-      screen_recording_permission_ok: true,
-      accessibility_permission_ok: true,
+      audio_permission_ok: demoMicGranted,
+      screen_recording_permission_ok: demoScreenGranted,
+      accessibility_permission_ok: demoAccessibilityGranted,
       zoom_sdk_ready: false,
       worker_available: demoPythonReady,
       recording_ready: true,
@@ -2439,9 +2462,48 @@ export const desktopApi = {
     if (isTauriRuntime()) {
       return tauriInvoke<PermissionActionResult>("request_microphone_permission");
     }
+    demoMicGranted = true;
     return {
+      kind: "microphone",
       status: "granted",
       reason: "granted",
+      settings_kind: null,
+    };
+  },
+
+  async requestAudioCapturePermission(): Promise<PermissionActionResult> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<PermissionActionResult>("request_audio_capture_permission");
+    }
+    return {
+      kind: "audio_capture",
+      status: "prompted",
+      reason: "prompted",
+      settings_kind: "audio_capture",
+    };
+  },
+
+  async requestScreenRecordingPermission(): Promise<PermissionActionResult> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<PermissionActionResult>("request_screen_recording_permission");
+    }
+    return {
+      kind: "screen_recording",
+      status: "prompted",
+      reason: "prompted",
+      settings_kind: "screen_recording",
+    };
+  },
+
+  async requestAccessibilityPermission(): Promise<PermissionActionResult> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<PermissionActionResult>("request_accessibility_permission");
+    }
+    return {
+      kind: "accessibility",
+      status: "prompted",
+      reason: "prompted",
+      settings_kind: "accessibility",
     };
   },
 

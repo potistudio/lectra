@@ -15,7 +15,7 @@ import {
 } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { useLlmRuntime } from "../hooks/useLlmRuntime";
-import { formatDownloadBytes } from "./QuantizationSelector";
+import { QuantizationSelector, formatDownloadBytes } from "./QuantizationSelector";
 import { SerendieSelect, StatusBadge, SymIcon, SymbolName } from "./SerendieControls";
 
 const PROVIDER_LABEL: Record<Exclude<CloudProvider, "custom">, string> = {
@@ -49,9 +49,11 @@ interface SummaryEngineCardProps {
   settings: LocalSettingsState;
   models: ModelItem[];
   onUpdateSettings: (patch: Partial<LocalSettingsState>) => void;
-  onDownloadModel: (modelId: string) => void;
+  onDownloadModel: (modelId: string, quantization?: string) => void;
   workerReady: boolean;
   onboarding?: boolean;
+  selectedLlmQuantization?: string;
+  onChangeLlmQuantization?: (modelId: string, quantId: string) => void;
 }
 
 /** Choose the summarizer: the built-in llama.cpp AI, a cloud API (key in the OS secure store),
@@ -64,6 +66,8 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   onDownloadModel,
   workerReady,
   onboarding,
+  selectedLlmQuantization,
+  onChangeLlmQuantization,
 }) => {
   const t = getMessages(locale).summaryEngine;
   const engine = settings.summaryEngine;
@@ -77,6 +81,7 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<CloudTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [localLlmQuantByModel, setLocalLlmQuantByModel] = useState<Record<string, string>>({});
 
   const loadKeys = useCallback(async () => {
     try {
@@ -174,6 +179,24 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   );
 
   const selectedLlm = llmModels.find((m) => m.model_id === settings.defaultLlmModel) ?? null;
+  const activeLlmQuant = selectedLlm
+    ? selectedLlmQuantization ??
+      localLlmQuantByModel[selectedLlm.model_id] ??
+      selectedLlm.selected_quantization ??
+      selectedLlm.available_quantizations.find((q) => q.is_default)?.id ??
+      selectedLlm.available_quantizations[0]?.id ??
+      "q4_k_m"
+    : "q4_k_m";
+  const activeLlmQuantOption = selectedLlm?.available_quantizations.find((q) => q.id === activeLlmQuant) ?? null;
+  const llmQuantDiffers = Boolean(
+    selectedLlm &&
+      selectedLlm.state === "installed" &&
+      activeLlmQuant !== selectedLlm.selected_quantization
+  );
+  const handleSelectLlmQuant = (modelId: string, quantId: string) => {
+    setLocalLlmQuantByModel((prev) => ({ ...prev, [modelId]: quantId }));
+    onChangeLlmQuantization?.(modelId, quantId);
+  };
   const keyConfigured = keys.find((k) => k.provider === provider)?.configured ?? false;
 
   const options: {
@@ -236,8 +259,8 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
         })}
       </div>
 
-      {!workerReady && engine !== "none" && (
-        <p className="muted">{onboarding ? (engine === "cloud" ? t.cloudHint : t.setupHint) : t.settingsHint}</p>
+      {!workerReady && engine !== "none" && !onboarding && (
+        <p className="muted">{t.settingsHint}</p>
       )}
 
       {engine === "builtin" && (
@@ -252,21 +275,29 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                 onChange={(val) => onUpdateSettings({ defaultLlmModel: val })}
               />
             </div>
-            {selectedLlm && (
+            {selectedLlm && (!onboarding || (selectedLlm.state === "installed" && !llmQuantDiffers)) && (
               <div className="row">
-                <StatusBadge tone={selectedLlm.state === "installed" ? "positive" : "notice"} tabular>
-                  {modelState(selectedLlm)}
+                <StatusBadge
+                  tone={selectedLlm.state === "installed" && !llmQuantDiffers ? "positive" : "notice"}
+                  tabular
+                >
+                  {llmQuantDiffers ? t.modelMissing : modelState(selectedLlm)}
                 </StatusBadge>
-                {selectedLlm.state !== "installed" &&
+                {!onboarding &&
+                  (selectedLlm.state !== "installed" || llmQuantDiffers) &&
                   selectedLlm.state !== "downloading" &&
                   selectedLlm.state !== "verifying" && (
                     <Button
                       type="button"
                       styleType="outlined"
                       size="small"
-                      onClick={() => onDownloadModel(selectedLlm.model_id)}
+                      onClick={() => onDownloadModel(selectedLlm.model_id, activeLlmQuant)}
                     >
-                      {t.download} ({formatDownloadBytes(selectedLlm.total_bytes)})
+                      {t.download} (
+                      {formatDownloadBytes(
+                        activeLlmQuantOption?.approx_bytes ?? selectedLlm.total_bytes
+                      )}
+                      )
                     </Button>
                   )}
               </div>
@@ -274,6 +305,17 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
           </div>
           {selectedLlm && t.builtinModelNotes[selectedLlm.model_id] && (
             <div className="muted">{t.builtinModelNotes[selectedLlm.model_id]}</div>
+          )}
+          {selectedLlm && selectedLlm.available_quantizations.length > 0 && (
+            <QuantizationSelector
+              locale={locale}
+              modelId={onboarding ? `onboarding-${selectedLlm.model_id}` : `settings-${selectedLlm.model_id}`}
+              category="llm"
+              options={selectedLlm.available_quantizations}
+              value={activeLlmQuant}
+              disabled={selectedLlm.state === "downloading" || selectedLlm.state === "verifying"}
+              onChange={(quantId) => handleSelectLlmQuant(selectedLlm.model_id, quantId)}
+            />
           )}
         </div>
       )}
@@ -460,9 +502,10 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
   );
 };
 
-export function BuiltinRuntimeRow({ locale, runtime }: {
+export function BuiltinRuntimeRow({ locale, runtime, statusOnly = false }: {
   locale: Locale;
   runtime: ReturnType<typeof useLlmRuntime>;
+  statusOnly?: boolean;
 }) {
   const t = getMessages(locale).summaryEngine;
   return (
@@ -471,9 +514,15 @@ export function BuiltinRuntimeRow({ locale, runtime }: {
         <div className="stack-xs">
           <span className="section-label">{t.runtimeTitle}</span>
           {runtime.installed && <span className="muted">{getMessages(locale).models.python.ready}</span>}
-          <LlmRuntimeProgress locale={locale} runtime={runtime} />
+          {!runtime.installed && !runtime.active && runtime.status?.supported && (
+            <span className="muted tabular-nums">
+              {statusOnly
+                ? `${getMessages(locale).models.python.missingStatus}（${formatDownloadBytes(runtime.status.total_bytes)}）`
+                : t.runtimeHint.replace("{size}", formatDownloadBytes(runtime.status.total_bytes))}
+            </span>
+          )}
         </div>
-        {runtime.status && !runtime.installed && !runtime.active && runtime.status.supported && (
+        {!statusOnly && runtime.status && !runtime.installed && !runtime.active && runtime.status.supported && (
           <Button
             type="button"
             styleType="outlined"
@@ -485,6 +534,9 @@ export function BuiltinRuntimeRow({ locale, runtime }: {
           </Button>
         )}
       </div>
+      {(runtime.active || runtime.error || runtime.status?.state === "failed" || runtime.status?.supported === false) && (
+        <LlmRuntimeProgress locale={locale} runtime={runtime} />
+      )}
     </div>
   );
 }

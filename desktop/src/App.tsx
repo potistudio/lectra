@@ -166,7 +166,9 @@ export const App: React.FC = () => {
     recording_ready: true,
     transcription_ready: false,
   });
-  const [permissionResult, setPermissionResult] = useState<PermissionActionResult | null>(null);
+  const [permissionResults, setPermissionResults] = useState<
+    Partial<Record<PrivacySettingsKind, PermissionActionResult>>
+  >({});
   const [zoomStatus, setZoomStatus] = useState<ZoomWindowStatus | null>(null);
   const [timetableSummary, setTimetableSummary] = useState<TimetableSummary | null>(null);
   const [selfTestByModel, setSelfTestByModel] = useState<Record<string, SelfTestResult | undefined>>({});
@@ -752,7 +754,37 @@ export const App: React.FC = () => {
   const handleRequestMicPermission = async () => {
     try {
       const res = await desktopApi.requestMicrophonePermission();
-      setPermissionResult(res);
+      setPermissionResults((prev) => ({ ...prev, microphone: res }));
+      await refreshPrecheck();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleRequestAudioCapturePermission = async () => {
+    try {
+      const res = await desktopApi.requestAudioCapturePermission();
+      setPermissionResults((prev) => ({ ...prev, audio_capture: res }));
+      await refreshPrecheck();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleRequestScreenRecordingPermission = async () => {
+    try {
+      const res = await desktopApi.requestScreenRecordingPermission();
+      setPermissionResults((prev) => ({ ...prev, screen_recording: res }));
+      await refreshPrecheck();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleRequestAccessibilityPermission = async () => {
+    try {
+      const res = await desktopApi.requestAccessibilityPermission();
+      setPermissionResults((prev) => ({ ...prev, accessibility: res }));
       await refreshPrecheck();
     } catch (err) {
       showError(err);
@@ -1056,7 +1088,7 @@ export const App: React.FC = () => {
                 settings={settings}
                 selfTestByModel={selfTestByModel}
                 testingModelId={testingModelId}
-                permissionResult={permissionResult}
+                permissionResults={permissionResults}
                 asrRuntimeDetection={asrRuntimeDetection}
                 detectingAsrRuntime={detectingAsrRuntime}
                 asrRuntimeDetectError={asrRuntimeDetectError}
@@ -1072,10 +1104,16 @@ export const App: React.FC = () => {
                 onChangeTheme={(th) => void persistSettings({ theme: th })}
                 onRefreshPrecheck={() => void refreshPrecheck()}
                 onRequestMicPermission={() => void handleRequestMicPermission()}
+                onRequestAudioCapturePermission={() => void handleRequestAudioCapturePermission()}
+                onRequestScreenRecordingPermission={() =>
+                  void handleRequestScreenRecordingPermission()
+                }
+                onRequestAccessibilityPermission={() =>
+                  void handleRequestAccessibilityPermission()
+                }
                 onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}
                 onDownloadModel={handleDownloadModel}
                 onDownloadPreset={handleDownloadPreset}
-                {...modelActions}
                 onSelfTestModel={(id) => void handleSelfTestModel(id)}
                 onUpdateSettings={(patch) => void persistSettings(patch)}
                 onCloseReopen={
@@ -1661,6 +1699,8 @@ export const App: React.FC = () => {
               requestedTab={settingsTabRequest}
               zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
               showMacPermissions={precheck.is_macos}
+              micPermissionOk={precheck.audio_permission_ok}
+              screenRecordingPermissionOk={precheck.screen_recording_permission_ok}
               accessibilityPermissionOk={precheck.accessibility_permission_ok}
               settings={settings}
               models={models}
@@ -1682,6 +1722,13 @@ export const App: React.FC = () => {
               {...modelActions}
               onSelfTestModel={(id) => void handleSelfTestModel(id)}
               onRequestMicPermission={() => void handleRequestMicPermission()}
+              onRequestAudioCapturePermission={() => void handleRequestAudioCapturePermission()}
+              onRequestScreenRecordingPermission={() =>
+                void handleRequestScreenRecordingPermission()
+              }
+              onRequestAccessibilityPermission={() =>
+                void handleRequestAccessibilityPermission()
+              }
               onOpenPrivacySettings={(k) => void handleOpenPrivacySettings(k)}
               onOpenOnboarding={() => setReopenedOnboarding(true)}
               timetableSummary={timetableSummary}

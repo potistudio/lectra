@@ -85,6 +85,10 @@ export const QuantizationSelector: React.FC<QuantizationSelectorProps> = ({
         return t.quantization.labels.q4_K_M;
       case "q4_k_m":
         return t.quantization.labels.q4_k_m;
+      case "q3_k_m":
+        return t.quantization.labels.q3_k_m;
+      case "q2_k":
+        return t.quantization.labels.q2_k;
       case "quantized":
         return t.quantization.labels.quantized;
       case "default":
