@@ -1729,7 +1729,7 @@
 
   .live-char {
     /* backwards (not forwards): after the fade, color/opacity transitions take over. */
-    animation: lectra-live-char-in var(--lectra-motion-normal) var(--lectra-ease-out) backwards;
+    animation: lectra-live-char-in var(--lectra-motion-slow) ease-out backwards;
     transition: color var(--lectra-motion-slow) var(--lectra-ease-out),
       opacity var(--lectra-motion-slow) var(--lectra-ease-out);
   }

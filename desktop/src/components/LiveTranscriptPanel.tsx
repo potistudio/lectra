@@ -16,9 +16,11 @@ interface LiveTranscriptPanelProps {
   onOpenSettings: () => void;
 }
 
-/** Per-character fade stagger, so a batch of new text flows in instead of appearing at once. */
-const CHAR_STAGGER_MS = 18;
-const MAX_STAGGER_STEPS = 20;
+/** Clamp for the measured gap between text updates, over which a batch of new text is spread. */
+const MIN_REVEAL_WINDOW_MS = 120;
+const MAX_REVEAL_WINDOW_MS = 700;
+/** Most a character may wait behind earlier ones before the queue is caught up. */
+const MAX_REVEAL_LAG_MS = 500;
 
 function FlowChar({ ch, confirmed, delayMs }: { ch: string; confirmed: boolean; delayMs: number }) {
   // Fixed at mount: changing animation-delay later would restart a finished fade.
@@ -26,30 +28,61 @@ function FlowChar({ ch, confirmed, delayMs }: { ch: string; confirmed: boolean; 
   return (
     <span
       className={`live-char ${confirmed ? "is-confirmed" : "is-tentative"}`}
-      style={{ animationDelay: `${delay}ms` }}
+      style={{ animationDelay: `${Math.round(delay)}ms` }}
     >
       {ch}
     </span>
   );
 }
 
+interface RevealState {
+  chars: string[];
+  /** When the next new character may start fading in (performance.now() clock). */
+  revealAt: number;
+  changedAt: number;
+  /** Smoothed time between text updates. */
+  windowMs: number;
+}
+
 /**
- * Live text rendered per character: new or rewritten characters fade in one after another,
- * and tentative characters ease to the confirmed color when they are promoted.
+ * Live text rendered per character. Text arrives in batches every poll; instead of showing a
+ * batch at once and then pausing, its new characters are spread evenly over the time until the
+ * next batch is expected, in order, so the text flows at a steady pace. Tentative characters
+ * ease to the confirmed color when promoted.
  */
 function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: number }) {
   const chars = Array.from(text);
-  const previous = React.useRef<string[]>([]);
+  const state = React.useRef<RevealState>({ chars: [], revealAt: 0, changedAt: 0, windowMs: 350 });
+  const prev = state.current;
   let unchanged = 0;
   while (
     unchanged < chars.length &&
-    unchanged < previous.current.length &&
-    chars[unchanged] === previous.current[unchanged]
+    unchanged < prev.chars.length &&
+    chars[unchanged] === prev.chars[unchanged]
   ) {
     unchanged += 1;
   }
+  // Render stays pure (StrictMode renders twice): compute here, commit in the effect below.
+  const fresh = chars.length - unchanged;
+  const delays: number[] = [];
+  let next: RevealState = { ...prev, chars };
+  if (fresh > 0) {
+    const now = performance.now();
+    const gap = prev.changedAt ? now - prev.changedAt : prev.windowMs;
+    const windowMs = Math.min(
+      MAX_REVEAL_WINDOW_MS,
+      Math.max(MIN_REVEAL_WINDOW_MS, prev.windowMs * 0.6 + gap * 0.4)
+    );
+    const step = windowMs / fresh;
+    let at = Math.max(now, Math.min(prev.revealAt, now + MAX_REVEAL_LAG_MS));
+    for (let i = 0; i < fresh; i += 1) {
+      delays.push(at - now);
+      at += step;
+    }
+    next = { chars, revealAt: at, changedAt: now, windowMs };
+  }
   React.useEffect(() => {
-    previous.current = chars;
+    state.current = next;
   });
   return (
     <span>
@@ -58,7 +91,7 @@ function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: n
           key={`${i}:${ch}`}
           ch={ch}
           confirmed={i < confirmedChars}
-          delayMs={Math.min(Math.max(i - unchanged, 0), MAX_STAGGER_STEPS) * CHAR_STAGGER_MS}
+          delayMs={i < unchanged ? 0 : delays[i - unchanged]}
         />
       ))}
     </span>
