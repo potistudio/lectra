@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SearchHit, SessionMetadata, formatMsShort } from "@lectra/schema";
 import {
   Badge,
@@ -54,14 +54,17 @@ export const App: React.FC = () => {
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [deviceFilter, setDeviceFilter] = useState("all");
   const [pairingInfo, setPairingInfo] = useState<{ code: string; expires_at: string } | null>(null);
+  const reloadGeneration = useRef(0);
   const t = getMessages(locale);
 
   const reload = useCallback(
     async (overrideToken?: string) => {
       const activeToken = overrideToken !== undefined ? overrideToken : token;
+      const generation = ++reloadGeneration.current;
       setErrorBanner(null);
       try {
         const snap = await serverApi.loadSnapshot(activeToken, locale);
+        if (generation !== reloadGeneration.current) return;
         setSnapshot(snap);
         setSelectedSession((prev) =>
           prev
@@ -71,6 +74,7 @@ export const App: React.FC = () => {
             : snap.sessions[0] ?? null
         );
       } catch (err) {
+        if (generation !== reloadGeneration.current) return;
         setErrorBanner(err instanceof Error ? err.message : String(err));
         setSnapshot((prev) => ({ ...prev, live: false }));
       }
@@ -81,6 +85,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // Demo search hits contain localized titles/excerpts; drop them when the language changes.
+  useEffect(() => {
+    if (!snapshot.live) setSearchHits([]);
+  }, [locale, snapshot.live]);
 
   const handleConnectToken = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,7 +132,7 @@ export const App: React.FC = () => {
   };
 
   const revokeDevice = async (deviceId: string, name: string) => {
-    if (!window.confirm(t.errors.revokeConfirm.replace("{name}", name)))
+    if (!window.confirm(t.errors.revokeConfirm.replace("{name}", () => name)))
       return;
     setErrorBanner(null);
     if (!snapshot.live) {

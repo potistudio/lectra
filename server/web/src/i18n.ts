@@ -38,7 +38,7 @@ export const dict = {
     colAttempts: "試行回数",
     colProgress: "進捗",
     noJobs: "ジョブはまだありません。",
-    mcpTitle: "MCP 読み取り専用公開制御（`PATCH /v1/sessions/{\"{id}\"}/mcp`）",
+    mcpTitle: "MCP 読み取り専用公開制御（`PATCH /v1/sessions/{id}/mcp`）",
     mcpAllowed: "MCP公開中",
     mcpPrivate: "非公開",
     auditTitle: "監査ログ（`GET /v1/audit-logs`・本文/トークン非記録）",
@@ -111,7 +111,7 @@ export const dict = {
     colAttempts: "Attempts",
     colProgress: "Progress",
     noJobs: "No jobs yet.",
-    mcpTitle: "MCP read-only exposure control (`PATCH /v1/sessions/{\"{id}\"}/mcp`)",
+    mcpTitle: "MCP read-only exposure control (`PATCH /v1/sessions/{id}/mcp`)",
     mcpAllowed: "MCP exposed",
     mcpPrivate: "Private",
     auditTitle: "Audit log (`GET /v1/audit-logs`; body/token not recorded)",
@@ -163,8 +163,8 @@ export type Messages = WidenMessages<typeof dict.ja>;
 type MutuallyAssignable<A, B> = WidenMessages<A> extends WidenMessages<B>
   ? WidenMessages<B> extends WidenMessages<A>
     ? true
-    : never
-  : never;
+    : false
+  : false;
 type AssertTrue<T extends true> = T;
 type MessageParity = AssertTrue<MutuallyAssignable<typeof dict.ja, typeof dict.en>>;
 

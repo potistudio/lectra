@@ -1721,8 +1721,8 @@ export type Messages = WidenMessages<typeof dict.ja>;
 type MutuallyAssignable<A, B> = WidenMessages<A> extends WidenMessages<B>
   ? WidenMessages<B> extends WidenMessages<A>
     ? true
-    : never
-  : never;
+    : false
+  : false;
 type AssertTrue<T extends true> = T;
 /** Compile-time guard: ja and en must have exactly the same message keys. */
 type MessageParity = AssertTrue<MutuallyAssignable<typeof dict.ja, typeof dict.en>>;

@@ -148,6 +148,10 @@ async function parseError(res: Response): Promise<string> {
   }
 }
 
+function fillToken(template: string, token: string, value: string): string {
+  return template.replace(token, () => value);
+}
+
 function localizeDemoSnapshot(snapshot: ServerDashboardSnapshot, locale: Locale): ServerDashboardSnapshot {
   const msgs = getMessages(locale);
   return {
@@ -174,7 +178,7 @@ export const serverApi = {
     const headers = authHeaders(token);
     const capRes = await fetch("/v1/capabilities", { headers });
     if (!capRes.ok) {
-      throw new Error(msgs.errors.authOrConnection.replace("{detail}", await parseError(capRes)));
+      throw new Error(fillToken(msgs.errors.authOrConnection, "{detail}", await parseError(capRes)));
     }
     const capData = await capRes.json();
 
@@ -186,8 +190,8 @@ export const serverApi = {
       fetch("/v1/admin/stats", { headers }),
     ]);
 
-    if (!sessRes.ok) throw new Error(msgs.errors.sessionsFetchFailed.replace("{detail}", await parseError(sessRes)));
-    if (!devRes.ok) throw new Error(msgs.errors.devicesFetchFailed.replace("{detail}", await parseError(devRes)));
+    if (!sessRes.ok) throw new Error(fillToken(msgs.errors.sessionsFetchFailed, "{detail}", await parseError(sessRes)));
+    if (!devRes.ok) throw new Error(fillToken(msgs.errors.devicesFetchFailed, "{detail}", await parseError(devRes)));
 
     const sessionsJson = await sessRes.json();
     const devicesJson = await devRes.json();
@@ -238,7 +242,7 @@ export const serverApi = {
       headers: authHeaders(token, true),
       body: JSON.stringify({}),
     });
-    if (!res.ok) throw new Error(getMessages(locale).errors.pairingCodeFailed.replace("{detail}", await parseError(res)));
+    if (!res.ok) throw new Error(fillToken(getMessages(locale).errors.pairingCodeFailed, "{detail}", await parseError(res)));
     return res.json();
   },
 
@@ -248,7 +252,7 @@ export const serverApi = {
       headers: authHeaders(token),
     });
     if (!res.ok && res.status !== 204) {
-      throw new Error(getMessages(locale).errors.revokeFailed.replace("{detail}", await parseError(res)));
+      throw new Error(fillToken(getMessages(locale).errors.revokeFailed, "{detail}", await parseError(res)));
     }
   },
 
@@ -258,7 +262,7 @@ export const serverApi = {
       headers: authHeaders(token, true),
       body: JSON.stringify({ mcp_allowed: mcpAllowed }),
     });
-    if (!res.ok) throw new Error(getMessages(locale).errors.mcpUpdateFailed.replace("{detail}", await parseError(res)));
+    if (!res.ok) throw new Error(fillToken(getMessages(locale).errors.mcpUpdateFailed, "{detail}", await parseError(res)));
     return res.json();
   },
 
@@ -271,7 +275,7 @@ export const serverApi = {
         headers: authHeaders(token, true),
         body: JSON.stringify({ query: trimmed, mode: "hybrid", limit: 20 }),
       });
-      if (!res.ok) throw new Error(getMessages(locale).errors.searchFailed.replace("{detail}", await parseError(res)));
+      if (!res.ok) throw new Error(fillToken(getMessages(locale).errors.searchFailed, "{detail}", await parseError(res)));
       const data = await res.json();
       return data.results ?? [];
     }
@@ -285,7 +289,7 @@ export const serverApi = {
         title: s.title,
         start_ms: 0,
         end_ms: 0,
-        excerpt: getMessages(locale).searchOfflineExcerpt.replace("{title}", s.title),
+        excerpt: fillToken(getMessages(locale).searchOfflineExcerpt, "{title}", s.title),
         score: 0.5,
       }));
   },

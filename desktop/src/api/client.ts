@@ -19,7 +19,20 @@ import { getMessages, type Locale } from "../i18nMessages";
 
 const activeLocale = (): Locale => (i18next.language === "en" ? "en" : "ja");
 const activeMessages = () => getMessages(activeLocale());
-const seedMessages = getMessages(activeLocale());
+// Seed fixtures are stored in the base language and re-resolved for the active locale
+// when returned, so language switches update demo copy without resetting state.
+const seedMessages = getMessages("ja");
+type DemoKey = keyof typeof seedMessages.demo;
+
+function localizeSeedText(value: string, keys: readonly DemoKey[]): string {
+  const ja = getMessages("ja").demo;
+  const en = getMessages("en").demo;
+  const current = activeMessages().demo;
+  for (const key of keys) {
+    if (value === ja[key] || value === en[key]) return current[key];
+  }
+  return value;
+}
 const asLocale = (value: string): Locale => (value === "en" ? "en" : "ja");
 
 declare global {
@@ -943,6 +956,50 @@ let demoModels: ModelItem[] = [
   },
 ];
 
+const DEMO_QUANT_LABEL_KEYS: readonly DemoKey[] = [
+  "quantQ8Reference",
+  "quantQ8High",
+  "quantQ4Capacity",
+  "quantQ4Lightest",
+  "quantQ4Balanced",
+  "quantQ3LowMemory",
+  "quantQ2Ultra",
+  "quantQ5High",
+];
+const DEMO_NOTE_KEYS: readonly DemoKey[] = ["cstrNote", "cstrNoteNanoQ4", "llmBenchmarkNote"];
+
+function localizedDemoCourses(): Course[] {
+  return demoCourses.map((course) => {
+    if (course.course_id === COURSE_STS) {
+      return { ...course, name: localizeSeedText(course.name, ["courseSts"]) };
+    }
+    if (course.course_id === COURSE_ML) {
+      return { ...course, name: localizeSeedText(course.name, ["courseMl"]) };
+    }
+    return { ...course };
+  });
+}
+
+function localizedDemoSessions(): SessionMetadata[] {
+  return demoSessions.map((session) =>
+    session.session_id === SESSION_1
+      ? { ...session, title: localizeSeedText(session.title, ["sessionTitle"]) }
+      : { ...session }
+  );
+}
+
+function localizedDemoModels(): ModelItem[] {
+  return demoModels.map((model) => ({
+    ...model,
+    recommended_profile: localizeSeedText(model.recommended_profile, ["recommendedLowMemory"]),
+    available_quantizations: model.available_quantizations.map((q) => ({
+      ...q,
+      label: localizeSeedText(q.label, DEMO_QUANT_LABEL_KEYS),
+      source_note: q.source_note === null ? null : localizeSeedText(q.source_note, DEMO_NOTE_KEYS),
+    })),
+  }));
+}
+
 let demoMicGranted = false;
 let demoScreenGranted = false;
 let demoAccessibilityGranted = false;
@@ -1178,7 +1235,7 @@ export const desktopApi = {
     if (isTauriRuntime()) {
       return tauriInvoke<Course[]>("list_courses");
     }
-    return [...demoCourses];
+    return localizedDemoCourses();
   },
 
   async createCourse(name: string, code: string | null): Promise<Course> {
@@ -1228,7 +1285,7 @@ export const desktopApi = {
     if (isTauriRuntime()) {
       return tauriInvoke<SessionMetadata[]>("list_sessions");
     }
-    return [...demoSessions];
+    return localizedDemoSessions();
   },
 
   async updateSessionMetadata(
@@ -2227,7 +2284,7 @@ export const desktopApi = {
         error: b.error ?? null,
       }));
     }
-    return demoModels.map((m) => ({ ...m }));
+    return localizedDemoModels();
   },
 
   startModelDownload(
@@ -2275,7 +2332,7 @@ export const desktopApi = {
         ? { ...m, state: "downloading", selected_quantization: quantization ?? m.selected_quantization, progress: 0.1, downloaded_bytes: Math.round(m.total_bytes * 0.1), error: null }
         : m
     );
-    onProgress(demoModels.map((m) => ({ ...m })));
+    onProgress(localizedDemoModels());
 
     const timer = window.setInterval(() => {
       const target = demoModels.find((m) => m.model_id === modelId);
@@ -2291,7 +2348,7 @@ export const desktopApi = {
             ? { ...m, progress: next, downloaded_bytes: Math.round(m.total_bytes * next), state: next >= 1 ? "verifying" : "downloading" }
             : m
         );
-        onProgress(demoModels.map((m) => ({ ...m })));
+        onProgress(localizedDemoModels());
       } else if (target.state === "verifying") {
         window.clearInterval(timer);
         activeDownloadTimers.delete(modelId);
@@ -2300,7 +2357,7 @@ export const desktopApi = {
             ? { ...m, state: "installed", progress: 1, downloaded_bytes: m.total_bytes, sha256_short: "demo7f4e91c2", error: null }
             : m
         );
-        onProgress(demoModels.map((m) => ({ ...m })));
+        onProgress(localizedDemoModels());
       }
     }, 300);
     activeDownloadTimers.set(modelId, timer);
@@ -2319,7 +2376,7 @@ export const desktopApi = {
     demoModels = demoModels.map((m) =>
       m.model_id === modelId ? { ...m, state: "cancelled", progress: 0, downloaded_bytes: 0 } : m
     );
-    return demoModels.map((m) => ({ ...m }));
+    return localizedDemoModels();
   },
 
   async verifyModel(modelId: string): Promise<ModelItem[]> {
@@ -2327,7 +2384,7 @@ export const desktopApi = {
       await tauriInvoke("verify_model", { modelId });
       return desktopApi.listModels();
     }
-    return demoModels.map((m) => ({ ...m }));
+    return localizedDemoModels();
   },
 
   async deleteModel(modelId: string): Promise<ModelItem[]> {
@@ -2340,7 +2397,7 @@ export const desktopApi = {
         ? { ...m, state: "not_installed", progress: 0, downloaded_bytes: 0, sha256_short: null, error: null }
         : m
     );
-    return demoModels.map((m) => ({ ...m }));
+    return localizedDemoModels();
   },
 
   async runModelSelfTest(modelId: string): Promise<SelfTestResult> {

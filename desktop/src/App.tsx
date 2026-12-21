@@ -484,6 +484,13 @@ export const App: React.FC = () => {
     }
   }, [showError]);
 
+  const previousLocaleRef = useRef(locale);
+  useEffect(() => {
+    if (previousLocaleRef.current === locale) return;
+    previousLocaleRef.current = locale;
+    void refreshCore();
+  }, [locale, refreshCore]);
+
   const refreshJobsOnly = useCallback(async () => {
     try {
       const nextJobs = await desktopApi.listJobs();
