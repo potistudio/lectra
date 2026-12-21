@@ -16,7 +16,8 @@ import {
 } from "../api/client";
 import { AsrRuntimePanel } from "../components/AsrRuntimePanel";
 import { QuantizationSelector, formatDownloadBytes } from "../components/QuantizationSelector";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { StorageLocationsCard } from "../components/StorageLocationsCard";
 import { LlmRuntimeProgress, SummaryEngineCard } from "../components/SummaryEngineCard";
 import { useLlmRuntime } from "../hooks/useLlmRuntime";
@@ -167,8 +168,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
     savedResume?.selectedAsrVariant ?? null
   );
   const [requestedPerms, setRequestedPerms] = useState<Partial<Record<PrivacySettingsKind, boolean>>>({});
-  const isJa = locale === "ja";
-  const t = getMessages(locale);
+  const t = useMessages();
+  const { t: translate } = useTranslation();
 
   useEffect(() => {
     if (!asrRuntimeDetection) return;
@@ -369,16 +370,14 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
       title: "Cohere Transcribe 2.0 Nano",
       badge: isRecommendedProfile("local_light")
         ? t.onboarding.recommendedByEngine
-        : isJa
-          ? "450M · 軽量"
-          : "450M · Light",
+        : t.onboarding.lightBadge,
       desc: t.onboarding.lightDesc,
       icon: "cpu",
       iconTone: "sd-icon-positive",
     },
     {
       id: "recording_only",
-      title: isJa ? "録音のみ" : "Recording Only",
+      title: t.onboarding.recordingOnlyTitle,
       badge: "",
       desc: t.onboarding.recordingOnlyHint,
       icon: "mic",
@@ -457,7 +456,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                 leftIcon={<SymIcon name="refresh" size="xs" />}
                 onClick={onRefreshPrecheck}
               >
-                {isJa ? "再チェック" : "Re-check"}
+                {t.onboarding.recheck}
               </Button>
             )}
           </div>
@@ -465,12 +464,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           {precheck.is_macos && (
             <Banner
               type="information"
-              title={isJa ? "macOS の権限について" : "macOS Permissions"}
-              description={
-                isJa
-                  ? "各「許可する」ボタンを押すと macOS の確認ダイアログが表示されます。権限変更時に「終了して再度開く」を求められても、再起動後はこの画面から再開できます。"
-                  : "Click \"Allow\" to open macOS's native permission dialog. If macOS asks to Quit & Reopen, setup automatically resumes from this step."
-              }
+              title={t.onboarding.macosPermissionsTitle}
+              description={t.onboarding.macosPermissionsDesc}
             />
           )}
 
@@ -482,7 +477,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   <div className="row-between">
                     <span className="row section-label">
                       <SymIcon name="mic" size="sm" className="sd-icon-primary" />
-                      {isJa ? "マイク" : "Microphone"}
+                      {t.onboarding.micLabel}
                     </span>
                     <StatusBadge tone={micGranted ? "positive" : "notice"} size="small">
                       {micGranted ? t.onboarding.micGranted : t.onboarding.micUnchecked}
@@ -491,9 +486,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   <div className="muted">
                     {micRes && !micGranted
                       ? t.onboarding.micReasons[micRes.reason] ?? ""
-                      : isJa
-                        ? "対面講義の録音や自分の声の同時録音に使います。"
-                        : "Used for in-person lecture recording and your own voice track."}
+                      : t.onboarding.micDesc}
                   </div>
                   {(!micGranted || micInteracted) && (
                     <div className="row">
@@ -504,7 +497,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                           leftIcon={<SymIcon name="mic" size="xs" />}
                           onClick={() => triggerPermission("microphone", onRequestMicPermission)}
                         >
-                          {isJa ? "許可する" : "Allow"}
+                          {t.common.allow}
                         </Button>
                       )}
                       {micInteracted && (
@@ -514,7 +507,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                           leftIcon={<SymIcon name="external-link" size="xs" />}
                           onClick={() => onOpenPrivacySettings("microphone")}
                         >
-                          {isJa ? "システム設定を開く" : "Open System Settings"}
+                          {t.common.openSystemSettings}
                         </Button>
                       )}
                     </div>
@@ -526,7 +519,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   <div className="row-between">
                     <span className="row section-label">
                       <SymIcon name="volume-high" size="sm" className="sd-icon-primary" />
-                      {isJa ? "システム音声（Zoom 録音）" : "System Audio (Zoom Capture)"}
+                      {t.onboarding.systemAudioLabel}
                     </span>
                     <StatusBadge
                       tone={audioCapGranted ? "positive" : audioCapInteracted ? "primary" : "notice"}
@@ -535,18 +528,14 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                       {audioCapGranted
                         ? t.onboarding.micGranted
                         : audioCapInteracted
-                          ? isJa
-                            ? "確認済み"
-                            : "Requested"
+                          ? t.onboarding.requested
                           : t.onboarding.micUnchecked}
                     </StatusBadge>
                   </div>
                   <div className="muted">
                     {audioCapRes
                       ? t.onboarding.audioCaptureReasons[audioCapRes.reason] ?? ""
-                      : isJa
-                        ? "Zoom の講義音声だけを取り込むために使います（macOS 14.2+）。"
-                        : "Used to capture only Zoom lecture audio (macOS 14.2+)."}
+                      : t.onboarding.systemAudioDesc}
                   </div>
                   <div className="row">
                     {!audioCapGranted && (
@@ -558,7 +547,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                           triggerPermission("audio_capture", onRequestAudioCapturePermission)
                         }
                       >
-                        {isJa ? "許可する" : "Allow"}
+                        {t.common.allow}
                       </Button>
                     )}
                     {audioCapInteracted && (
@@ -568,7 +557,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                         leftIcon={<SymIcon name="external-link" size="xs" />}
                         onClick={() => onOpenPrivacySettings("audio_capture")}
                       >
-                        {isJa ? "システム音声の設定" : "System Audio Settings"}
+                        {t.common.systemAudioSettings}
                       </Button>
                     )}
                   </div>
@@ -579,7 +568,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   <div className="row-between">
                     <span className="row section-label">
                       <SymIcon name="video" size="sm" className="sd-icon-primary" />
-                      {isJa ? "画面収録（Zoom 会議名）" : "Screen Recording (Zoom Title)"}
+                      {t.onboarding.screenRecordingLabel}
                     </span>
                     <StatusBadge tone={screenGranted ? "positive" : "notice"} size="small">
                       {screenGranted ? t.onboarding.micGranted : t.onboarding.micUnchecked}
@@ -588,9 +577,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   <div className="muted">
                     {screenRes && !screenGranted
                       ? t.onboarding.screenRecordingReasons[screenRes.reason] ?? ""
-                      : isJa
-                        ? "Zoom の会議名を読み取って自動タイトル入力・自動録音に使います（画面録画は行いません）。"
-                        : "Reads Zoom window titles for auto-titling and auto-recording (never records screen video)."}
+                      : t.onboarding.screenRecordingDesc}
                   </div>
                   {(!screenGranted || screenInteracted) && (
                     <div className="row">
@@ -603,7 +590,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                             triggerPermission("screen_recording", onRequestScreenRecordingPermission)
                           }
                         >
-                          {isJa ? "許可する" : "Allow"}
+                          {t.common.allow}
                         </Button>
                       )}
                       {screenInteracted && (
@@ -613,7 +600,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                           leftIcon={<SymIcon name="external-link" size="xs" />}
                           onClick={() => onOpenPrivacySettings("screen_recording")}
                         >
-                          {isJa ? "画面収録の設定" : "Screen Recording Settings"}
+                          {t.common.screenRecordingSettings}
                         </Button>
                       )}
                     </div>
@@ -625,7 +612,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   <div className="row-between">
                     <span className="row section-label">
                       <SymIcon name="shield" size="sm" className="sd-icon-primary" />
-                      {isJa ? "アクセシビリティ（Zoom 自動参加）" : "Accessibility (Zoom Auto-Join)"}
+                      {t.onboarding.accessibilityLabel}
                     </span>
                     <StatusBadge tone={accessGranted ? "positive" : "notice"} size="small">
                       {accessGranted ? t.onboarding.micGranted : t.onboarding.micUnchecked}
@@ -634,9 +621,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                   <div className="muted">
                     {accessRes && !accessGranted
                       ? t.onboarding.accessibilityReasons[accessRes.reason] ?? ""
-                      : isJa
-                        ? "Zoom の参加確認画面を自動で進めるために使います。"
-                        : "Used to automatically confirm Zoom pre-join dialogs."}
+                      : t.onboarding.accessibilityDesc}
                   </div>
                   {(!accessGranted || accessInteracted) && (
                     <div className="row">
@@ -649,7 +634,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                             triggerPermission("accessibility", onRequestAccessibilityPermission)
                           }
                         >
-                          {isJa ? "許可する" : "Allow"}
+                          {t.common.allow}
                         </Button>
                       )}
                       {accessInteracted && (
@@ -659,7 +644,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                           leftIcon={<SymIcon name="external-link" size="xs" />}
                           onClick={() => onOpenPrivacySettings("accessibility")}
                         >
-                          {isJa ? "アクセシビリティ設定を開く" : "Open Accessibility Settings"}
+                          {t.onboarding.openAccessibilitySettings}
                         </Button>
                       )}
                     </div>
@@ -671,7 +656,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             <StorageLocationsCard locale={locale} />
 
             <div className="card-subtle stack-sm">
-              <div className="section-label">{isJa ? "表示設定" : "Appearance"}</div>
+              <div className="section-label">{t.onboarding.appearanceTitle}</div>
               <div className="row-between">
                 <div className="row">
                   <Button
@@ -717,7 +702,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               <div className="switch-row">
                 <Switch
                   label={
-                    isJa ? "Zoom の会議名をタイトルに使う" : "Use the Zoom meeting name as the title"
+                    t.settings.zoomAutoFillTitle
                   }
                   checked={settings.zoomAutoFillTitle}
                   onCheckedChange={(details) =>
@@ -933,7 +918,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             <div className="card-subtle stack-sm">
               <div className="row-between">
                 <strong className="section-label">
-                  {isJa ? "選択した実行環境とモデル" : "Selected runtimes & models"}
+                  {t.onboarding.selectedSummary}
                 </strong>
                 <Button
                   type="button"
@@ -1049,7 +1034,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                           value={downloading && !starting ? percent : undefined}
                           max={100}
                           className="sd-progress-full"
-                          aria-label={t.models.progressAriaLabel.replace("{name}", name)}
+                          aria-label={translate("models.progressAriaLabel", { name })}
                         />
                       )}
                       {model?.error && <div className="muted">{model.error}</div>}
@@ -1073,7 +1058,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
                     leftIcon={<SymIcon name="play-circle" size="xs" />}
                     onClick={() => onSelfTestModel(m.model_id)}
                   >
-                    {m.display_name} {isJa ? "動作チェック" : "Check"}
+                    {m.display_name} {t.onboarding.check}
                   </Button>
                 ))}
             </div>
@@ -1109,7 +1094,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             setStep((s) => (recordingOnly && s === 5 ? 3 : Math.max(1, s - 1)) as Step)
           }
         >
-          {isJa ? "戻る" : "Back"}
+          {t.common.back}
         </Button>
 
         {step < 5 ? (
@@ -1123,7 +1108,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
               setStep((s) => (recordingOnly && s === 3 ? 5 : Math.min(5, s + 1)) as Step)
             }
           >
-            {isJa ? "次へ" : "Next"}
+            {t.common.next}
           </Button>
         ) : (
           <Button
@@ -1134,7 +1119,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
             leftIcon={<SymIcon name="check-circle" size="sm" />}
             onClick={onComplete}
           >
-            {isJa ? "完了" : "Done"}
+            {t.common.done}
           </Button>
         )}
       </div>

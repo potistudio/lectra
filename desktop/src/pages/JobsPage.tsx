@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Job, SessionMetadata } from "@lectra/schema";
 import { Banner, Button, IconButton, ProgressIndicator } from "@serendie/ui";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
 import { EmptyState, StatusBadge, SymIcon } from "../components/SerendieControls";
 
 type JobFilter = "all" | "active" | "succeeded" | "failed";
@@ -27,7 +27,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   onClearFinishedJobs,
   onOpenSession,
 }) => {
-  const t = getMessages(locale);
+  const t = useMessages();
   const [filter, setFilter] = useState<JobFilter>("all");
   const [retryingId, setRetryingId] = useState<string | null>(null);
 
@@ -216,7 +216,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                 {job.error && (
                   <Banner
                     type="error"
-                    title={locale === "ja" ? "ジョブエラー" : "Job Error"}
+                    title={t.jobs.errorTitle}
                     description={job.error}
                   />
                 )}

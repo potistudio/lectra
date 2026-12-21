@@ -15,7 +15,7 @@ importers:
         version: link:../shared/schema
       '@serendie/design-token':
         specifier: ^1.4.6
-        version: 1.4.6(postcss@8.5.34)
+        version: 1.4.6(debug@4.4.3)(postcss@8.5.34)
       '@serendie/ui':
         specifier: ^3.7.3
         version: 3.7.3(@ark-ui/react@5.40.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -28,6 +28,9 @@ importers:
       '@tauri-apps/plugin-updater':
         specifier: ^2.14.1
         version: 2.14.1
+      i18next:
+        specifier: ^27.2.15
+        version: 27.2.15(typescript@5.9.3)
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -37,6 +40,9 @@ importers:
       react-dom:
         specifier: ^19.1.0
         version: 19.3.1(react@19.3.1)
+      react-i18next:
+        specifier: ^18.0.4
+        version: 18.0.4(@types/react@19.3.3)(i18next@27.2.15(typescript@5.9.3))(react@19.3.1)(typescript@5.9.3)
     devDependencies:
       '@tauri-apps/cli':
         specifier: ^2.13.0
@@ -1621,6 +1627,18 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
+  html-parse-stringify@4.0.1:
+    resolution: {integrity: sha512-0zHsZJrK7S3K2aucXWL6ycoYJ/iNtIcFHC/nYQgFklPtrv5LpJctIiSCroWZWeuoXvuyFdzp6KzjJQ+OT5MfFw==}
+
+  i18next@27.2.15:
+    resolution: {integrity: sha512-DugSlmNSb3gaEa7Hm+DZgAJGx8D6U35fadkAbVHTwxL6JGOPX3yS7QfkAFwxzThl2xOoVk1CSRdaLazQ7wm+Ww==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      typescript: ^5 || ^6 || ^7
+    peerDependenciesMeta:
+      typescript:
+        optional: true
+
   internmap@1.0.1:
     resolution: {integrity: sha512-lDB5YccMydFBtasVtxnZ3MRBHuaoE8GKsppq+EchKL2U4nK/DmEpPHNH8MZe5HkMtpSiTSOZwfN0tzYjO/lJEw==}
 
@@ -1768,6 +1786,20 @@ packages:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
     peerDependencies:
       react: ^19.3.1
+
+  react-i18next@18.0.4:
+    resolution: {integrity: sha512-RxdUjIJJXFtPy1V431Nq3C8kyZ00X19QUDMrKio8BvsvzNS+D6AyIe2RdY3QVABf9r56yacqz5rTZq9uxW+dXw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@types/react': '*'
+      i18next: '>= 27.0.1'
+      react: '>= 18.0.0'
+      typescript: ^5 || ^6 || ^7
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+      typescript:
+        optional: true
 
   react-refresh@0.17.0:
     resolution: {integrity: sha512-z6F7K9bV85EfseRCp2bzrpyQ0Gkw1uLoCel9XBVWPg/TjRj94SkJzUTGfOa4bs7iJvBWtQG0Wq7wnI0syw3EBQ==}
@@ -2694,9 +2726,42 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.70.0':
     optional: true
 
+  '@serendie/design-token@1.4.6(debug@4.4.3)(postcss@8.5.34)':
+    dependencies:
+      '@serendie/figma-utils': 0.1.1(debug@4.4.3)(postcss@8.5.34)
+      tsx: 4.23.15
+      typescript: 5.9.3
+    transitivePeerDependencies:
+      - '@microsoft/api-extractor'
+      - '@swc/core'
+      - debug
+      - jiti
+      - postcss
+      - supports-color
+      - yaml
+
   '@serendie/design-token@1.4.6(postcss@8.5.34)':
     dependencies:
       '@serendie/figma-utils': 0.1.1(postcss@8.5.34)
+      tsx: 4.23.15
+      typescript: 5.9.3
+    transitivePeerDependencies:
+      - '@microsoft/api-extractor'
+      - '@swc/core'
+      - debug
+      - jiti
+      - postcss
+      - supports-color
+      - yaml
+
+  '@serendie/figma-utils@0.1.1(debug@4.4.3)(postcss@8.5.34)':
+    dependencies:
+      axios: 1.15.0(debug@4.4.3)
+      chalk: 5.6.2
+      commander: 13.1.0
+      deepmerge: 4.3.1
+      dotenv: 16.6.1
+      tsup: 8.5.1(postcss@8.5.34)(tsx@4.23.15)(typescript@5.9.3)
       tsx: 4.23.15
       typescript: 5.9.3
     transitivePeerDependencies:
@@ -3481,6 +3546,14 @@ snapshots:
     transitivePeerDependencies:
       - debug
 
+  axios@1.15.0(debug@4.4.3):
+    dependencies:
+      follow-redirects: 1.16.3(debug@4.4.3)
+      form-data: 4.0.7
+      proxy-from-env: 2.1.0
+    transitivePeerDependencies:
+      - debug
+
   baseline-browser-mapping@2.11.42: {}
 
   browserslist@4.29.6:
@@ -3725,6 +3798,10 @@ snapshots:
 
   follow-redirects@1.16.3: {}
 
+  follow-redirects@1.16.3(debug@4.4.3):
+    optionalDependencies:
+      debug: 4.4.3
+
   form-data@4.0.7:
     dependencies:
       asynckit: 0.4.0
@@ -3769,6 +3846,12 @@ snapshots:
   hasown@2.0.4:
     dependencies:
       function-bind: 1.1.2
+
+  html-parse-stringify@4.0.1: {}
+
+  i18next@27.2.15(typescript@5.9.3):
+    optionalDependencies:
+      typescript: 5.9.3
 
   internmap@1.0.1: {}
 
@@ -3876,6 +3959,15 @@ snapshots:
     dependencies:
       react: 19.3.1
       scheduler: 0.28.0
+
+  react-i18next@18.0.4(@types/react@19.3.3)(i18next@27.2.15(typescript@5.9.3))(react@19.3.1)(typescript@5.9.3):
+    dependencies:
+      html-parse-stringify: 4.0.1
+      i18next: 27.2.15(typescript@5.9.3)
+      react: 19.3.1
+    optionalDependencies:
+      '@types/react': 19.3.3
+      typescript: 5.9.3
 
   react-refresh@0.17.0: {}
 

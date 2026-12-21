@@ -1,7 +1,45 @@
 export type Locale = "ja" | "en";
 
-const dict = {
+export const dict = {
   ja: {
+    demo: {
+      browserCrispAsr: "ブラウザデモ: crispasr 0.8.58 ({variant})",
+      courseSts: "科学技術社会論",
+      courseMl: "音声情報処理特論",
+      sessionTitle: "科学技術社会論 第10回 — AIガバナンスと説明責任（ブラウザデモ）",
+      segment1: "えーと、第10回ではAIシステムの説明責任と監査ログの保存設計について議論します。",
+      segment2: "課題レポートの締切は12月18日金曜日23時59分です。",
+      summaryMarkdown: "### 要約（ブラウザデモ）\n- AIシステムの説明責任と監査ログ設計\n- レポート締切: 12月18日(金) 23:59",
+      cstrNote: "配布者(cstr)による計測。第三者検証ではない",
+      cstrNoteNanoQ4: "配布者(cstr)による計測。第三者検証ではない。WER は未公表（CER 0.72%）",
+      llmBenchmarkNote: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)",
+      recommendedLowMemory: "省メモリ",
+      quantQ8Reference: "Q8_0 (推奨 · 基準とほぼ同一)",
+      quantQ4Capacity: "Q4_K (省容量)",
+      quantQ4Lightest: "Q4_K (最軽量)",
+      quantQ8High: "Q8_0 (高精度)",
+      quantQ4Balanced: "Q4_K_M (推奨 · バランス)",
+      quantQ3LowMemory: "Q3_K_M (省メモリ)",
+      quantQ2Ultra: "Q2_K (超軽量 · UD-XL)",
+      quantQ5High: "Q5_K_M (高精度)",
+      newRecordingTitle: "新規ローカル録音",
+      newChatTitle: "新しいチャット",
+      exportTimestampWarning: "{format} の必須タイムスタンプは無効化できないため自動付与しました。",
+      connectionTestOk: "接続テスト成功（デモ）",
+      storageDesktopOnly: "保存先の変更はデスクトップアプリで利用できます。",
+      nativePickerDesktopOnly: "ネイティブファイル選択はデスクトップアプリ (.app) で利用できます。",
+      transcribeDesktopOnly: "実文字起こしはデスクトップアプリで実行してください。",
+      customSummaryDesktopOnly: "カスタム要約はデスクトップアプリの AI 要約エンジンで利用できます。",
+      noTranscriptToSummarize: "要約対象の文字起こしがありません。",
+      selfTestPassed: "セルフテストに合格しました",
+      selfTestFailed: "テスト未通過（モデルまたはランタイム未導入）",
+      selfTestBrowserDemo: "ブラウザデモ: 実機セルフテストはデスクトップアプリで実行されます",
+      runtimeDemoReason: "ブラウザデモ: NVIDIA GeForce RTX 4070 Ti / driver 621.40 / sm_89 → CUDA",
+      precheckRecommendedHint: "Apple Silicon 16GB+ / Windows GPU VRAM 8-12GB+ 推奨",
+      precheckBrowserHint: "デスクトップアプリ (.app) で実機チェックが実行されます",
+      zoomRawTitle: "科学技術社会論 第12回 - Zoom",
+      zoomSuggestedTitle: "科学技術社会論 第12回",
+    },
     liveRecording: {
       title: "ライブ文字起こし",
       desktopOnly: "デスクトップアプリで利用できます。",
@@ -21,6 +59,19 @@ const dict = {
       answerError: "回答を取得できません。設定 → AI・モデル → 要約の設定を確認してください。",
     },
     common: {
+      screenRecordingSettings: "画面収録の設定",
+      systemAudioSettings: "システム音声の設定",
+      openSystemSettings: "システム設定を開く",
+      done: "完了",
+      next: "次へ",
+      back: "戻る",
+      allow: "許可する",
+      stop: "停止",
+      completed: "完了",
+      confirmTitle: "確認",
+      caution: "注意",
+      notice: "通知",
+      error: "エラー",
       themeDark: "ダーク",
       themeLight: "ライト",
       close: "閉じる",
@@ -77,6 +128,7 @@ const dict = {
       moved: "{size} をコピーしました。再起動します…",
     },
     summaryEngine: {
+      setupFailed: "セットアップ失敗",
       title: "要約",
       builtinTitle: "内蔵 AI",
       builtinDesc: "Lectra の中でモデルを動かして要約します。別アプリは不要で、外部には送信しません。",
@@ -209,6 +261,14 @@ const dict = {
       idle: "待機中",
     },
     home: {
+      elapsed: "録音時間",
+      zoomCheck: "Zoom 確認",
+      zoomIdle: "Zoom 待機中",
+      zoomInMeeting: "Zoom 会議中",
+      zoomCheckWindow: "Zoom 会議ウィンドウを再確認",
+      useTitle: "タイトルに反映",
+      zoomCourse: "科目：{course}",
+      zoomDetected: "Zoom 会議を検出:",
       recorderTitle: "録音",
       sessionPlaceholder: "講義タイトル",
       startRec: "録音開始",
@@ -241,6 +301,9 @@ const dict = {
       renamedNotice: "名前を「{title}」に変更しました。",
     },
     library: {
+      demoSoftDeleted: "ゴミ箱に移動しました。",
+      demoHardDeleted: "完全に削除しました。",
+      residualCopiesNotice: "{notice}（同期先に残存: {paths}）",
       allCourses: "すべての科目",
       unassignedCourse: "未分類",
       trashTab: "ゴミ箱",
@@ -295,6 +358,8 @@ const dict = {
       emptyDesc: "検索語や科目の絞り込みを変更するか、新しく録音してください。",
     },
     detail: {
+      transcribeUnavailable: "文字起こしを実行できませんでした（対応モデル/ランタイム未導入）。",
+      transcribeDone: "文字起こしが完了しました。",
       play: "再生",
       pause: "一時停止",
       audioTimeline: "音声の再生位置",
@@ -435,6 +500,9 @@ const dict = {
       backToLibrary: "ライブラリへ戻る",
     },
     generation: {
+      providerLocal: "ローカル AI",
+      providerCloud: "クラウド API",
+      providerCustom: "カスタム API",
       stages: {
         starting: "AI エンジンを準備しています…",
         startingCloud: "{provider} に接続しています…",
@@ -492,6 +560,7 @@ const dict = {
       ],
     },
     jobs: {
+      errorTitle: "ジョブエラー",
       kinds: { asr: "文字起こし", summarize: "要約", embed: "検索用インデックス", export_sync: "同期" } as Record<string, string>,
       statuses: { queued: "待機中", running: "実行中", succeeded: "完了", failed: "失敗", cancelled: "キャンセル" } as Record<string, string>,
       filterAll: "すべて",
@@ -511,6 +580,22 @@ const dict = {
       empty: "ジョブはありません。",
     },
     settings: {
+      modelsHeading: "モデル",
+      accessibilitySettings: "アクセシビリティ設定",
+      micSettings: "マイク設定",
+      allowAccessibility: "アクセシビリティを許可",
+      allowScreenRecording: "画面収録を許可",
+      allowSystemAudio: "システム音声を許可",
+      allowMicrophone: "マイクを許可",
+      macosPermissionsHeading: "macOS の権限",
+      openAccessibilitySettings: "アクセシビリティ設定を開く",
+      zoomAutoFillTitle: "Zoom の会議名をタイトルに使う",
+      tabStorage: "ストレージ",
+      tabAiModels: "AI・モデル",
+      tabGeneral: "一般・録音",
+      executionTargetServerOnly: "サーバーのみ",
+      executionTargetServerPreferred: "サーバー優先",
+      executionTargetLocal: "この PC",
       appearanceTitle: "表示・言語",
       languageLabel: "言語",
       themeLabel: "テーマ",
@@ -694,6 +779,24 @@ const dict = {
       },
     },
     onboarding: {
+      check: "動作チェック",
+      selectedSummary: "選択した実行環境とモデル",
+      appearanceTitle: "表示設定",
+      openAccessibilitySettings: "アクセシビリティ設定を開く",
+      accessibilityDesc: "Zoom の参加確認画面を自動で進めるために使います。",
+      accessibilityLabel: "アクセシビリティ（Zoom 自動参加）",
+      screenRecordingDesc: "Zoom の会議名を読み取って自動タイトル入力・自動録音に使います（画面録画は行いません）。",
+      screenRecordingLabel: "画面収録（Zoom 会議名）",
+      systemAudioDesc: "Zoom の講義音声だけを取り込むために使います（macOS 14.2+）。",
+      requested: "確認済み",
+      systemAudioLabel: "システム音声（Zoom 録音）",
+      micDesc: "対面講義の録音や自分の声の同時録音に使います。",
+      micLabel: "マイク",
+      macosPermissionsDesc: "各「許可する」ボタンを押すと macOS の確認ダイアログが表示されます。権限変更時に「終了して再度開く」を求められても、再起動後はこの画面から再開できます。",
+      macosPermissionsTitle: "macOS の権限について",
+      recheck: "再チェック",
+      recordingOnlyTitle: "録音のみ",
+      lightBadge: "450M · 軽量",
       micGranted: "許可済み",
       micUnchecked: "未確認",
       micReasons: {
@@ -749,6 +852,44 @@ const dict = {
     },
   },
   en: {
+    demo: {
+      browserCrispAsr: "Browser demo: crispasr 0.8.58 ({variant})",
+      courseSts: "Science, Technology & Society",
+      courseMl: "Advanced Speech Information Processing",
+      sessionTitle: "Science, Technology & Society #10 — AI Governance and Accountability (Browser demo)",
+      segment1: "Well, in session 10 we discuss accountability of AI systems and how to design audit log retention.",
+      segment2: "The assignment report is due Friday, December 18, at 23:59.",
+      summaryMarkdown: "### Summary (Browser demo)\n- AI system accountability and audit log design\n- Report deadline: Fri, Dec 18, 23:59",
+      cstrNote: "Measured by the distributor (cstr). Not independently verified.",
+      cstrNoteNanoQ4: "Measured by the distributor (cstr). Not independently verified. WER not published (CER 0.72%).",
+      llmBenchmarkNote: "Official public benchmarks of the base model (MMLU-Pro / GPQA Diamond)",
+      recommendedLowMemory: "Low memory",
+      quantQ8Reference: "Q8_0 (Recommended · near-reference)",
+      quantQ4Capacity: "Q4_K (Space-saving)",
+      quantQ4Lightest: "Q4_K (Lightest)",
+      quantQ8High: "Q8_0 (High accuracy)",
+      quantQ4Balanced: "Q4_K_M (Recommended · Balanced)",
+      quantQ3LowMemory: "Q3_K_M (Low memory)",
+      quantQ2Ultra: "Q2_K (Ultra light · UD-XL)",
+      quantQ5High: "Q5_K_M (High accuracy)",
+      newRecordingTitle: "New local recording",
+      newChatTitle: "New chat",
+      exportTimestampWarning: "Automatic timestamps were added because {format} requires them.",
+      connectionTestOk: "Demo connection OK",
+      storageDesktopOnly: "Changing the storage location is available in the desktop app.",
+      nativePickerDesktopOnly: "Native file picking is available in the desktop app (.app).",
+      transcribeDesktopOnly: "Run transcription in the desktop app.",
+      customSummaryDesktopOnly: "Custom summaries are available with the desktop app's AI summary engine.",
+      noTranscriptToSummarize: "There is no transcript to summarize.",
+      selfTestPassed: "Self-test passed",
+      selfTestFailed: "Self-test failed (model or runtime not installed)",
+      selfTestBrowserDemo: "Browser demo: run the real self-test in the desktop app.",
+      runtimeDemoReason: "Browser demo: NVIDIA GeForce RTX 4070 Ti / driver 621.40 / sm_89 → CUDA",
+      precheckRecommendedHint: "Recommended: Apple Silicon 16GB+ / Windows GPU VRAM 8-12GB+",
+      precheckBrowserHint: "Real checks run in the desktop app (.app).",
+      zoomRawTitle: "Science, Technology & Society #12 - Zoom",
+      zoomSuggestedTitle: "Science, Technology & Society #12",
+    },
     liveRecording: {
       title: "Live Transcript",
       desktopOnly: "Available in the desktop app.",
@@ -768,6 +909,19 @@ const dict = {
       answerError: "Couldn't get an answer. Check your summary AI settings in Settings → AI & Models.",
     },
     common: {
+      screenRecordingSettings: "Screen Recording Settings",
+      systemAudioSettings: "System Audio Settings",
+      openSystemSettings: "Open System Settings",
+      done: "Done",
+      next: "Next",
+      back: "Back",
+      allow: "Allow",
+      stop: "Stop",
+      completed: "Completed",
+      confirmTitle: "Warning",
+      caution: "Notice",
+      notice: "Notice",
+      error: "Error",
       themeDark: "Dark",
       themeLight: "Light",
       close: "Close",
@@ -824,6 +978,7 @@ const dict = {
       moved: "Copied {size}. Restarting…",
     },
     summaryEngine: {
+      setupFailed: "Setup Failed",
       title: "Summaries",
       builtinTitle: "Built-in AI",
       builtinDesc: "Runs the model inside Lectra. No extra app; nothing is sent out.",
@@ -956,6 +1111,14 @@ const dict = {
       idle: "Idle",
     },
     home: {
+      elapsed: "Elapsed",
+      zoomCheck: "Check Zoom",
+      zoomIdle: "Zoom Idle",
+      zoomInMeeting: "Zoom In Meeting",
+      zoomCheckWindow: "Check active Zoom window",
+      useTitle: "Use Title",
+      zoomCourse: "Course: {course}",
+      zoomDetected: "Zoom Meeting Detected:",
       recorderTitle: "Record",
       sessionPlaceholder: "Lecture title",
       startRec: "Start Recording",
@@ -988,6 +1151,9 @@ const dict = {
       renamedNotice: "Renamed to \"{title}\".",
     },
     library: {
+      demoSoftDeleted: "Moved to Trash.",
+      demoHardDeleted: "Permanently deleted.",
+      residualCopiesNotice: "{notice} (remaining at sync target: {paths})",
       allCourses: "All Courses",
       unassignedCourse: "Unassigned",
       trashTab: "Trash",
@@ -1042,6 +1208,8 @@ const dict = {
       emptyDesc: "Try adjusting your filters or record a new lecture.",
     },
     detail: {
+      transcribeUnavailable: "Could not run transcription (model or runtime not installed).",
+      transcribeDone: "Transcription complete.",
       play: "Play",
       pause: "Pause",
       audioTimeline: "Audio timeline",
@@ -1182,6 +1350,9 @@ const dict = {
       backToLibrary: "Back to Library",
     },
     generation: {
+      providerLocal: "Local AI",
+      providerCloud: "Cloud API",
+      providerCustom: "Custom API",
       stages: {
         starting: "Preparing the local AI engine…",
         startingCloud: "Connecting to {provider}…",
@@ -1239,6 +1410,7 @@ const dict = {
       ],
     },
     jobs: {
+      errorTitle: "Job Error",
       kinds: { asr: "Transcription", summarize: "Summary", embed: "Search index", export_sync: "Sync" } as Record<string, string>,
       statuses: { queued: "Queued", running: "Running", succeeded: "Done", failed: "Failed", cancelled: "Cancelled" } as Record<string, string>,
       filterAll: "All",
@@ -1258,6 +1430,22 @@ const dict = {
       empty: "No jobs.",
     },
     settings: {
+      modelsHeading: "Models",
+      accessibilitySettings: "Accessibility Settings",
+      micSettings: "Microphone Settings",
+      allowAccessibility: "Allow Accessibility",
+      allowScreenRecording: "Allow Screen Recording",
+      allowSystemAudio: "Allow System Audio",
+      allowMicrophone: "Allow Microphone",
+      macosPermissionsHeading: "macOS Permissions",
+      openAccessibilitySettings: "Accessibility Settings",
+      zoomAutoFillTitle: "Use the Zoom meeting name as the title",
+      tabStorage: "Storage",
+      tabAiModels: "AI & Models",
+      tabGeneral: "General & Recording",
+      executionTargetServerOnly: "Server only",
+      executionTargetServerPreferred: "Server preferred",
+      executionTargetLocal: "This PC",
       appearanceTitle: "Appearance & Language",
       languageLabel: "Language",
       themeLabel: "Theme",
@@ -1441,6 +1629,24 @@ const dict = {
       },
     },
     onboarding: {
+      check: "Check",
+      selectedSummary: "Selected runtimes & models",
+      appearanceTitle: "Appearance",
+      openAccessibilitySettings: "Open Accessibility Settings",
+      accessibilityDesc: "Used to automatically confirm Zoom pre-join dialogs.",
+      accessibilityLabel: "Accessibility (Zoom Auto-Join)",
+      screenRecordingDesc: "Reads Zoom window titles for auto-titling and auto-recording (never records screen video).",
+      screenRecordingLabel: "Screen Recording (Zoom Title)",
+      systemAudioDesc: "Used to capture only Zoom lecture audio (macOS 14.2+).",
+      requested: "Requested",
+      systemAudioLabel: "System Audio (Zoom Capture)",
+      micDesc: "Used for in-person lecture recording and your own voice track.",
+      micLabel: "Microphone",
+      macosPermissionsDesc: "Click \"Allow\" to open macOS's native permission dialog. If macOS asks to Quit & Reopen, setup automatically resumes from this step.",
+      macosPermissionsTitle: "macOS Permissions",
+      recheck: "Re-check",
+      recordingOnlyTitle: "Recording Only",
+      lightBadge: "450M · Light",
       micGranted: "Allowed",
       micUnchecked: "Not checked",
       micReasons: {
@@ -1497,6 +1703,26 @@ const dict = {
   },
 } as const;
 
-export function getMessages(locale: Locale) {
+/** Message dictionary shape with widened string leaves (ja is the reference). */
+type WidenMessages<T> = T extends string
+  ? string
+  : T extends readonly unknown[]
+    ? { readonly [K in keyof T]: WidenMessages<T[K]> }
+    : T extends object
+      ? { [K in keyof T]: WidenMessages<T[K]> }
+      : T;
+
+export type Messages = WidenMessages<typeof dict.ja>;
+
+type MutuallyAssignable<A, B> = WidenMessages<A> extends WidenMessages<B>
+  ? WidenMessages<B> extends WidenMessages<A>
+    ? true
+    : never
+  : never;
+type AssertTrue<T extends true> = T;
+/** Compile-time guard: ja and en must have exactly the same message keys. */
+type MessageParity = AssertTrue<MutuallyAssignable<typeof dict.ja, typeof dict.en>>;
+
+export function getMessages(locale: Locale): Messages {
   return dict[locale];
 }

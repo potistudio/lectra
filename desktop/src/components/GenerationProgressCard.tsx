@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, ProgressIndicator } from "@serendie/ui";
 import { CLOUD_PROVIDERS, type GenerationProgress } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { SymIcon } from "./SerendieControls";
 import { SummaryMarkdown } from "./SummaryMarkdown";
 
@@ -24,11 +25,21 @@ const PROVIDER_DISPLAY: Record<string, string> = {
   cerebras: "Cerebras",
 };
 
-function formatProviderLabel(provider?: string, isCloud?: boolean, locale?: Locale): string {
-  if (provider === "custom") return locale === "ja" ? "カスタム API" : "Custom API";
+interface ProviderLabels {
+  custom: string;
+  cloud: string;
+  local: string;
+}
+
+function formatProviderLabel(
+  provider: string | undefined,
+  isCloud: boolean | undefined,
+  labels: ProviderLabels
+): string {
+  if (provider === "custom") return labels.custom;
   if (provider && PROVIDER_DISPLAY[provider]) return PROVIDER_DISPLAY[provider];
-  if (isCloud) return locale === "ja" ? "クラウド API" : "Cloud API";
-  return locale === "ja" ? "ローカル AI" : "Local AI";
+  if (isCloud) return labels.cloud;
+  return labels.local;
 }
 
 interface ProcessStep {
@@ -79,7 +90,8 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
   onCancel,
   cancelLabel,
 }) => {
-  const t = getMessages(locale).generation;
+  const t = useMessages().generation;
+  const { t: translate } = useTranslation();
   const [elapsed, setElapsed] = useState(0);
   const [showThinking, setShowThinking] = useState(true);
   const [steps, setSteps] = useState<ProcessStep[]>([]);
@@ -95,7 +107,11 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
     progress?.is_cloud ??
     (resolvedProvider ? (CLOUD_PROVIDERS as string[]).includes(resolvedProvider) : defaultIsCloud);
   const resolvedModelId = progress?.model_id || defaultModelId;
-  const providerLabel = formatProviderLabel(resolvedProvider, isCloud, locale);
+  const providerLabel = formatProviderLabel(resolvedProvider, isCloud, {
+    custom: translate("generation.providerCustom"),
+    cloud: translate("generation.providerCloud"),
+    local: translate("generation.providerLocal"),
+  });
 
   const stage = progress?.stage ?? "starting";
   const text = progress?.text ?? "";
@@ -113,15 +129,19 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
       const more = (progress.sources?.length ?? 0) > 3 ? "…" : "";
       step = {
         key: "retrieved",
-        label: t.stages.retrieved.replace("{count}", String(count)),
-        detail: srcs.length > 0 ? t.sourcesSummary.replace("{sources}", `${srcs.join("、")}${more}`) : undefined,
+        label: translate("generation.stages.retrieved", { count }),
+        detail:
+          srcs.length > 0
+            ? translate("generation.sourcesSummary", { sources: `${srcs.join("、")}${more}` })
+            : undefined,
       };
     } else if (progress.stage === "part") {
       step = {
         key: `part-${progress.part ?? 1}`,
-        label: t.stagePart
-          .replace("{part}", String(progress.part ?? 1))
-          .replace("{total}", String(progress.total ?? 1)),
+        label: translate("generation.stagePart", {
+          part: progress.part ?? 1,
+          total: progress.total ?? 1,
+        }),
       };
     } else if (progress.stage === "merge") {
       step = { key: "merge", label: t.stages.merge };
@@ -136,22 +156,23 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
       }
       return [...prev, step!];
     });
-  }, [progress, t]);
+  }, [progress, t, translate]);
 
   const stageLabel = (() => {
     if (isThinkingNow) return t.stages.thinking;
     if (stage === "starting") {
       return isCloud
-        ? t.stages.startingCloud.replace("{provider}", providerLabel)
+        ? translate("generation.stages.startingCloud", { provider: providerLabel })
         : t.stages.starting;
     }
     if (stage === "retrieved") {
-      return t.stages.retrieved.replace("{count}", String(progress?.passage_count ?? 0));
+      return translate("generation.stages.retrieved", { count: progress?.passage_count ?? 0 });
     }
     if (stage === "part") {
-      return t.stagePart
-        .replace("{part}", String(progress?.part ?? 1))
-        .replace("{total}", String(progress?.total ?? 1));
+      return translate("generation.stagePart", {
+        part: progress?.part ?? 1,
+        total: progress?.total ?? 1,
+      });
     }
     return (t.stages as Record<string, string>)[stage] ?? t.stages.generate;
   })();
@@ -172,7 +193,7 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
           {resolvedModelId && <span className="muted mono">{resolvedModelId}</span>}
         </span>
         <div className="row">
-          <span className="muted mono tabular-nums">{t.elapsed.replace("{s}", String(elapsed))}</span>
+          <span className="muted mono tabular-nums">{translate("generation.elapsed", { s: elapsed })}</span>
           {onCancel && (
             <Button
               type="button"
@@ -181,7 +202,7 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
               leftIcon={<SymIcon name="stop" size="xs" />}
               onClick={onCancel}
             >
-              {cancelLabel ?? (locale === "ja" ? "停止" : "Stop")}
+              {cancelLabel ?? translate("common.stop")}
             </Button>
           )}
         </div>

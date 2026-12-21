@@ -14,6 +14,14 @@ import {
   formatMsToTimestamp,
 } from "@lectra/schema";
 
+import i18next from "i18next";
+import { getMessages, type Locale } from "../i18nMessages";
+
+const activeLocale = (): Locale => (i18next.language === "en" ? "en" : "ja");
+const activeMessages = () => getMessages(activeLocale());
+const seedMessages = getMessages(activeLocale());
+const asLocale = (value: string): Locale => (value === "en" ? "en" : "ja");
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
@@ -165,7 +173,7 @@ export const EXPORT_PRESETS: ExportPreset[] = [
   {
     id: "notebooklm",
     name: "NotebookLM / Gemini Notebook",
-    description: "Markdown・開始時刻・フィラー除去・要約付き",
+    description: seedMessages.export.presets.notebooklm.description,
     options: {
       format: "md",
       include_transcript: true,
@@ -182,8 +190,8 @@ export const EXPORT_PRESETS: ExportPreset[] = [
   },
   {
     id: "research_verbatim",
-    name: "研究用（原本 Verbatim）",
-    description: "JSON・未編集原本・単語時刻優先・メタデータ付き",
+    name: seedMessages.export.presets.research_verbatim.name,
+    description: seedMessages.export.presets.research_verbatim.description,
     options: {
       format: "json",
       include_transcript: true,
@@ -200,8 +208,8 @@ export const EXPORT_PRESETS: ExportPreset[] = [
   },
   {
     id: "subtitles_srt",
-    name: "字幕用（SRT）",
-    description: "SRT・必須タイムスタンプ・フィラー除去",
+    name: seedMessages.export.presets.subtitles_srt.name,
+    description: seedMessages.export.presets.subtitles_srt.description,
     options: {
       format: "srt",
       include_transcript: true,
@@ -218,8 +226,8 @@ export const EXPORT_PRESETS: ExportPreset[] = [
   },
   {
     id: "lecture_summary",
-    name: "講義要約・課題ノート",
-    description: "Markdown・要約と課題のみ・復習向け",
+    name: seedMessages.export.presets.lecture_summary.name,
+    description: seedMessages.export.presets.lecture_summary.description,
     options: {
       format: "md",
       include_transcript: false,
@@ -608,7 +616,6 @@ export interface CloudTestResult {
 export interface TranscribeResult {
   job: Job;
   revision: TranscriptRevision | null;
-  message: string;
 }
 
 export const EMPTY_METER_LEVELS = Array<number>(128).fill(0);
@@ -652,7 +659,7 @@ function demoRuntimeSelfTest(variant: AsrRuntimeVariant): AsrRuntimeSelfTest {
     version: "0.8.58",
     backends: variant === "windows-cpu" ? "cpu" : "cpu,cuda",
     devices: [],
-    summary: `ブラウザデモ: crispasr 0.8.58 (${variant})`,
+    summary: activeMessages().demo.browserCrispAsr.replace("{variant}", variant),
     error: null,
     duration_ms: 180,
     checked_at: new Date().toISOString(),
@@ -669,7 +676,7 @@ const SEG_2 = "s2222222-2222-4222-8222-222222222222";
 let demoCourses: Course[] = [
   {
     course_id: COURSE_STS,
-    name: "科学技術社会論",
+    name: seedMessages.demo.courseSts,
     code: "STS-204",
     tags: ["lecture", "governance"],
     default_policy: createDefaultPolicy(),
@@ -679,7 +686,7 @@ let demoCourses: Course[] = [
   },
   {
     course_id: COURSE_ML,
-    name: "音声情報処理特論",
+    name: seedMessages.demo.courseMl,
     code: "CS-412",
     tags: ["speech", "asr"],
     default_policy: createDefaultPolicy(),
@@ -697,7 +704,7 @@ let demoSessions: SessionMetadata[] = [
     session_id: SESSION_1,
     device_id: "65d0d711-48cb-4097-9f9c-6c19cb0277df",
     source: "zoom",
-    title: "科学技術社会論 第10回 — AIガバナンスと説明責任（ブラウザデモ）",
+    title: seedMessages.demo.sessionTitle,
     course_id: COURSE_STS,
     started_at: "2026-12-08T00:00:00Z",
     ended_at: "2026-12-08T01:30:00Z",
@@ -730,7 +737,7 @@ const demoRevisions: Record<string, TranscriptRevision[]> = {
           speaker_id: "Prof. Takahashi",
           speaker_kind: "inferred",
           language: "ja",
-          verbatim: "えーと、第10回ではAIシステムの説明責任と監査ログの保存設計について議論します。",
+          verbatim: seedMessages.demo.segment1,
           clean: null,
           edited: null,
           words: [],
@@ -742,7 +749,7 @@ const demoRevisions: Record<string, TranscriptRevision[]> = {
           speaker_id: "Prof. Takahashi",
           speaker_kind: "inferred",
           language: "ja",
-          verbatim: "課題レポートの締切は12月18日金曜日23時59分です。",
+          verbatim: seedMessages.demo.segment2,
           clean: null,
           edited: null,
           words: [],
@@ -762,7 +769,7 @@ const demoSummaries: Record<string, Summary[]> = {
       provider: "browser-demo",
       model_id: "local-extractive",
       template_id: "講義要約",
-      markdown: "### 要約（ブラウザデモ）\n- AIシステムの説明責任と監査ログ設計\n- レポート締切: 12月18日(金) 23:59",
+      markdown: seedMessages.demo.summaryMarkdown,
       citations: [
         { revision_id: REV_1_ORIG, segment_id: SEG_1, start_ms: 12_000, end_ms: 34_000 },
         { revision_id: REV_1_ORIG, segment_id: SEG_2, start_ms: 35_000, end_ms: 68_000 },
@@ -807,7 +814,8 @@ let demoSettings: LocalSettingsState = {
   retentionDays: 365,
 };
 
-const DEMO_CSTR_NOTE = "配布者(cstr)による計測。第三者検証ではない";
+const DEMO_CSTR_NOTE = seedMessages.demo.cstrNote;
+const DEMO_LLM_NOTE = seedMessages.demo.llmBenchmarkNote;
 
 let demoModels: ModelItem[] = [
   {
@@ -823,10 +831,10 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q8_0",
     available_quantizations: [
-      { id: "q8_0", label: "Q8_0 (推奨 · 基準とほぼ同一)", approx_bytes: 2_313_732_064, is_default: true, peak_memory_bytes: 2_500_000_000, wer_percent: 4.98, same_as_reference_percent: 99.0, source_note: DEMO_CSTR_NOTE },
+      { id: "q8_0", label: seedMessages.demo.quantQ8Reference, approx_bytes: 2_313_732_064, is_default: true, peak_memory_bytes: 2_500_000_000, wer_percent: 4.98, same_as_reference_percent: 99.0, source_note: DEMO_CSTR_NOTE },
       { id: "q6_k", label: "Q6_K", approx_bytes: 1_799_415_776, is_default: false, peak_memory_bytes: 2_000_000_000, wer_percent: 4.99, same_as_reference_percent: 96.6, source_note: DEMO_CSTR_NOTE },
       { id: "q5_k", label: "Q5_K", approx_bytes: 1_517_371_360, is_default: false, peak_memory_bytes: 1_800_000_000, wer_percent: 4.98, same_as_reference_percent: 94.8, source_note: DEMO_CSTR_NOTE },
-      { id: "q4_k", label: "Q4_K (省容量)", approx_bytes: 1_251_917_792, is_default: false, peak_memory_bytes: 1_500_000_000, wer_percent: 5.0, same_as_reference_percent: 89.2, source_note: DEMO_CSTR_NOTE },
+      { id: "q4_k", label: seedMessages.demo.quantQ4Capacity, approx_bytes: 1_251_917_792, is_default: false, peak_memory_bytes: 1_500_000_000, wer_percent: 5.0, same_as_reference_percent: 89.2, source_note: DEMO_CSTR_NOTE },
     ],
     has_default_source: true,
   },
@@ -835,7 +843,7 @@ let demoModels: ModelItem[] = [
     display_name: "Cohere Transcribe 2.0 Nano (450M)",
     category: "asr",
     runtime: "Hugging Face",
-    recommended_profile: "省メモリ",
+    recommended_profile: seedMessages.demo.recommendedLowMemory,
     is_default_recommended: false,
     total_bytes: 504_498_240,
     downloaded_bytes: 0,
@@ -843,9 +851,9 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q8_0",
     available_quantizations: [
-      { id: "q8_0", label: "Q8_0 (推奨 · 基準とほぼ同一)", approx_bytes: 504_498_240, is_default: true, peak_memory_bytes: 790_000_000, wer_percent: 5.97, same_as_reference_percent: 98.6, source_note: DEMO_CSTR_NOTE },
+      { id: "q8_0", label: seedMessages.demo.quantQ8Reference, approx_bytes: 504_498_240, is_default: true, peak_memory_bytes: 790_000_000, wer_percent: 5.97, same_as_reference_percent: 98.6, source_note: DEMO_CSTR_NOTE },
       { id: "q5_k", label: "Q5_K", approx_bytes: 338_856_000, is_default: false, peak_memory_bytes: 640_000_000, wer_percent: 6.01, same_as_reference_percent: 91.6, source_note: DEMO_CSTR_NOTE },
-      { id: "q4_k", label: "Q4_K (最軽量)", approx_bytes: 283_641_920, is_default: false, peak_memory_bytes: 500_000_000, wer_percent: null, same_as_reference_percent: null, source_note: `${DEMO_CSTR_NOTE}。WER は未公表（CER 0.72%）` },
+      { id: "q4_k", label: seedMessages.demo.quantQ4Lightest, approx_bytes: 283_641_920, is_default: false, peak_memory_bytes: 500_000_000, wer_percent: null, same_as_reference_percent: null, source_note: seedMessages.demo.cstrNoteNanoQ4 },
     ],
     has_default_source: true,
   },
@@ -862,10 +870,10 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_k_m",
     available_quantizations: [
-      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 9_527_502_048, is_default: false, peak_memory_bytes: 11_027_502_048, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q4_k_m", label: "Q4_K_M (推奨 · バランス)", approx_bytes: 5_680_522_464, is_default: true, peak_memory_bytes: 7_180_522_464, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q3_k_m", label: "Q3_K_M (省メモリ)", approx_bytes: 4_673_643_744, is_default: false, peak_memory_bytes: 6_173_643_744, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q2_k", label: "Q2_K (超軽量 · UD-XL)", approx_bytes: 4_121_781_472, is_default: false, peak_memory_bytes: 5_621_781_472, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q8_0", label: seedMessages.demo.quantQ8High, approx_bytes: 9_527_502_048, is_default: false, peak_memory_bytes: 11_027_502_048, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: DEMO_LLM_NOTE },
+      { id: "q4_k_m", label: seedMessages.demo.quantQ4Balanced, approx_bytes: 5_680_522_464, is_default: true, peak_memory_bytes: 7_180_522_464, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: DEMO_LLM_NOTE },
+      { id: "q3_k_m", label: seedMessages.demo.quantQ3LowMemory, approx_bytes: 4_673_643_744, is_default: false, peak_memory_bytes: 6_173_643_744, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: DEMO_LLM_NOTE },
+      { id: "q2_k", label: seedMessages.demo.quantQ2Ultra, approx_bytes: 4_121_781_472, is_default: false, peak_memory_bytes: 5_621_781_472, wer_percent: null, same_as_reference_percent: null, benchmark_score: 82.5, secondary_score: 81.7, source_note: DEMO_LLM_NOTE },
     ],
     has_default_source: true,
   },
@@ -874,7 +882,7 @@ let demoModels: ModelItem[] = [
     display_name: "Qwen 3.5 4B",
     category: "llm",
     runtime: "llama.cpp",
-    recommended_profile: "省メモリ",
+    recommended_profile: seedMessages.demo.recommendedLowMemory,
     is_default_recommended: false,
     total_bytes: 2_740_937_888,
     downloaded_bytes: 0,
@@ -882,10 +890,10 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_k_m",
     available_quantizations: [
-      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 4_482_403_488, is_default: false, peak_memory_bytes: 5_982_403_488, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q4_k_m", label: "Q4_K_M (推奨 · バランス)", approx_bytes: 2_740_937_888, is_default: true, peak_memory_bytes: 4_240_937_888, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q3_k_m", label: "Q3_K_M (省メモリ)", approx_bytes: 2_293_388_448, is_default: false, peak_memory_bytes: 3_793_388_448, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q2_k", label: "Q2_K (超軽量 · UD-XL)", approx_bytes: 1_940_825_248, is_default: false, peak_memory_bytes: 3_440_825_248, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q8_0", label: seedMessages.demo.quantQ8High, approx_bytes: 4_482_403_488, is_default: false, peak_memory_bytes: 5_982_403_488, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: DEMO_LLM_NOTE },
+      { id: "q4_k_m", label: seedMessages.demo.quantQ4Balanced, approx_bytes: 2_740_937_888, is_default: true, peak_memory_bytes: 4_240_937_888, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: DEMO_LLM_NOTE },
+      { id: "q3_k_m", label: seedMessages.demo.quantQ3LowMemory, approx_bytes: 2_293_388_448, is_default: false, peak_memory_bytes: 3_793_388_448, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: DEMO_LLM_NOTE },
+      { id: "q2_k", label: seedMessages.demo.quantQ2Ultra, approx_bytes: 1_940_825_248, is_default: false, peak_memory_bytes: 3_440_825_248, wer_percent: null, same_as_reference_percent: null, benchmark_score: 79.1, secondary_score: 76.2, source_note: DEMO_LLM_NOTE },
     ],
     has_default_source: true,
   },
@@ -894,7 +902,7 @@ let demoModels: ModelItem[] = [
     display_name: "Gemma 4 E4B",
     category: "llm",
     runtime: "llama.cpp",
-    recommended_profile: "省メモリ",
+    recommended_profile: seedMessages.demo.recommendedLowMemory,
     is_default_recommended: false,
     total_bytes: 4_977_171_584,
     downloaded_bytes: 0,
@@ -902,10 +910,10 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_k_m",
     available_quantizations: [
-      { id: "q8_0", label: "Q8_0 (高精度)", approx_bytes: 8_192_953_472, is_default: false, peak_memory_bytes: 9_692_953_472, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q4_k_m", label: "Q4_K_M (推奨 · バランス)", approx_bytes: 4_977_171_584, is_default: true, peak_memory_bytes: 6_477_171_584, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q3_k_m", label: "Q3_K_M (省メモリ)", approx_bytes: 4_058_137_728, is_default: false, peak_memory_bytes: 5_558_137_728, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q2_k", label: "Q2_K (超軽量 · UD-XL)", approx_bytes: 3_757_419_648, is_default: false, peak_memory_bytes: 5_257_419_648, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q8_0", label: seedMessages.demo.quantQ8High, approx_bytes: 8_192_953_472, is_default: false, peak_memory_bytes: 9_692_953_472, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: DEMO_LLM_NOTE },
+      { id: "q4_k_m", label: seedMessages.demo.quantQ4Balanced, approx_bytes: 4_977_171_584, is_default: true, peak_memory_bytes: 6_477_171_584, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: DEMO_LLM_NOTE },
+      { id: "q3_k_m", label: seedMessages.demo.quantQ3LowMemory, approx_bytes: 4_058_137_728, is_default: false, peak_memory_bytes: 5_558_137_728, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: DEMO_LLM_NOTE },
+      { id: "q2_k", label: seedMessages.demo.quantQ2Ultra, approx_bytes: 3_757_419_648, is_default: false, peak_memory_bytes: 5_257_419_648, wer_percent: null, same_as_reference_percent: null, benchmark_score: 69.4, secondary_score: 58.6, source_note: DEMO_LLM_NOTE },
     ],
     has_default_source: true,
   },
@@ -922,10 +930,10 @@ let demoModels: ModelItem[] = [
     state: "not_installed",
     selected_quantization: "q4_k_m",
     available_quantizations: [
-      { id: "q5_k_m", label: "Q5_K_M (高精度)", approx_bytes: 8_413_576_000, is_default: false, peak_memory_bytes: 9_913_576_000, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q4_k_m", label: "Q4_K_M (推奨 · バランス)", approx_bytes: 7_121_861_440, is_default: true, peak_memory_bytes: 8_621_861_440, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q3_k_m", label: "Q3_K_M (省メモリ)", approx_bytes: 5_693_872_960, is_default: false, peak_memory_bytes: 7_193_872_960, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
-      { id: "q2_k", label: "Q2_K (超軽量 · UD-XL)", approx_bytes: 4_661_419_840, is_default: false, peak_memory_bytes: 6_161_419_840, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: "公式ベースモデルの公開ベンチマーク (MMLU-Pro / GPQA Diamond)" },
+      { id: "q5_k_m", label: seedMessages.demo.quantQ5High, approx_bytes: 8_413_576_000, is_default: false, peak_memory_bytes: 9_913_576_000, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: DEMO_LLM_NOTE },
+      { id: "q4_k_m", label: seedMessages.demo.quantQ4Balanced, approx_bytes: 7_121_861_440, is_default: true, peak_memory_bytes: 8_621_861_440, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: DEMO_LLM_NOTE },
+      { id: "q3_k_m", label: seedMessages.demo.quantQ3LowMemory, approx_bytes: 5_693_872_960, is_default: false, peak_memory_bytes: 7_193_872_960, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: DEMO_LLM_NOTE },
+      { id: "q2_k", label: seedMessages.demo.quantQ2Ultra, approx_bytes: 4_661_419_840, is_default: false, peak_memory_bytes: 6_161_419_840, wer_percent: null, same_as_reference_percent: null, benchmark_score: 77.2, secondary_score: 78.8, source_note: DEMO_LLM_NOTE },
     ],
     has_default_source: true,
   },
@@ -1043,7 +1051,7 @@ function renderDemoExport(
   const warnings: string[] = [];
   const segments = revision?.segments ?? [];
   if ((options.format === "srt" || options.format === "vtt") && options.timestamp_style === "none") {
-    warnings.push(`${options.format.toUpperCase()} の必須タイムスタンプは無効化できないため自動付与しました。`);
+    warnings.push(activeMessages().demo.exportTimestampWarning.replace("{format}", options.format.toUpperCase()));
   }
   const getText = (seg: TranscriptRevision["segments"][number]) => {
     const base = options.use_edited_if_available && seg.edited ? seg.edited : seg.verbatim;
@@ -1247,9 +1255,9 @@ export const desktopApi = {
     return desktopApi.updateSessionMetadata(sessionId, { title });
   },
 
-  async deleteSession(sessionId: string, mode: "soft" | "hard"): Promise<DeletionNotice> {
+  async deleteSession(sessionId: string, mode: "soft" | "hard", locale: Locale = "ja"): Promise<DeletionNotice> {
     if (isTauriRuntime()) {
-      const report = await tauriInvoke<any>("delete_session", { sessionId, mode });
+      const report = await tauriInvoke<any>("delete_session", { sessionId, mode, locale });
       return {
         session_id: report.session_id ?? sessionId,
         mode,
@@ -1266,11 +1274,12 @@ export const desktopApi = {
     } else {
       demoDeletedSessions = demoDeletedSessions.filter((s) => s.session_id !== sessionId);
     }
+    const library = getMessages(locale).library;
     return {
       session_id: sessionId,
       mode,
       residual_copies: [],
-      notice: mode === "hard" ? "完全に削除しました。" : "ゴミ箱に移動しました。",
+      notice: mode === "hard" ? library.demoHardDeleted : library.demoSoftDeleted,
     };
   },
 
@@ -1328,7 +1337,7 @@ export const desktopApi = {
       provider,
       model_id: modelId,
       latency_ms: 42,
-      message: locale === "en" ? "Demo connection OK" : "接続テスト成功（デモ）",
+      message: getMessages(asLocale(locale)).demo.connectionTestOk,
     };
   },
 
@@ -1392,14 +1401,16 @@ export const desktopApi = {
   async startManualRecording(
     title: string,
     courseId: string | null,
-    audioSource: RecordingAudioSource = "mic"
+    audioSource: RecordingAudioSource = "mic",
+    locale: Locale = "ja"
   ): Promise<SessionMetadata> {
     if (isTauriRuntime()) {
       return tauriInvoke<SessionMetadata>("start_manual_recording", {
-        title: title.trim() || "新規ローカル録音",
+        title: title.trim() || getMessages(locale).demo.newRecordingTitle,
         courseId,
         tags: [],
         audioSource,
+        locale,
       });
     }
     demoRecordingState = "recording";
@@ -1410,7 +1421,7 @@ export const desktopApi = {
       session_id: id,
       device_id: "browser-demo",
       source: audioSource === "zoom" ? "zoom" : "manual",
-      title: title.trim() || "新規ローカル録音",
+      title: title.trim() || activeMessages().demo.newRecordingTitle,
       course_id: courseId,
       started_at: new Date().toISOString(),
       ended_at: null,
@@ -1480,13 +1491,13 @@ export const desktopApi = {
   },
 
   /** Stores the key in the OS secure store; it can never be read back by the UI. */
-  async setCloudApiKey(provider: CloudProvider, key: string): Promise<void> {
-    if (isTauriRuntime()) return tauriInvoke<void>("set_cloud_api_key", { provider, key });
+  async setCloudApiKey(provider: CloudProvider, key: string, locale: Locale = "ja"): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke<void>("set_cloud_api_key", { provider, key, locale });
     demoCloudKeys.add(provider);
   },
 
-  async deleteCloudApiKey(provider: CloudProvider): Promise<void> {
-    if (isTauriRuntime()) return tauriInvoke<void>("delete_cloud_api_key", { provider });
+  async deleteCloudApiKey(provider: CloudProvider, locale: Locale = "ja"): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke<void>("delete_cloud_api_key", { provider, locale });
     demoCloudKeys.delete(provider);
   },
 
@@ -1511,20 +1522,21 @@ export const desktopApi = {
   },
 
   /** Copy the data to `path`; the app then restarts from the new location. Returns bytes copied. */
-  async changeStorageLocation(kind: StorageLocationKind, path: string): Promise<number> {
-    if (!isTauriRuntime()) throw new Error("保存先の変更はデスクトップアプリで利用できます。");
-    return tauriInvoke<number>("change_storage_location", { kind, path });
+  async changeStorageLocation(kind: StorageLocationKind, path: string, locale: Locale = "ja"): Promise<number> {
+    if (!isTauriRuntime()) throw new Error(getMessages(locale).demo.storageDesktopOnly);
+    return tauriInvoke<number>("change_storage_location", { kind, path, locale });
   },
 
-  async pickAndImportAudioFile(courseId: string | null): Promise<{ session: SessionMetadata; warnings: string[] } | null> {
+  async pickAndImportAudioFile(courseId: string | null, locale: Locale = "ja"): Promise<{ session: SessionMetadata; warnings: string[] } | null> {
     if (!isTauriRuntime()) {
-      throw new Error("ネイティブファイル選択はデスクトップアプリ (.app) で利用できます。");
+      throw new Error(activeMessages().demo.nativePickerDesktopOnly);
     }
     const picked = await tauriInvoke<string | null>("pick_audio_file");
     if (!picked) return null;
     const res = await tauriInvoke<{ session: SessionMetadata; warnings: string[] }>("import_audio_file", {
       path: picked,
       options: { course_id: courseId, tags: [] },
+      locale,
     });
     return { session: res.session, warnings: res.warnings ?? [] };
   },
@@ -1583,13 +1595,9 @@ export const desktopApi = {
         modelId: modelId ?? null,
         language: "auto",
       });
-      const msg =
-        outcome.job.status === "succeeded"
-          ? "文字起こしが完了しました。"
-          : outcome.job.error ?? "文字起こしを実行できませんでした（対応モデル/ランタイム未導入）。";
-      return { job: outcome.job, revision: outcome.revision, message: msg };
+      return { job: outcome.job, revision: outcome.revision };
     }
-    throw new Error("実文字起こしはデスクトップアプリで実行してください。");
+    throw new Error(activeMessages().demo.transcribeDesktopOnly);
   },
 
   async listRevisionInfos(sessionId: string): Promise<RevisionInfo[]> {
@@ -1707,11 +1715,11 @@ export const desktopApi = {
       };
     }
     if (templateId === "custom") {
-      throw new Error("カスタム要約はデスクトップアプリの AI 要約エンジンで利用できます。");
+      throw new Error(activeMessages().demo.customSummaryDesktopOnly);
     }
     const revs = demoRevisions[sessionId] ?? [];
     const current = revs[revs.length - 1];
-    if (!current) throw new Error("要約対象の文字起こしがありません。");
+    if (!current) throw new Error(activeMessages().demo.noTranscriptToSummarize);
     const summary: Summary = {
       summary_id: crypto.randomUUID(),
       session_id: sessionId,
@@ -1847,15 +1855,16 @@ export const desktopApi = {
   async createChatSession(
     title: string,
     courseId: string | null,
-    provider: "local" | "cloud"
+    provider: "local" | "cloud",
+    locale: Locale = "ja"
   ): Promise<ChatSessionSummary> {
     if (isTauriRuntime()) {
-      return tauriInvoke<ChatSessionSummary>("create_chat_session", { title, courseId, provider });
+      return tauriInvoke<ChatSessionSummary>("create_chat_session", { title, courseId, provider, locale });
     }
     const now = new Date().toISOString();
     const session: ChatSessionSummary = {
       chat_id: crypto.randomUUID(),
-      title: title.trim() || "新しいチャット",
+      title: title.trim() || getMessages(locale).demo.newChatTitle,
       course_id: courseId,
       provider,
       message_count: 0,
@@ -2138,7 +2147,7 @@ export const desktopApi = {
       return {
         platform_label: `${res.os}${res.os_version ? ` ${res.os_version}` : ""} (${res.arch})`,
         is_macos: res.os === "macos",
-        recommended_tier_hint: "Apple Silicon 16GB+ / Windows GPU VRAM 8-12GB+ 推奨",
+        recommended_tier_hint: activeMessages().demo.precheckRecommendedHint,
         models_dir: res.models_dir,
         disk_free_gb: res.free_disk_bytes ? res.free_disk_bytes / 1_000_000_000 : 0,
         audio_permission_ok: res.audio_permission === "granted",
@@ -2153,7 +2162,7 @@ export const desktopApi = {
     return {
       platform_label: "Browser Preview Mode",
       is_macos: true,
-      recommended_tier_hint: "デスクトップアプリ (.app) で実機チェックが実行されます",
+      recommended_tier_hint: activeMessages().demo.precheckBrowserHint,
       models_dir: "(browser demo)",
       disk_free_gb: 64.5,
       audio_permission_ok: demoMicGranted,
@@ -2195,7 +2204,7 @@ export const desktopApi = {
         category: b.kind,
         runtime: b.kind === "llm" ? "llama.cpp" : "Hugging Face",
         recommended_profile: b.low_memory
-          ? "省メモリ"
+          ? activeMessages().demo.recommendedLowMemory
           : b.recommended_ram_gb
             ? `RAM ${b.recommended_ram_gb}GB+`
             : "",
@@ -2342,15 +2351,15 @@ export const desktopApi = {
         model_id: modelId,
         ok: res.passed,
         message: res.passed
-          ? res.transcript_preview || res.reasons.join(" / ") || "セルフテストに合格しました"
-          : res.reasons.join(" / ") || "テスト未通過（モデルまたはランタイム未導入）",
+          ? res.transcript_preview || res.reasons.join(" / ") || activeMessages().demo.selfTestPassed
+          : res.reasons.join(" / ") || activeMessages().demo.selfTestFailed,
         elapsed_ms: res.duration_ms,
       };
     }
     return {
       model_id: modelId,
       ok: true,
-      message: "ブラウザデモ: 実機セルフテストはデスクトップアプリで実行されます",
+      message: activeMessages().demo.selfTestBrowserDemo,
       elapsed_ms: 120,
     };
   },
@@ -2362,7 +2371,7 @@ export const desktopApi = {
     return {
       version: "0.8.58",
       variant: "windows-cuda13",
-      reason: "ブラウザデモ: NVIDIA GeForce RTX 4070 Ti / driver 621.40 / sm_89 → CUDA",
+      reason: activeMessages().demo.runtimeDemoReason,
       gpus: [
         { name: "NVIDIA GeForce RTX 4070 Ti", driver_version: "621.40", compute_cap: "8.9", cuda_unsupported_reason: null },
       ],
@@ -2520,10 +2529,10 @@ export const desktopApi = {
     return {
       zoom_running: true,
       in_meeting: true,
-      raw_window_title: "科学技術社会論 第12回 - Zoom",
-      suggested_title: "科学技術社会論 第12回",
+      raw_window_title: activeMessages().demo.zoomRawTitle,
+      suggested_title: activeMessages().demo.zoomSuggestedTitle,
       matched_course_id: COURSE_STS,
-      matched_course_name: "科学技術社会論",
+      matched_course_name: activeMessages().demo.courseSts,
       detection_method: "browser-demo",
       note: null,
       audio_capture_supported: true,

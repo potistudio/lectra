@@ -32,7 +32,8 @@ import {
   onZoomAutoRecord,
   onZoomDetectionUpdated,
 } from "./api/client";
-import { Locale, getMessages } from "./i18n";
+import { Locale, resolveLocale, setAppLocale, useMessages } from "./i18n";
+import { useTranslation } from "react-i18next";
 import { BrandMark } from "./components/BrandMark";
 import { CommandPalette } from "./components/CommandPalette";
 import { LiveTranscriptPanel } from "./components/LiveTranscriptPanel";
@@ -118,7 +119,6 @@ export const App: React.FC = () => {
     () => Boolean(readOnboardingResumeState()?.reopened)
   );
   const [page, setPage] = useState<PageId>("home");
-  const [locale, setLocale] = useState<Locale>("ja");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -202,7 +202,9 @@ export const App: React.FC = () => {
   const searchTimerRef = useRef<number | null>(null);
   const searchReqIdRef = useRef(0);
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
-  const t = getMessages(locale);
+  const { t: translate, i18n } = useTranslation();
+  const locale = resolveLocale(i18n.resolvedLanguage ?? i18n.language);
+  const t = useMessages();
   const waitingForZoom =
     zoomReconnectPending && settings.zoomAutoStart && settings.zoomAutoStop && recordingState === "paused";
   const showingSession = page === "detail" || page === "export";
@@ -210,6 +212,10 @@ export const App: React.FC = () => {
   useLayoutEffect(() => {
     if (contentScrollRef.current) contentScrollRef.current.scrollTop = 0;
   }, [page]);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   useEffect(() => {
     selectedSessionIdRef.current = selectedSessionId;
@@ -515,24 +521,25 @@ export const App: React.FC = () => {
     let unlisten: (() => void) | null = null;
     let disposed = false;
     void onZoomAutoRecord((e) => {
-      const allMsgs = getMessages(locale);
-      const msgs = allMsgs.zoomAuto;
-      const ttMsgs = allMsgs.timetable;
+      const msgs = t.zoomAuto;
+      const ttMsgs = t.timetable;
       const isTimetable = e.source === "timetable";
       setZoomReconnectPending(!isTimetable && e.kind === "waiting_for_reconnect");
       if (e.kind === "error") {
-        const tpl = isTimetable ? ttMsgs.autoError : msgs.error;
-        setErrorMsg(tpl.replace("{message}", e.message ?? ""));
+        setErrorMsg(
+          translate(isTimetable ? "timetable.autoError" : "zoomAuto.error", { message: e.message ?? "" })
+        );
       } else if (e.kind === "joined") {
-        setNoticeMsg(ttMsgs.autoJoined.replace("{title}", e.message ?? ""));
+        setNoticeMsg(translate("timetable.autoJoined", { title: e.message ?? "" }));
       } else if (e.kind === "started") {
         elapsedBaseMsRef.current = 0;
         recordingSegmentStartRef.current = null;
         setElapsedBaseMs(0);
         setRecordingStartedAtMs(null);
         if (e.session_id) setSelectedSessionId(e.session_id);
-        const tpl = isTimetable ? ttMsgs.autoStarted : msgs.started;
-        setNoticeMsg(tpl.replace("{title}", e.message ?? ""));
+        setNoticeMsg(
+          translate(isTimetable ? "timetable.autoStarted" : "zoomAuto.started", { title: e.message ?? "" })
+        );
       } else if (e.kind === "waiting_for_reconnect") {
         setNoticeMsg(null);
       } else {
@@ -558,7 +565,7 @@ export const App: React.FC = () => {
       disposed = true;
       unlisten?.();
     };
-  }, [locale, refreshCore, refreshZoom]);
+  }, [locale, t, refreshCore, refreshZoom]);
 
   // Load persisted settings before rendering main UI
   useEffect(() => {
@@ -566,7 +573,7 @@ export const App: React.FC = () => {
       try {
         const loaded = await desktopApi.loadSettings();
         setSettings(loaded);
-        setLocale(loaded.language);
+        setAppLocale(resolveLocale(loaded.language));
         setTheme(loaded.theme);
       } catch (err) {
         showError(err);
@@ -741,7 +748,7 @@ export const App: React.FC = () => {
   const persistSettings = async (patch: Partial<LocalSettingsState>) => {
     const next = { ...settings, ...patch };
     setSettings(next);
-    if (patch.language) setLocale(patch.language);
+    if (patch.language) setAppLocale(resolveLocale(patch.language));
     if (patch.theme) setTheme(patch.theme);
     try {
       const saved = await desktopApi.saveSettings(next);
@@ -1070,7 +1077,7 @@ export const App: React.FC = () => {
               {errorMsg && (
                 <DismissibleBanner
                   type="error"
-                  title={locale === "ja" ? "エラー" : "Error"}
+                  title={translate("common.error")}
                   description={errorMsg.includes("LECTRA_RUNTIME_MISSING") ? t.models.python.missing : errorMsg}
                   icon="alert-circle"
                   onDismiss={() => setErrorMsg(null)}
@@ -1291,7 +1298,7 @@ export const App: React.FC = () => {
               {errorMsg && (
                 <DismissibleBanner
                   type="error"
-                  title={locale === "ja" ? "エラー" : "Error"}
+                  title={translate("common.error")}
                   description={errorMsg.includes("LECTRA_RUNTIME_MISSING") ? t.models.python.missing : errorMsg}
                   icon="alert-circle"
                   onDismiss={() => setErrorMsg(null)}
@@ -1302,7 +1309,7 @@ export const App: React.FC = () => {
                 <DismissibleBanner
                   type="information"
                   title={t.zoomAuto.reconnecting}
-                  description={t.zoomAuto.reconnectingDescription.replace("{seconds}", String(settings.zoomGraceSeconds))}
+                  description={translate("zoomAuto.reconnectingDescription", { seconds: settings.zoomGraceSeconds })}
                   icon="clock"
                 />
               )}
@@ -1310,7 +1317,7 @@ export const App: React.FC = () => {
               {noticeMsg && !waitingForZoom && (
                 <DismissibleBanner
                   type="information"
-                  title={locale === "ja" ? "通知" : "Notice"}
+                  title={translate("common.notice")}
                   description={noticeMsg}
                   icon="check-circle"
                   onDismiss={() => setNoticeMsg(null)}
@@ -1356,7 +1363,7 @@ export const App: React.FC = () => {
                   recordingSegmentStartRef.current = null;
                   setElapsedBaseMs(0);
                   setRecordingStartedAtMs(null);
-                  const created = await desktopApi.startManualRecording(title, courseId, audioSource);
+                  const created = await desktopApi.startManualRecording(title, courseId, audioSource, locale);
                   setSelectedSessionId(created.session_id);
                   await refreshCore();
                 } catch (err) {
@@ -1369,15 +1376,15 @@ export const App: React.FC = () => {
               onImportNativeFile={async (courseId) => {
                 setErrorMsg(null);
                 try {
-                  const imported = await desktopApi.pickAndImportAudioFile(courseId);
+                  const imported = await desktopApi.pickAndImportAudioFile(courseId, locale);
                   if (!imported) return;
                   await refreshCore();
                   if (imported.warnings.length > 0) {
                     setNoticeMsg(
-                      t.home.importedWarn.replace("{warnings}", imported.warnings.join(" / "))
+                      translate("home.importedWarn", { warnings: imported.warnings.join(" / ") })
                     );
                   } else {
-                    showToast(t.home.importedTitle.replace("{title}", imported.session.title));
+                    showToast(translate("home.importedTitle", { title: imported.session.title }));
                   }
                   handleOpenSession(imported.session.session_id);
                 } catch (err) {
@@ -1423,7 +1430,7 @@ export const App: React.FC = () => {
                 try {
                   await desktopApi.createCourse(name, code);
                   await refreshCore();
-                  showToast(t.home.courseCreated.replace("{name}", name));
+                  showToast(translate("home.courseCreated", { name }));
                 } catch (err) {
                   showError(err);
                 }
@@ -1432,7 +1439,7 @@ export const App: React.FC = () => {
                 try {
                   await desktopApi.updateCourse(courseId, name);
                   await refreshCore();
-                  showToast(t.library.courseRenamed.replace("{name}", name));
+                  showToast(translate("library.courseRenamed", { name }));
                 } catch (err) {
                   showError(err);
                 }
@@ -1451,18 +1458,19 @@ export const App: React.FC = () => {
                   const target =
                     sessions.find((s) => s.session_id === id) ??
                     deletedSessions.find((s) => s.session_id === id);
-                  const report = await desktopApi.deleteSession(id, mode);
+                  const report = await desktopApi.deleteSession(id, mode, locale);
                   await refreshCore();
                   if (report.residual_copies.length > 0) {
                     setNoticeMsg(
-                      `${report.notice}（同期先に残存: ${report.residual_copies.join(", ")}）`
+                      translate("library.residualCopiesNotice", {
+                        notice: report.notice,
+                        paths: report.residual_copies.join(", "),
+                      })
                     );
                   } else {
-                    const tpl =
-                      mode === "hard"
-                        ? t.library.deletedPermanentNotice
-                        : t.library.movedToTrashNotice;
-                    showToast(tpl.replace("{title}", target?.title ?? ""));
+                    const key =
+                      mode === "hard" ? "library.deletedPermanentNotice" : "library.movedToTrashNotice";
+                    showToast(translate(key, { title: target?.title ?? "" }));
                   }
                 } catch (err) {
                   showError(err);
@@ -1472,7 +1480,7 @@ export const App: React.FC = () => {
                 try {
                   const restored = await desktopApi.restoreSession(id);
                   await refreshCore();
-                  showToast(t.library.restoredNotice.replace("{title}", restored.title));
+                  showToast(translate("library.restoredNotice", { title: restored.title }));
                 } catch (err) {
                   showError(err);
                 }
@@ -1482,7 +1490,7 @@ export const App: React.FC = () => {
                   const count = await desktopApi.emptyTrash();
                   await refreshDeletedSessions();
                   if (count > 0) {
-                    showToast(t.library.emptyTrashNotice.replace("{count}", String(count)));
+                    showToast(translate("library.emptyTrashNotice", { count }));
                   }
                 } catch (err) {
                   showError(err);
@@ -1540,9 +1548,9 @@ export const App: React.FC = () => {
                   await refreshCore();
                   await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
                   if (res.job.status === "succeeded") {
-                    setNoticeMsg(res.message);
+                    setNoticeMsg(translate("detail.transcribeDone"));
                   } else {
-                    setErrorMsg(res.message);
+                    setErrorMsg(res.job.error ?? translate("detail.transcribeUnavailable"));
                   }
                 } catch (err) {
                   showError(err);
@@ -1610,7 +1618,7 @@ export const App: React.FC = () => {
                   );
                   await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
                   if (out.fallbackReason) {
-                    setNoticeMsg(t.detail.summaryFallback.replace("{reason}", out.fallbackReason));
+                    setNoticeMsg(translate("detail.summaryFallback", { reason: out.fallbackReason }));
                   }
                 } catch (err) {
                   if (String(err).toLowerCase().includes("cancel")) {
@@ -1682,7 +1690,7 @@ export const App: React.FC = () => {
                   const removed = await desktopApi.clearFinishedJobs();
                   await refreshJobsOnly();
                   if (removed > 0) {
-                    showToast(t.jobs.clearedToast.replace("{count}", String(removed)));
+                    showToast(translate("jobs.clearedToast", { count: removed }));
                   }
                 } catch (err) {
                   showError(err);
@@ -1739,7 +1747,7 @@ export const App: React.FC = () => {
                   if (!res) return;
                   setTimetableSummary(res);
                   void refreshZoom();
-                  showToast(t.timetable.importedToast.replace("{count}", String(res.course_count)));
+                  showToast(translate("timetable.importedToast", { count: res.course_count }));
                 } catch (err) {
                   showError(err);
                 }
@@ -1750,7 +1758,7 @@ export const App: React.FC = () => {
                   const res = await desktopApi.importTimetableJson(json);
                   setTimetableSummary(res);
                   void refreshZoom();
-                  showToast(t.timetable.importedToast.replace("{count}", String(res.course_count)));
+                  showToast(translate("timetable.importedToast", { count: res.course_count }));
                 } catch (err) {
                   showError(err);
                 }

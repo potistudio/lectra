@@ -9,7 +9,8 @@ import {
 } from "@lectra/schema";
 import { Banner, Button, Switch } from "@serendie/ui";
 import { EXPORT_PRESETS, ExportPreviewChunk, desktopApi, isTauriRuntime } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { ConfirmDialog, SerendieSelect, StatusBadge, SymIcon } from "../components/SerendieControls";
 
 interface ExportPageProps {
@@ -75,7 +76,8 @@ export const ExportPage: React.FC<ExportPageProps> = ({
   onNotice,
   onError,
 }) => {
-  const t = getMessages(locale);
+  const t = useMessages();
+  const { t: translate } = useTranslation();
   const [options, setOptions] = useState<ExportOptions>(EXPORT_PRESETS[0].options);
   const [activePresetId, setActivePresetId] = useState<string | null>(EXPORT_PRESETS[0].id);
 
@@ -146,7 +148,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
         })
         .catch((err) => {
           if (versionRef.current === reqVersion) {
-            onError(t.export.previewError.replace("{error}", String(err)));
+            onError(translate("export.previewError", { error: String(err) }));
           }
         })
         .finally(() => {
@@ -159,7 +161,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [previewOpen, selectedSession, revision, summaries, options, detailLoading, onError, t.export.previewError]);
+  }, [previewOpen, selectedSession, revision, summaries, options, detailLoading, onError, translate]);
 
   const loadNextChunk = useCallback(async () => {
     if (
@@ -192,7 +194,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
       loadedLinesRef.current = res.offsetLines + res.returnedLines;
     } catch (err) {
       if (versionRef.current === reqVersion) {
-        onError(t.export.previewError.replace("{error}", String(err)));
+        onError(translate("export.previewError", { error: String(err) }));
       }
     } finally {
       loadingMoreRef.current = false;
@@ -200,7 +202,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
         setLoadingMore(false);
       }
     }
-  }, [previewOpen, selectedSession, detailLoading, previewMeta?.hasMore, revision, summaries, options, onError, t.export.previewError]);
+  }, [previewOpen, selectedSession, detailLoading, previewMeta?.hasMore, revision, summaries, options, onError, translate]);
 
   // Incrementally load subsequent chunks as the user scrolls near the bottom of the preview box.
   useEffect(() => {
@@ -244,12 +246,12 @@ export const ExportPage: React.FC<ExportPageProps> = ({
         allowOverwrite
       );
       if (res.status === "written") {
-        onNotice(t.export.writtenNotice.replace("{path}", res.path));
+        onNotice(translate("export.writtenNotice", { path: res.path }));
       } else if (res.status === "exists") {
         setOverwritePath(res.destPath);
       }
     } catch (err) {
-      onError(t.export.writeError.replace("{error}", String(err)));
+      onError(translate("export.writeError", { error: String(err) }));
     } finally {
       setExporting(false);
     }
@@ -263,7 +265,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
         if (!destPath) return;
         await writeToPath(destPath, false);
       } catch (err) {
-        onError(t.export.writeError.replace("{error}", String(err)));
+        onError(translate("export.writeError", { error: String(err) }));
       }
       return;
     }
@@ -287,7 +289,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
       onNotice(t.export.copied);
       setTimeout(() => setCopied(false), 1800);
     } catch (err) {
-      onError(t.export.previewError.replace("{error}", String(err)));
+      onError(translate("export.previewError", { error: String(err) }));
     } finally {
       setCopying(false);
     }
@@ -296,10 +298,11 @@ export const ExportPage: React.FC<ExportPageProps> = ({
   const previewStats = useMemo(() => {
     if (!previewMeta) return null;
     const loc = locale === "ja" ? "ja-JP" : "en-US";
-    return t.export.statsLines
-      .replace("{lines}", previewMeta.totalLines.toLocaleString(loc))
-      .replace("{size}", formatBytesShort(previewMeta.totalBytes));
-  }, [locale, previewMeta, t.export.statsLines]);
+    return translate("export.statsLines", {
+      lines: previewMeta.totalLines.toLocaleString(loc),
+      size: formatBytesShort(previewMeta.totalBytes),
+    });
+  }, [locale, previewMeta, translate]);
 
   const previewText = useMemo(() => previewChunks.join(""), [previewChunks]);
 
@@ -445,7 +448,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
             <Banner
               key={i}
               type="warning"
-              title={locale === "ja" ? "確認" : "Warning"}
+              title={translate("common.confirmTitle")}
               description={w}
             />
           ))}
@@ -485,7 +488,7 @@ export const ExportPage: React.FC<ExportPageProps> = ({
       <ConfirmDialog
         isOpen={overwritePath !== null}
         title={t.export.overwriteTitle}
-        description={t.export.overwriteConfirm.replace("{path}", overwritePath ?? "")}
+        description={translate("export.overwriteConfirm", { path: overwritePath ?? "" })}
         confirmLabel={t.export.overwriteAction}
         cancelLabel={t.storage.cancel}
         onConfirm={() => {

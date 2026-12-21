@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { Banner, Button } from "@serendie/ui";
 import { StorageLocationKind, StorageLocations, desktopApi } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { formatDownloadBytes } from "./QuantizationSelector";
 import { StatusBadge, SymIcon } from "./SerendieControls";
 
@@ -13,7 +14,8 @@ interface StorageLocationsCardProps {
 
 /** Where recordings and models are stored, with free space and a "change" flow (copy -> restart). */
 export const StorageLocationsCard: React.FC<StorageLocationsCardProps> = ({ locale, style }) => {
-  const t = getMessages(locale).storage;
+  const t = useMessages().storage;
+  const { t: translate } = useTranslation();
   const [locations, setLocations] = useState<StorageLocations | null>(null);
   const [pending, setPending] = useState<{ kind: StorageLocationKind; path: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,8 +43,8 @@ export const StorageLocationsCard: React.FC<StorageLocationsCardProps> = ({ loca
     setBusy(true);
     setError(null);
     try {
-      const copied = await desktopApi.changeStorageLocation(pending.kind, pending.path);
-      setDone(t.moved.replace("{size}", formatDownloadBytes(copied)));
+      const copied = await desktopApi.changeStorageLocation(pending.kind, pending.path, locale);
+      setDone(translate("storage.moved", { size: formatDownloadBytes(copied) }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -50,7 +52,7 @@ export const StorageLocationsCard: React.FC<StorageLocationsCardProps> = ({ loca
   };
 
   const free = (bytes: number | null) =>
-    bytes === null ? t.freeUnknown : t.free.replace("{gb}", (bytes / 1_000_000_000).toFixed(1));
+    bytes === null ? t.freeUnknown : translate("storage.free", { gb: (bytes / 1_000_000_000).toFixed(1) });
 
   const row = (kind: StorageLocationKind, label: string, dir: string, freeBytes: number | null) => (
     <div className="stack-xs">
@@ -100,7 +102,7 @@ export const StorageLocationsCard: React.FC<StorageLocationsCardProps> = ({ loca
       {pending && !done && (
         <div className="callout" role="status">
           <div className="stack-sm">
-            <div>{busy ? t.moving : t.confirm.replace("{path}", pending.path)}</div>
+            <div>{busy ? t.moving : translate("storage.confirm", { path: pending.path })}</div>
             {!busy && (
               <div className="row">
                 <Button
@@ -127,14 +129,14 @@ export const StorageLocationsCard: React.FC<StorageLocationsCardProps> = ({ loca
       {done && (
         <Banner
           type="information"
-          title={locale === "ja" ? "完了" : "Completed"}
+          title={translate("common.completed")}
           description={done}
         />
       )}
       {error && (
         <Banner
           type="error"
-          title={locale === "ja" ? "エラー" : "Error"}
+          title={translate("common.error")}
           description={error}
         />
       )}
