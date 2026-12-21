@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Course,
-  Job,
   RecordingState,
   SearchHit,
   SessionMetadata,
@@ -10,6 +9,7 @@ import {
 import { Button, IconButton, ProgressIndicator, TextField } from "@serendie/ui";
 import { RecordingAudioSource, TimetableMatch, ZoomWindowStatus, isTauriRuntime } from "../api/client";
 import { AppUpdaterController } from "../hooks/useAppUpdater";
+import { UiJob } from "../updateCheckJobs";
 import { Locale, getMessages } from "../i18n";
 import { HighlightText } from "../components/HighlightText";
 import {
@@ -25,7 +25,7 @@ interface HomePageProps {
   locale: Locale;
   courses: Course[];
   sessions: SessionMetadata[];
-  jobs: Job[];
+  jobs: UiJob[];
   recordingState: RecordingState;
   recordingSessionId: string | null;
   waitingForZoom: boolean;

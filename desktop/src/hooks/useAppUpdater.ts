@@ -22,6 +22,19 @@ export type AppUpdateState =
   | { kind: "restarting"; version: string }
   | { kind: "error"; message: string };
 
+/** One update check, surfaced in the Jobs list alongside backend jobs. */
+export interface UpdateCheckRun {
+  id: string;
+  status: "running" | "succeeded" | "failed" | "cancelled";
+  /** True when started by the background auto-check rather than the user. */
+  automatic: boolean;
+  startedAt: string;
+  finishedAt: string | null;
+  /** Version found, or null when already up to date. */
+  availableVersion: string | null;
+  error: string | null;
+}
+
 interface PendingTauriUpdate {
   version: string;
   body?: string;
@@ -42,9 +55,15 @@ export interface AppUpdaterController {
   setAutoCheck: (enabled: boolean) => void;
   setIntervalHours: (hours: UpdateCheckIntervalHours) => void;
   dismissHomeNotice: () => void;
+  checkRuns: UpdateCheckRun[];
+  deleteCheckRun: (id: string) => void;
+  /** Removes finished check runs and returns how many were removed. */
+  clearFinishedCheckRuns: () => number;
 }
 
 const STORAGE_KEY = "lectra.updater.prefs.v1";
+const RUNS_STORAGE_KEY = "lectra.updater.runs.v1";
+const MAX_CHECK_RUNS = 20;
 const VALID_INTERVALS: readonly UpdateCheckIntervalHours[] = [0, 6, 24, 168];
 
 const DEFAULT_PREFS: UpdateCheckPrefs = {
@@ -81,6 +100,30 @@ function savePrefs(prefs: UpdateCheckPrefs): void {
   }
 }
 
+function loadCheckRuns(): UpdateCheckRun[] {
+  try {
+    const raw = window.localStorage.getItem(RUNS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    // A check still "running" from a previous launch was interrupted.
+    return (parsed as UpdateCheckRun[])
+      .filter((r) => r && typeof r.id === "string" && typeof r.startedAt === "string")
+      .map((r) => (r.status === "running" ? { ...r, status: "cancelled" as const } : r))
+      .slice(0, MAX_CHECK_RUNS);
+  } catch {
+    return [];
+  }
+}
+
+function saveCheckRuns(runs: UpdateCheckRun[]): void {
+  try {
+    window.localStorage.setItem(RUNS_STORAGE_KEY, JSON.stringify(runs));
+  } catch {
+    // Ignore storage quota / private-mode errors.
+  }
+}
+
 function normalizeReleaseNotes(body: string | undefined): string {
   const raw = (body ?? "").trim();
   if (!raw) return "";
@@ -108,6 +151,7 @@ export function useAppUpdater(): AppUpdaterController {
   const stateRef = useRef<AppUpdateState>(state);
   const prefsRef = useRef<UpdateCheckPrefs>(prefs);
   const checkedOnLaunchRef = useRef(false);
+  const [checkRuns, setCheckRuns] = useState<UpdateCheckRun[]>(() => loadCheckRuns());
 
   stateRef.current = state;
   prefsRef.current = prefs;
@@ -134,6 +178,22 @@ export function useAppUpdater(): AppUpdaterController {
     };
   }, []);
 
+  const updateCheckRuns = useCallback((updater: (prev: UpdateCheckRun[]) => UpdateCheckRun[]) => {
+    setCheckRuns((prev) => {
+      const next = updater(prev).slice(0, MAX_CHECK_RUNS);
+      saveCheckRuns(next);
+      return next;
+    });
+  }, []);
+
+  const finishCheckRun = useCallback(
+    (id: string, patch: Partial<UpdateCheckRun>) => {
+      const finishedAt = new Date().toISOString();
+      updateCheckRuns((prev) => prev.map((r) => (r.id === id ? { ...r, finishedAt, ...patch } : r)));
+    },
+    [updateCheckRuns]
+  );
+
   const checkForUpdates = useCallback(
     async (options?: { silent?: boolean }) => {
       const silent = options?.silent ?? false;
@@ -142,6 +202,19 @@ export function useAppUpdater(): AppUpdaterController {
       if (stateRef.current.kind === "downloading" || stateRef.current.kind === "restarting") return;
 
       inFlightRef.current = true;
+      const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      updateCheckRuns((prev) => [
+        {
+          id: runId,
+          status: "running",
+          automatic: silent,
+          startedAt: new Date().toISOString(),
+          finishedAt: null,
+          availableVersion: null,
+          error: null,
+        },
+        ...prev,
+      ]);
       if (!silent) {
         setState({ kind: "checking" });
       }
@@ -150,6 +223,8 @@ export function useAppUpdater(): AppUpdaterController {
         const update = await check();
         const checkedAt = new Date().toISOString();
         updatePrefs((prev) => ({ ...prev, lastCheckedAt: checkedAt }));
+
+        finishCheckRun(runId, { status: "succeeded", availableVersion: update?.version ?? null });
 
         if (!update) {
           pendingRef.current = null;
@@ -165,17 +240,16 @@ export function useAppUpdater(): AppUpdaterController {
           body: normalizeReleaseNotes(update.body),
         });
       } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        finishCheckRun(runId, { status: "failed", error: message });
         if (!silent) {
-          setState({
-            kind: "error",
-            message: err instanceof Error ? err.message : String(err),
-          });
+          setState({ kind: "error", message });
         }
       } finally {
         inFlightRef.current = false;
       }
     },
-    [updatePrefs]
+    [updatePrefs, updateCheckRuns, finishCheckRun]
   );
 
   const installUpdate = useCallback(async () => {
@@ -257,6 +331,19 @@ export function useAppUpdater(): AppUpdaterController {
     updatePrefs((prev) => ({ ...prev, dismissedVersion: current.version }));
   }, [updatePrefs]);
 
+  const deleteCheckRun = useCallback(
+    (id: string) => {
+      updateCheckRuns((prev) => prev.filter((r) => r.id !== id));
+    },
+    [updateCheckRuns]
+  );
+
+  const clearFinishedCheckRuns = useCallback(() => {
+    const removed = checkRuns.filter((r) => r.status !== "running").length;
+    updateCheckRuns((prev) => prev.filter((r) => r.status === "running"));
+    return removed;
+  }, [checkRuns, updateCheckRuns]);
+
   return {
     currentVersion,
     state,
@@ -266,5 +353,8 @@ export function useAppUpdater(): AppUpdaterController {
     setAutoCheck,
     setIntervalHours,
     dismissHomeNotice,
+    checkRuns,
+    deleteCheckRun,
+    clearFinishedCheckRuns,
   };
 }
