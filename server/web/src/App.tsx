@@ -20,6 +20,7 @@ import {
   serverApi,
 } from "./api/client";
 import { ServerBrandMark } from "./components/ServerBrandMark";
+import { getMessages, type Locale } from "./i18n";
 
 type ServerPage = "dashboard" | "library" | "detail" | "jobs" | "privacy" | "settings";
 type SymbolName = React.ComponentProps<typeof SerendieSymbol>["name"];
@@ -41,11 +42,11 @@ const SymIcon: React.FC<{
 export const App: React.FC = () => {
   const [page, setPage] = useState<ServerPage>("dashboard");
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [locale, setLocale] = useState<"ja" | "en">("ja");
+  const [locale, setLocale] = useState<Locale>("ja");
   const [token, setToken] = useState<string>(() => getSavedToken());
   const [tokenInput, setTokenInput] = useState<string>(() => getSavedToken());
   const [snapshot, setSnapshot] = useState<ServerDashboardSnapshot>(() =>
-    serverApi.demoSnapshot()
+    serverApi.demoSnapshot(locale)
   );
   const [selectedSession, setSelectedSession] = useState<SessionMetadata | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -53,13 +54,14 @@ export const App: React.FC = () => {
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [deviceFilter, setDeviceFilter] = useState("all");
   const [pairingInfo, setPairingInfo] = useState<{ code: string; expires_at: string } | null>(null);
+  const t = getMessages(locale);
 
   const reload = useCallback(
     async (overrideToken?: string) => {
       const activeToken = overrideToken !== undefined ? overrideToken : token;
       setErrorBanner(null);
       try {
-        const snap = await serverApi.loadSnapshot(activeToken);
+        const snap = await serverApi.loadSnapshot(activeToken, locale);
         setSnapshot(snap);
         setSelectedSession((prev) =>
           prev
@@ -73,7 +75,7 @@ export const App: React.FC = () => {
         setSnapshot((prev) => ({ ...prev, live: false }));
       }
     },
-    [token]
+    [token, locale]
   );
 
   useEffect(() => {
@@ -99,7 +101,7 @@ export const App: React.FC = () => {
     e.preventDefault();
     setErrorBanner(null);
     try {
-      setSearchHits(await serverApi.search(searchQuery, token, snapshot.live, snapshot.sessions));
+      setSearchHits(await serverApi.search(searchQuery, token, snapshot.live, snapshot.sessions, locale));
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -109,27 +111,27 @@ export const App: React.FC = () => {
     setErrorBanner(null);
     if (!snapshot.live) {
       setErrorBanner(
-        "ライブサーバー未接続のためペアリングコードを発行できません。トークンで接続してください。"
+        t.errors.pairingRequiresLive
       );
       return;
     }
     try {
-      setPairingInfo(await serverApi.createPairingCode(token));
+      setPairingInfo(await serverApi.createPairingCode(token, locale));
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
 
   const revokeDevice = async (deviceId: string, name: string) => {
-    if (!window.confirm(`端末「${name}」の資格情報を失効しますか？この操作は取り消せません。`))
+    if (!window.confirm(t.errors.revokeConfirm.replace("{name}", name)))
       return;
     setErrorBanner(null);
     if (!snapshot.live) {
-      setErrorBanner("ライブサーバー未接続のため端末を失効できません。");
+      setErrorBanner(t.errors.revokeRequiresLive);
       return;
     }
     try {
-      await serverApi.revokeDevice(token, deviceId);
+      await serverApi.revokeDevice(token, deviceId, locale);
       await reload();
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
@@ -139,32 +141,32 @@ export const App: React.FC = () => {
   const toggleMcpAllowed = async (session: SessionMetadata, nextAllowed: boolean) => {
     setErrorBanner(null);
     if (!snapshot.live) {
-      setErrorBanner("ライブサーバー未接続のため MCP 公開設定を変更できません。");
+      setErrorBanner(t.errors.mcpRequiresLive);
       return;
     }
     try {
-      await serverApi.setSessionMcpAllowed(token, session.session_id, nextAllowed);
+      await serverApi.setSessionMcpAllowed(token, session.session_id, nextAllowed, locale);
       await reload();
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const navItems: { id: ServerPage; ja: string; en: string; icon: SymbolName }[] = [
-    { id: "dashboard", ja: "ダッシュボード", en: "Dashboard", icon: "layout-grid" },
-    { id: "library", ja: "ライブラリ・検索", en: "Library & Search", icon: "book-open" },
-    { id: "detail", ja: "セッション詳細", en: "Session Detail", icon: "file-text" },
-    { id: "jobs", ja: "ジョブ・ワーカー", en: "Jobs & Workers", icon: "activity" },
-    { id: "privacy", ja: "プライバシー・監査", en: "Privacy & Audit", icon: "shield" },
-    { id: "settings", ja: "設定・端末管理", en: "Settings & Devices", icon: "gear" },
+  const navItems: { id: ServerPage; label: string; icon: SymbolName }[] = [
+    { id: "dashboard", label: t.navDashboard, icon: "layout-grid" },
+    { id: "library", label: t.navLibrary, icon: "book-open" },
+    { id: "detail", label: t.navDetail, icon: "file-text" },
+    { id: "jobs", label: t.navJobs, icon: "activity" },
+    { id: "privacy", label: t.navPrivacy, icon: "shield" },
+    { id: "settings", label: t.navSettings, icon: "gear" },
   ];
 
   const deviceOptions = useMemo(
     () => [
-      { value: "all", label: "すべての端末" },
+      { value: "all", label: t.allDevices },
       ...snapshot.devices.map((d) => ({ value: d.device_id, label: d.name })),
     ],
-    [snapshot.devices]
+    [snapshot.devices, t.allDevices]
   );
 
   const filteredSessions = snapshot.sessions.filter(
@@ -192,7 +194,7 @@ export const App: React.FC = () => {
                   aria-current={active ? "page" : undefined}
                 >
                   <SymIcon name={item.icon} size="sm" variant={active ? "filled" : "outlined"} />
-                  <span>{locale === "ja" ? item.ja : item.en}</span>
+                  <span>{item.label}</span>
                 </button>
               );
             })}
@@ -213,9 +215,7 @@ export const App: React.FC = () => {
         <div className="main">
           <header className="topbar">
             <strong className="topbar-title">
-              {locale === "ja"
-                ? navItems.find((n) => n.id === page)?.ja
-                : navItems.find((n) => n.id === page)?.en}
+              {navItems.find((n) => n.id === page)?.label}
             </strong>
             <div className="row">
               <form className="row" onSubmit={(e) => void handleConnectToken(e)}>
@@ -230,7 +230,7 @@ export const App: React.FC = () => {
                   />
                 </div>
                 <Button type="submit" styleType="filled" size="small">
-                  接続
+                  {t.connect}
                 </Button>
                 {token && (
                   <IconButton
@@ -260,7 +260,7 @@ export const App: React.FC = () => {
                 leftIcon={<SymIcon name="globe" size="xs" />}
                 onClick={() => setLocale((l) => (l === "ja" ? "en" : "ja"))}
               >
-                {locale === "ja" ? "EN" : "日本語"}
+                {t.languageToggle}
               </Button>
               <IconButton
                 type="button"
@@ -278,7 +278,7 @@ export const App: React.FC = () => {
             {(errorBanner || snapshot.authError) && (
               <Banner
                 type={errorBanner ? "error" : "warning"}
-                title={errorBanner ? "エラー" : "認証ステータス"}
+                title={errorBanner ? t.errorTitle : t.authStatusTitle}
                 description={errorBanner ?? snapshot.authError ?? ""}
               />
             )}
@@ -287,24 +287,24 @@ export const App: React.FC = () => {
               <div className="stack">
                 <div className="stats-grid">
                   <div className="card">
-                    <div className="muted">登録端末</div>
+                    <div className="muted">{t.registeredDevices}</div>
                     <div className="kpi-value mono tabular-nums">
                       {snapshot.devices.filter((d) => !d.revoked_at).length}
                     </div>
                   </div>
                   <div className="card">
-                    <div className="muted">同期済みセッション</div>
+                    <div className="muted">{t.syncedSessions}</div>
                     <div className="kpi-value mono tabular-nums">{snapshot.sessions.length}</div>
                   </div>
                   <div className="card">
-                    <div className="muted">稼働ワーカー</div>
+                    <div className="muted">{t.activeWorkers}</div>
                     <div className="kpi-value mono tabular-nums">
                       {snapshot.workers.filter((w) => w.status === "online").length} /{" "}
                       {snapshot.workers.length}
                     </div>
                   </div>
                   <div className="card">
-                    <div className="muted">保存音声容量</div>
+                    <div className="muted">{t.storageUsed}</div>
                     <div className="kpi-value-sm mono tabular-nums">
                       {snapshot.storageUsedMb.toFixed(1)} MB
                     </div>
@@ -316,11 +316,11 @@ export const App: React.FC = () => {
                   <section className="card stack">
                     <h2 className="section-title">
                       <SymIcon name="cpu" size="sm" className="sd-icon-primary" />
-                      推論ワーカー状態（CPU / 任意GPU）
+                      {t.workersTitle}
                     </h2>
                     {snapshot.workers.length === 0 ? (
                       <div className="muted">
-                        登録されたワーカーはありません（API/DBのみで稼働中）。
+                        {t.noWorkers}
                       </div>
                     ) : (
                       snapshot.workers.map((w) => (
@@ -348,7 +348,7 @@ export const App: React.FC = () => {
                   <section className="card stack">
                     <h2 className="section-title">
                       <SymIcon name="data" size="sm" className="sd-icon-primary" />
-                      有効なサーバー機能 (`GET /v1/capabilities`)
+                      {t.capabilitiesTitle}
                     </h2>
                     <div className="row">
                       {Object.entries(snapshot.capabilities.features).map(([k, enabled]) => (
@@ -380,7 +380,7 @@ export const App: React.FC = () => {
                       fullWidth
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="同期済みセッションを横断検索（日本語全文 + 意味検索）..."
+                      placeholder={t.searchPlaceholder}
                       leftContent={
                         <SymIcon name="magnifying-glass" size="sm" className="sd-icon-muted" />
                       }
@@ -398,14 +398,14 @@ export const App: React.FC = () => {
                     aria-label="Filter by device"
                   />
                   <Button type="submit" styleType="filled" size="small">
-                    検索
+                    {t.search}
                   </Button>
                 </form>
 
                 {searchHits.length > 0 && (
                   <section className="card stack-sm">
                     <strong className="text-strong tabular-nums">
-                      検索結果 ({searchHits.length})
+                      {t.searchResults} ({searchHits.length})
                     </strong>
                     {searchHits.map((h) => (
                       <div key={`${h.session_id}-${h.segment_id}`} className="card-subtle stack-xs">
@@ -425,11 +425,11 @@ export const App: React.FC = () => {
                   <table className="table">
                     <thead>
                       <tr>
-                        <th>タイトル</th>
-                        <th>送信元</th>
-                        <th className="numeric-col">時間長</th>
-                        <th>MCP公開</th>
-                        <th className="numeric-col">版</th>
+                        <th>{t.colTitle}</th>
+                        <th>{t.colSource}</th>
+                        <th className="numeric-col">{t.colDuration}</th>
+                        <th>{t.colMcp}</th>
+                        <th className="numeric-col">{t.colVersion}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -466,7 +466,7 @@ export const App: React.FC = () => {
                       {filteredSessions.length === 0 && (
                         <tr>
                           <td colSpan={5} className="muted">
-                            同期済みセッションはまだありません。
+                            {t.noSyncedSessions}
                           </td>
                         </tr>
                       )}
@@ -487,7 +487,7 @@ export const App: React.FC = () => {
                     </div>
                   </div>
                   <Badge size="medium" styleColor="gray-subtle">
-                    閲覧中心モード（編集はPCアプリ側）
+                    {t.readOnlyMode}
                   </Badge>
                 </div>
                 <div className="row">
@@ -504,10 +504,7 @@ export const App: React.FC = () => {
                     MCP Exposed: {String(selectedSession.policy.mcp_allowed)}
                   </Badge>
                 </div>
-                <div className="muted">
-                  不変リビジョン履歴は `parent_revision_id`
-                  により分岐保持されます。遅延したリモート推論結果でPC側の手動編集版が上書きされることはありません。
-                </div>
+                <div className="muted">{t.immutableRevisionNote}</div>
               </div>
             )}
 
@@ -515,17 +512,17 @@ export const App: React.FC = () => {
               <section className="card stack">
                 <h2 className="section-title">
                   <SymIcon name="activity" size="sm" className="sd-icon-primary" />
-                  分散ジョブキュー（`GET /v1/jobs`）
+                  {t.jobsTitle}
                 </h2>
                 <div className="table-wrap">
                   <table className="table">
                     <thead>
                       <tr>
                         <th>Job ID</th>
-                        <th>種別</th>
-                        <th>状態</th>
-                        <th className="numeric-col">試行回数</th>
-                        <th className="numeric-col">進捗</th>
+                        <th>{t.colKind}</th>
+                        <th>{t.colStatus}</th>
+                        <th className="numeric-col">{t.colAttempts}</th>
+                        <th className="numeric-col">{t.colProgress}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -562,7 +559,7 @@ export const App: React.FC = () => {
                       {snapshot.jobs.length === 0 && (
                         <tr>
                           <td colSpan={5} className="muted">
-                            ジョブはまだありません。
+                            {t.noJobs}
                           </td>
                         </tr>
                       )}
@@ -577,7 +574,7 @@ export const App: React.FC = () => {
                 <section className="card stack">
                   <h2 className="section-title">
                     <SymIcon name="lock" size="sm" className="sd-icon-primary" />
-                    MCP 読み取り専用公開制御（`PATCH /v1/sessions/{"{id}"}/mcp`）
+                    {t.mcpTitle}
                   </h2>
                   <div>
                     {snapshot.sessions.map((s) => (
@@ -587,7 +584,7 @@ export const App: React.FC = () => {
                           <div className="muted mono">{s.session_id}</div>
                         </div>
                         <Switch
-                          label={s.policy.mcp_allowed ? "MCP公開中" : "非公開"}
+                          label={s.policy.mcp_allowed ? t.mcpAllowed : t.mcpPrivate}
                           checked={s.policy.mcp_allowed}
                           disabled={!snapshot.live}
                           onCheckedChange={(details) => void toggleMcpAllowed(s, details.checked)}
@@ -600,18 +597,18 @@ export const App: React.FC = () => {
                 <section className="card stack">
                   <h2 className="section-title">
                     <SymIcon name="shield" size="sm" className="sd-icon-primary" />
-                    監査ログ（`GET /v1/audit-logs`・本文/トークン非記録）
+                    {t.auditTitle}
                   </h2>
                   <div className="table-wrap">
                     <table className="table">
                       <thead>
                         <tr>
-                          <th>時刻 (UTC)</th>
-                          <th>クライアント</th>
-                          <th>操作 / ツール</th>
-                          <th>対象ID</th>
-                          <th className="numeric-col">件数</th>
-                          <th>判定</th>
+                          <th>{t.colTime}</th>
+                          <th>{t.colClient}</th>
+                          <th>{t.colAction}</th>
+                          <th>{t.colTarget}</th>
+                          <th className="numeric-col">{t.colCount}</th>
+                          <th>{t.colOutcome}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -641,7 +638,7 @@ export const App: React.FC = () => {
                         {snapshot.auditLogs.length === 0 && (
                           <tr>
                             <td colSpan={6} className="muted">
-                              監査ログはまだ記録されていません。
+                              {t.noAuditLogs}
                             </td>
                           </tr>
                         )}
@@ -658,7 +655,7 @@ export const App: React.FC = () => {
                   <div className="row-between">
                     <h2 className="section-title">
                       <SymIcon name="key" size="sm" className="sd-icon-primary" />
-                      端末ペアリング・失効管理
+                      {t.pairingSectionTitle}
                     </h2>
                     <Button
                       styleType="filled"
@@ -666,7 +663,7 @@ export const App: React.FC = () => {
                       disabled={!snapshot.live}
                       onClick={() => void generatePairingCode()}
                     >
-                      ワンタイム登録コード発行
+                      {t.issuePairingCode}
                     </Button>
                   </div>
 
@@ -682,11 +679,11 @@ export const App: React.FC = () => {
                     <table className="table">
                       <thead>
                         <tr>
-                          <th>端末名</th>
+                          <th>{t.colDeviceName}</th>
                           <th>OS</th>
-                          <th>最終通信</th>
-                          <th>状態</th>
-                          <th>操作</th>
+                          <th>{t.colLastSeen}</th>
+                          <th>{t.colStatus}</th>
+                          <th>{t.colActions}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -713,7 +710,7 @@ export const App: React.FC = () => {
                                   leftIcon={<SymIcon name="trash" size="xs" />}
                                   onClick={() => void revokeDevice(d.device_id, d.name)}
                                 >
-                                  失効
+                                  {t.revoke}
                                 </Button>
                               )}
                             </td>
