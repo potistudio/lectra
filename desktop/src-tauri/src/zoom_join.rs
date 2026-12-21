@@ -245,19 +245,24 @@ pub(crate) fn classify_zoom_button(name: &str) -> Option<ZoomButtonKind> {
 
 /// Open an online class URL and (for Zoom on Windows when enabled) watch for the pre-join preview
 /// and computer-audio dialogs to apply the user's mic/video preferences and click Join.
-pub fn join_online_class(url: &str, prefs: ZoomJoinPrefs) -> Result<(), String> {
+pub fn join_online_class(url: &str, prefs: ZoomJoinPrefs, locale: &str) -> Result<(), String> {
+    let en = locale == "en";
     let clean = sanitize_online_url(Some(url)).ok_or_else(|| {
-        "有効なオンライン授業 URL（https:// / http:// / zoommtg://）ではありません".to_string()
+        if en {
+            "Not a valid online class URL (https:// / http:// / zoommtg://)".to_string()
+        } else {
+            "有効なオンライン授業 URL（https:// / http:// / zoommtg://）ではありません".to_string()
+        }
     })?;
     let zoom = is_zoom_url(&clean);
 
     // Prefer direct zoommtg:// launch for Zoom links to skip the browser prompt; fall back to HTTPS.
     if let Some(direct) = to_zoom_direct_url(&clean) {
-        if open_online_url(&direct).is_err() {
-            open_online_url(&clean)?;
+        if open_online_url(&direct, locale).is_err() {
+            open_online_url(&clean, locale)?;
         }
     } else {
-        open_online_url(&clean)?;
+        open_online_url(&clean, locale)?;
     }
 
     if zoom && prefs.auto_confirm {

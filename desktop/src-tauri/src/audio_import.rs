@@ -416,15 +416,32 @@ pub fn import_audio_file(
     path: &Path,
     opts: &ImportOptions,
 ) -> Result<ImportResult, ImportError> {
+    import_audio_file_localized(store, path, opts, "ja")
+}
+
+/// Locale-aware variant: `locale == "en"` emits English warnings.
+pub fn import_audio_file_localized(
+    store: &LocalStore,
+    path: &Path,
+    opts: &ImportOptions,
+    locale: &str,
+) -> Result<ImportResult, ImportError> {
+    let en = locale == "en";
     let probe = probe_audio_file(path, opts.max_bytes.unwrap_or(DEFAULT_MAX_IMPORT_BYTES))?;
     let mut warnings = Vec::new();
     if probe.duration_ms.is_none() {
-        warnings.push(
-            "音声長をヘッダから取得できませんでした。時間長は未確定（0）として登録し、ASR後に更新されます。".to_string(),
-        );
+        warnings.push(if en {
+            "Could not read the audio duration from the header. It is registered as unknown (0) and will be updated after transcription.".to_string()
+        } else {
+            "音声長をヘッダから取得できませんでした。時間長は未確定（0）として登録し、ASR後に更新されます。".to_string()
+        });
     }
     if probe.sample_rate.is_none() || probe.channels.is_none() {
-        warnings.push("サンプルレート/チャンネル数をヘッダから取得できませんでした（0 = 不明）。".to_string());
+        warnings.push(if en {
+            "Could not read the sample rate / channel count from the header (0 = unknown).".to_string()
+        } else {
+            "サンプルレート/チャンネル数をヘッダから取得できませんでした（0 = 不明）。".to_string()
+        });
     }
 
     let title = opts

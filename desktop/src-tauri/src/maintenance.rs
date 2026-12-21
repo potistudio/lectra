@@ -242,7 +242,7 @@ pub async fn test_cloud_llm_connection(
                     }
                 })?;
             }
-            let key = crate::secrets::get_api_key(&provider)?.ok_or(if en {
+            let key = crate::secrets::get_api_key_localized(&provider, if en { "en" } else { "ja" })?.ok_or(if en {
                 "No saved API key"
             } else {
                 "API キーが登録されていません"

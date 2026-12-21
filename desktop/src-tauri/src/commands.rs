@@ -248,6 +248,7 @@ impl AppState {
         tags: Vec<String>,
         capture: Option<CaptureSource>,
     ) -> Result<SessionMetadata, String> {
+        let en = self.get_app_settings().map(|s| s.language == "en").unwrap_or(false);
         let mut rec = lock(&self.recorder);
         if *rec.state() != RecordingState::Idle {
             return Err(format!("cannot start: recorder is {:?}", rec.state()));
@@ -261,11 +262,15 @@ impl AppState {
             .map_err(err)?;
         if let Some(source) = capture {
             let sink = self.chunk_sink(session.session_id.clone(), track_id);
-            match CaptureHandle::start(source, sink) {
+            match CaptureHandle::start_localized(source, sink, en) {
                 Ok(handle) => *lock(&self.capture) = Some(handle),
                 Err(e) => {
                     let _ = lock(&self.store).delete_session(&session.session_id, DeleteMode::Hard);
-                    return Err(format!("録音を開始できませんでした / could not start audio capture: {}", err(e)));
+                    return Err(if en {
+                        format!("Could not start audio capture: {}", err(e))
+                    } else {
+                        format!("録音を開始できませんでした: {}", err(e))
+                    });
                 }
             }
             *lock(&self.mic_capture_error) = None;
@@ -274,11 +279,14 @@ impl AppState {
             if mic_wanted {
                 // The lecture audio matters most: a failing microphone never stops the Zoom track.
                 let sink = self.chunk_sink(session.session_id.clone(), MIC_TRACK_ID);
-                match CaptureHandle::start(CaptureSource::DefaultInput, sink) {
+                match CaptureHandle::start_localized(CaptureSource::DefaultInput, sink, en) {
                     Ok(handle) => *lock(&self.mic_capture) = Some(handle),
                     Err(e) => {
-                        *lock(&self.mic_capture_error) =
-                            Some(format!("マイクの別トラックを録音できません / own microphone track unavailable: {}", err(e)))
+                        *lock(&self.mic_capture_error) = Some(if en {
+                            format!("Own microphone track unavailable: {}", err(e))
+                        } else {
+                            format!("マイクの別トラックを録音できません: {}", err(e))
+                        })
                     }
                 }
             }
@@ -472,33 +480,46 @@ impl AppState {
     }
 
     /// Moving is refused while anything could write into the locations.
-    fn ensure_idle_for_move(&self) -> Result<(), String> {
+    fn ensure_idle_for_move(&self, locale: &str) -> Result<(), String> {
+        let en = locale == "en";
         if *lock(&self.recorder).state() != RecordingState::Idle {
-            return Err("録音中は保存先を変更できません / stop recording before changing the location".into());
+            return Err(if en {
+                "Stop recording before changing the location".into()
+            } else {
+                "録音中は保存先を変更できません".into()
+            });
         }
         if !lock(&self.transcribing).is_empty() {
-            return Err("文字起こし中は保存先を変更できません / wait for transcription to finish".into());
+            return Err(if en {
+                "Wait for transcription to finish before changing the location".into()
+            } else {
+                "文字起こし中は保存先を変更できません".into()
+            });
         }
         if self.models.list().iter().any(|m| matches!(m.state, model_manager::ModelState::Downloading | model_manager::ModelState::Verifying)) {
-            return Err("モデルのダウンロード中は保存先を変更できません / wait for model downloads to finish".into());
+            return Err(if en {
+                "Wait for model downloads to finish before changing the location".into()
+            } else {
+                "モデルのダウンロード中は保存先を変更できません".into()
+            });
         }
         Ok(())
     }
 
     /// Copy database + recordings + exports to `target` and switch on the next start.
-    pub fn change_recordings_dir(&self, target: &str) -> Result<u64, String> {
-        self.ensure_idle_for_move()?;
+    pub fn change_recordings_dir(&self, target: &str, locale: &str) -> Result<u64, String> {
+        self.ensure_idle_for_move(locale)?;
         // Hold the store for the whole copy so nothing writes into the old database meanwhile.
         let store = lock(&self.store);
-        crate::storage_location::move_recordings(&self.app_dir, Path::new(target), || store.checkpoint().map_err(err))
+        crate::storage_location::move_recordings_localized(&self.app_dir, Path::new(target), || store.checkpoint().map_err(err), locale)
     }
 
     /// Copy the models folder to `target`, save it as the models location, switch on next start.
-    pub fn change_models_dir(&self, target: &str) -> Result<u64, String> {
-        self.ensure_idle_for_move()?;
+    pub fn change_models_dir(&self, target: &str, locale: &str) -> Result<u64, String> {
+        self.ensure_idle_for_move(locale)?;
         let current = self.models.models_dir().to_path_buf();
         let target_path = Path::new(target);
-        let copied = crate::storage_location::copy_models(&current, target_path)?;
+        let copied = crate::storage_location::copy_models_localized(&current, target_path, locale)?;
         let mut s = self.get_app_settings()?;
         s.models_dir_override = Some(target.to_string());
         if let Err(e) = self.save_app_settings(&s) {
@@ -514,8 +535,18 @@ impl AppState {
     }
 
     pub fn import_audio_file(&self, path: &str, opts: &ImportOptions) -> Result<ImportResult, String> {
+        self.import_audio_file_localized(path, opts, "ja")
+    }
+
+    pub fn import_audio_file_localized(
+        &self,
+        path: &str,
+        opts: &ImportOptions,
+        locale: &str,
+    ) -> Result<ImportResult, String> {
         let store = lock(&self.store);
-        audio_import::import_audio_file(&store, std::path::Path::new(path), opts).map_err(err)
+        audio_import::import_audio_file_localized(&store, std::path::Path::new(path), opts, locale)
+            .map_err(err)
     }
 
     // ------------------------------------------------------------------ sessions
@@ -577,16 +608,35 @@ impl AppState {
     }
 
     pub fn delete_session(&self, session_id: &str, mode: DeleteMode) -> Result<DeletionReport, String> {
+        self.delete_session_localized(session_id, mode, "ja")
+    }
+
+    pub fn delete_session_localized(
+        &self,
+        session_id: &str,
+        mode: DeleteMode,
+        locale: &str,
+    ) -> Result<DeletionReport, String> {
         let rec = lock(&self.recorder);
         if rec.active_session_id() == Some(session_id) {
             return Err("stop the recording before deleting this session".into());
         }
         let store = lock(&self.store);
-        self.delete_locked(&store, session_id, mode)
+        self.delete_locked_localized(&store, session_id, mode, locale)
     }
 
     fn delete_locked(&self, store: &LocalStore, session_id: &str, mode: DeleteMode) -> Result<DeletionReport, String> {
-        let report = store.delete_session(session_id, mode).map_err(err)?;
+        self.delete_locked_localized(store, session_id, mode, "ja")
+    }
+
+    fn delete_locked_localized(
+        &self,
+        store: &LocalStore,
+        session_id: &str,
+        mode: DeleteMode,
+        locale: &str,
+    ) -> Result<DeletionReport, String> {
+        let report = store.delete_session_localized(session_id, mode, locale).map_err(err)?;
         // The playback cache is derived data: drop it with the session.
         lock(&self.playback).remove(session_id);
         *lock(&self.preview_cache) = None;
@@ -732,7 +782,11 @@ impl AppState {
         match settings.summary_engine.as_str() {
             "cloud" => {
                 if settings.cloud_provider.is_none() {
-                    return Err("クラウド API のプロバイダが設定されていません".to_string());
+                    return Err(if settings.language == "en" {
+                        "No cloud API provider configured".to_string()
+                    } else {
+                        "クラウド API のプロバイダが設定されていません".to_string()
+                    });
                 }
                 self.cloud_target(settings)
             }
@@ -759,6 +813,7 @@ impl AppState {
         &self,
         target: SummaryTarget,
     ) -> Result<(SummaryTarget, Option<crate::llm_runtime::LlmLease>), String> {
+        let en = self.get_app_settings().map(|s| s.language == "en").unwrap_or(false);
         match target.provider.as_str() {
             SummaryTarget::BUILTIN => {
                 let model_id = target.model_id.clone().unwrap_or_default();
@@ -766,10 +821,25 @@ impl AppState {
                 let path = match (status.kind, status.install_method, status.state, status.local_path.as_deref()) {
                     (model_manager::ModelKind::Llm, model_manager::InstallMethod::DirectDownload, model_manager::ModelState::Installed, Some(path)) => PathBuf::from(path),
                     (model_manager::ModelKind::Llm, model_manager::InstallMethod::DirectDownload, _, _) => {
-                        return Err(format!("{} がダウンロードされていません（設定 → 要約） / model not downloaded", status.display_name))
+                        return Err(if en {
+                            format!("{} is not downloaded (Settings → Summaries)", status.display_name)
+                        } else {
+                            format!("{} がダウンロードされていません（設定 → 要約）", status.display_name)
+                        })
                     }
-                    _ => return Err(format!("{} は内蔵 AI で使えるモデルではありません / not a built-in model", model_id)),
+                    _ => return Err(if en {
+                        format!("{} is not a built-in AI model", model_id)
+                    } else {
+                        format!("{} は内蔵 AI で使えるモデルではありません", model_id)
+                    }),
                 };
+                if !self.llm.status().supported {
+                    return Err(if en {
+                        "Built-in AI is not available on this OS".to_string()
+                    } else {
+                        "この OS では内蔵 AI を使えません".to_string()
+                    });
+                }
                 let (endpoint, lease) = self.llm.ensure_server(&path)?;
                 let target = SummaryTarget { base_url: Some(endpoint.base_url), api_key: Some(endpoint.api_key), ..target };
                 Ok((target, Some(lease)))
@@ -781,29 +851,46 @@ impl AppState {
     /// The configured cloud API. Callers MUST check the session policy first (Default Deny):
     /// this reads the API key.
     pub(crate) fn cloud_target(&self, settings: &AppSettings) -> Result<SummaryTarget, String> {
+        let en = settings.language == "en";
         let provider = settings
             .cloud_provider
             .clone()
-            .ok_or_else(|| "クラウド API のプロバイダが設定されていません".to_string())?;
+            .ok_or_else(|| if en {
+                "No cloud API provider configured".to_string()
+            } else {
+                "クラウド API のプロバイダが設定されていません".to_string()
+            })?;
         let model = settings
             .cloud_model_id
             .clone()
             .filter(|m| !m.trim().is_empty())
-            .ok_or_else(|| "クラウド API のモデル ID が設定されていません".to_string())?;
+            .ok_or_else(|| if en {
+                "No cloud API model ID configured".to_string()
+            } else {
+                "クラウド API のモデル ID が設定されていません".to_string()
+            })?;
         let base_url = if provider == "custom" {
             let url = settings
                 .cloud_base_url
                 .as_deref()
                 .map(str::trim)
                 .filter(|u| !u.is_empty())
-                .ok_or_else(|| "カスタムエンドポイントの Base URL が設定されていません（設定 → 要約）".to_string())?;
+                .ok_or_else(|| if en {
+                    "Custom endpoint Base URL is not configured (Settings → Summaries)".to_string()
+                } else {
+                    "カスタムエンドポイントの Base URL が設定されていません（設定 → 要約）".to_string()
+                })?;
             crate::settings::validate_cloud_base_url(url, false).map_err(err)?;
             Some(url.to_string())
         } else {
             None
         };
-        let key = crate::secrets::get_api_key(&provider)?
-            .ok_or_else(|| format!("{provider} の API キーが登録されていません（設定 → 要約）"))?;
+        let key = crate::secrets::get_api_key_localized(&provider, if en { "en" } else { "ja" })?
+            .ok_or_else(|| if en {
+                format!("No API key saved for {provider} (Settings → Summaries)")
+            } else {
+                format!("{provider} の API キーが登録されていません（設定 → 要約）")
+            })?;
         Ok(SummaryTarget { provider, model_id: Some(model), base_url, api_key: Some(key) })
     }
 
@@ -822,14 +909,19 @@ impl AppState {
         custom_prompt: Option<&str>,
         progress: &dyn Fn(&serde_json::Value),
     ) -> Result<SummaryOutcome, String> {
+        let settings = self.get_app_settings()?;
+        let en = settings.language == "en";
         let custom_prompt = if template_id == "custom" {
             Some(custom_prompt.map(str::trim).filter(|s| !s.is_empty())
-                .ok_or_else(|| "カスタム要約の指示を入力してください。".to_string())?)
+                .ok_or_else(|| if en {
+                    "Enter instructions for the custom summary.".to_string()
+                } else {
+                    "カスタム要約の指示を入力してください。".to_string()
+                })?)
         } else {
             None
         };
         let (revision, mut policy) = self.summary_input(session_id, None)?;
-        let settings = self.get_app_settings()?;
         let target = self.summary_target(&settings, &policy)?;
         if settings.summary_engine == "cloud" {
             policy.cloud_ai_allowed = true;
@@ -878,8 +970,13 @@ impl AppState {
         target: &SummaryTarget,
         progress: &dyn Fn(&serde_json::Value),
     ) -> Result<SummaryOutcome, String> {
+        let en = self.get_app_settings().map(|s| s.language == "en").unwrap_or(false);
         if custom_prompt.is_some() && (target.provider == SummaryTarget::EXTRACTIVE || !use_worker) {
-            return Err("カスタム要約には指示に対応した AI 要約エンジンが必要です。".into());
+            return Err(if en {
+                "Custom summaries require an AI summary engine that handles instructions.".into()
+            } else {
+                "カスタム要約には指示に対応した AI 要約エンジンが必要です。".into()
+            });
         }
         // Reject empty transcripts upfront so we never spin up an LLM or save a confusing
         // fallback error for silent recordings.
@@ -892,7 +989,11 @@ impl AppState {
             !text.trim().is_empty()
         });
         if !has_utterance {
-            return Err("要約できる発話がありません / No speech available to summarize".into());
+            return Err(if en {
+                "No speech available to summarize".into()
+            } else {
+                "要約できる発話がありません".into()
+            });
         }
         let cancel = CancelGuard::start(&self.summary_cancels, &revision.session_id)?;
         let mut fallback_reason = None;
@@ -925,7 +1026,11 @@ impl AppState {
                     let store = lock(&self.store);
                     match store.verify_summary_citations(&s) {
                         Ok(()) => summary = Some(s),
-                        Err(e) => return Err(format!("要約の引用検証に失敗しました: {}", err(e))),
+                        Err(e) => return Err(if en {
+                            format!("Summary citation verification failed: {}", err(e))
+                        } else {
+                            format!("要約の引用検証に失敗しました: {}", err(e))
+                        }),
                     }
                 }
                 Err(e) => return Err(err(e)),
@@ -1088,7 +1193,7 @@ impl AppState {
         {
             report.reasons.retain(|r| !r.starts_with("no local runtime binding"));
             let started = std::time::Instant::now();
-            let messages = serde_json::json!([{ "role": "user", "content": "「準備完了」とだけ答えてください。" }]);
+            let messages = serde_json::json!([{ "role": "user", "content": "Reply with only the word OK." }]);
             match self.builtin_chat(model_id, messages, 16, std::time::Duration::from_secs(60)) {
                 Ok(text) if !text.trim().is_empty() => {
                     report.runtime_available = Some(true);
@@ -1185,13 +1290,15 @@ pub async fn start_manual_recording(
     tags: Option<Vec<String>>,
     capture_audio: Option<bool>,
     audio_source: Option<String>,
+    locale: Option<String>,
 ) -> Result<SessionMetadata, String> {
+    let locale = locale.unwrap_or_else(|| "ja".into());
     let capture = if capture_audio == Some(false) {
         None
     } else {
         match audio_source.as_deref().unwrap_or("mic") {
             "mic" => Some(CaptureSource::DefaultInput),
-            "zoom" => Some(zoom_capture_source()?),
+            "zoom" => Some(zoom_capture_source(&locale)?),
             other => return Err(format!("unknown audio source {:?} (expected \"mic\" or \"zoom\")", other)),
         }
     };
@@ -1199,15 +1306,24 @@ pub async fn start_manual_recording(
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-pub(crate) fn zoom_capture_source() -> Result<CaptureSource, String> {
+pub(crate) fn zoom_capture_source(locale: &str) -> Result<CaptureSource, String> {
+    let en = locale == "en";
     crate::zoom_window::find_zoom_pid()
         .map(|pid| CaptureSource::ProcessLoopback { pid })
-        .ok_or_else(|| "Zoom が起動していません。Zoom を起動して会議に参加してから録音を開始してください / Zoom is not running; start Zoom and join the meeting first".to_string())
+        .ok_or_else(|| if en {
+            "Zoom is not running; start Zoom and join the meeting before recording".to_string()
+        } else {
+            "Zoom が起動していません。Zoom を起動して会議に参加してから録音を開始してください".to_string()
+        })
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-pub(crate) fn zoom_capture_source() -> Result<CaptureSource, String> {
-    Err("Zoom 音声の取り込みはこの OS ではまだ対応していません / capturing Zoom audio is not supported on this OS yet".into())
+pub(crate) fn zoom_capture_source(locale: &str) -> Result<CaptureSource, String> {
+    Err(if locale == "en" {
+        "Capturing Zoom audio is not supported on this OS yet".to_string()
+    } else {
+        "Zoom 音声の取り込みはこの OS ではまだ対応していません".to_string()
+    })
 }
 
 #[tauri::command]
@@ -1393,9 +1509,18 @@ fn percent_decode(s: &str) -> String {
 }
 
 #[tauri::command]
-pub async fn import_audio_file(app: AppHandle, path: String, options: Option<ImportOptions>) -> Result<ImportResult, String> {
+pub async fn import_audio_file(
+    app: AppHandle,
+    path: String,
+    options: Option<ImportOptions>,
+    locale: Option<String>,
+) -> Result<ImportResult, String> {
     let handle = app.clone();
-    let result = blocking(app, move |s| s.import_audio_file(&path, &options.unwrap_or_default())).await?;
+    let locale = locale.unwrap_or_else(|| "ja".into());
+    let result = blocking(app, move |s| {
+        s.import_audio_file_localized(&path, &options.unwrap_or_default(), &locale)
+    })
+    .await?;
     crate::auto_process::spawn(handle, result.session.session_id.clone());
     Ok(result)
 }
@@ -1411,8 +1536,14 @@ pub async fn update_session_metadata(app: AppHandle, session_id: String, patch: 
 }
 
 #[tauri::command]
-pub async fn delete_session(app: AppHandle, session_id: String, mode: DeleteMode) -> Result<DeletionReport, String> {
-    blocking(app, move |s| s.delete_session(&session_id, mode)).await
+pub async fn delete_session(
+    app: AppHandle,
+    session_id: String,
+    mode: DeleteMode,
+    locale: Option<String>,
+) -> Result<DeletionReport, String> {
+    let locale = locale.unwrap_or_else(|| "ja".into());
+    blocking(app, move |s| s.delete_session_localized(&session_id, mode, &locale)).await
 }
 
 #[tauri::command]
@@ -1526,7 +1657,11 @@ pub async fn get_llm_runtime_status(app: AppHandle) -> Result<crate::llm_runtime
 /// Download, verify and install the pinned llama.cpp build for this machine (user-initiated).
 #[tauri::command]
 pub async fn start_llm_runtime_install(app: AppHandle) -> Result<crate::llm_runtime::LlmRuntimeStatus, String> {
-    blocking(app, |s| s.llm.start_install()).await
+    blocking(app, |s| {
+        let locale = if s.get_app_settings().map(|x| x.language == "en").unwrap_or(false) { "en" } else { "ja" };
+        s.llm.start_install_localized(locale)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1547,13 +1682,15 @@ pub async fn list_cloud_api_keys() -> Result<Vec<CloudKeyStatus>, String> {
 }
 
 #[tauri::command]
-pub async fn set_cloud_api_key(provider: String, key: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::secrets::set_api_key(&provider, &key)).await.map_err(err)?
+pub async fn set_cloud_api_key(provider: String, key: String, locale: Option<String>) -> Result<(), String> {
+    let locale = locale.unwrap_or_else(|| "ja".into());
+    tauri::async_runtime::spawn_blocking(move || crate::secrets::set_api_key_localized(&provider, &key, &locale)).await.map_err(err)?
 }
 
 #[tauri::command]
-pub async fn delete_cloud_api_key(provider: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::secrets::delete_api_key(&provider)).await.map_err(err)?
+pub async fn delete_cloud_api_key(provider: String, locale: Option<String>) -> Result<(), String> {
+    let locale = locale.unwrap_or_else(|| "ja".into());
+    tauri::async_runtime::spawn_blocking(move || crate::secrets::delete_api_key_localized(&provider, &locale)).await.map_err(err)?
 }
 
 #[tauri::command]
@@ -1764,11 +1901,12 @@ pub async fn pick_folder(title: String) -> Result<Option<String>, String> {
 /// `kind`: `"recordings"` | `"models"`. Copies the data, then restarts the app to switch over
 /// (the old copy is deleted after the restart). Returns the number of bytes copied.
 #[tauri::command]
-pub async fn change_storage_location(app: AppHandle, kind: String, path: String) -> Result<u64, String> {
+pub async fn change_storage_location(app: AppHandle, kind: String, path: String, locale: Option<String>) -> Result<u64, String> {
     let handle = app.clone();
+    let locale = locale.unwrap_or_else(|| "ja".into());
     let copied = blocking(app, move |s| match kind.as_str() {
-        "recordings" => s.change_recordings_dir(&path),
-        "models" => s.change_models_dir(&path),
+        "recordings" => s.change_recordings_dir(&path, &locale),
+        "models" => s.change_models_dir(&path, &locale),
         other => Err(format!("unknown location kind {:?}", other)),
     })
     .await?;
@@ -1970,15 +2108,25 @@ pub async fn clear_timetable(app: AppHandle) -> Result<(), String> {
 pub async fn open_timetable_url(app: AppHandle, url: String) -> Result<(), String> {
     blocking(app, move |s| {
         let store = lock(&s.store);
-        let data = crate::timetable::load_timetable(&store)?
-            .ok_or_else(|| "時間割が読み込まれていません".to_string())?;
-        if !data.contains_online_url(&url) {
-            return Err("時間割に登録されていない URL は開けません".to_string());
-        }
         let app_settings = settings::load_app_settings(&store).map_err(err)?;
+        let en = app_settings.language == "en";
+        let data = crate::timetable::load_timetable(&store)?.ok_or_else(|| {
+            if en {
+                "No timetable loaded".to_string()
+            } else {
+                "時間割が読み込まれていません".to_string()
+            }
+        })?;
+        if !data.contains_online_url(&url) {
+            return Err(if en {
+                "URL is not registered in the timetable".to_string()
+            } else {
+                "時間割に登録されていない URL は開けません".to_string()
+            });
+        }
         drop(store);
         let prefs = crate::zoom_join::ZoomJoinPrefs::from_settings(&app_settings);
-        crate::zoom_join::join_online_class(&url, prefs)
+        crate::zoom_join::join_online_class(&url, prefs, if en { "en" } else { "ja" })
     })
     .await
 }
@@ -1988,14 +2136,24 @@ pub async fn open_timetable_url(app: AppHandle, url: String) -> Result<(), Strin
 #[tauri::command]
 pub async fn test_zoom_auto_join(app: AppHandle, url: String) -> Result<(), String> {
     blocking(app, move |s| {
-        let clean = crate::timetable::sanitize_online_url(Some(&url))
-            .ok_or_else(|| "有効な Zoom URL（https:// / zoommtg://）を入力してください".to_string())?;
-        if !crate::zoom_join::is_zoom_url(&clean) {
-            return Err("テスト実行できるのは Zoom の URL（zoom.us / zoom.com / zoommtg://）のみです".to_string());
-        }
         let app_settings = s.get_app_settings()?;
+        let en = app_settings.language == "en";
+        let clean = crate::timetable::sanitize_online_url(Some(&url)).ok_or_else(|| {
+            if en {
+                "Enter a valid Zoom URL (https:// or zoommtg://)".to_string()
+            } else {
+                "有効な Zoom URL（https:// / zoommtg://）を入力してください".to_string()
+            }
+        })?;
+        if !crate::zoom_join::is_zoom_url(&clean) {
+            return Err(if en {
+                "Tests can only run on Zoom URLs (zoom.us / zoom.com / zoommtg://)".to_string()
+            } else {
+                "テスト実行できるのは Zoom の URL（zoom.us / zoom.com / zoommtg://）のみです".to_string()
+            });
+        }
         let prefs = crate::zoom_join::ZoomJoinPrefs::from_settings(&app_settings);
-        crate::zoom_join::join_online_class(&clean, prefs)
+        crate::zoom_join::join_online_class(&clean, prefs, if en { "en" } else { "ja" })
     })
     .await
 }
