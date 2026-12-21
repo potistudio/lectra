@@ -7,7 +7,13 @@ import {
   SessionMetadata,
   formatMsShort,
 } from "@lectra/schema";
-import { Button, IconButton, ProgressIndicator, TextField } from "@serendie/ui";
+import {
+  Button,
+  IconButton,
+  ProgressIndicator,
+  ProgressIndicatorIndeterminate,
+  TextField,
+} from "@serendie/ui";
 import { RecordingAudioSource, TimetableMatch, ZoomWindowStatus, isTauriRuntime } from "../api/client";
 import { AppUpdaterController } from "../hooks/useAppUpdater";
 import { Locale, getMessages } from "../i18n";
@@ -182,8 +188,16 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   return (
     <div className="stack">
+      {/* App Update Check In Progress */}
+      {updater.checking && (
+        <section className="card-accent row-md panel-transition" role="status" aria-live="polite">
+          <ProgressIndicatorIndeterminate type="circular" size="small" />
+          <span className="section-label">{t.updater.homeChecking}</span>
+        </section>
+      )}
+
       {/* Available App Update Notice */}
-      {showUpdateNotice && updater.state.kind === "available" && (
+      {!updater.checking && showUpdateNotice && updater.state.kind === "available" && (
         <section className="card-accent row-between panel-transition" role="status">
           <div className="row-md">
             <SymIcon name="download" size="md" className="sd-icon-primary" />

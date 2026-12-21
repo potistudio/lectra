@@ -36,6 +36,8 @@ interface PendingTauriUpdate {
 export interface AppUpdaterController {
   currentVersion: string;
   state: AppUpdateState;
+  /** True while any check (manual or background) is in flight. */
+  checking: boolean;
   prefs: UpdateCheckPrefs;
   checkForUpdates: (options?: { silent?: boolean }) => Promise<void>;
   installUpdate: () => Promise<void>;
@@ -108,6 +110,7 @@ export function useAppUpdater(): AppUpdaterController {
   const stateRef = useRef<AppUpdateState>(state);
   const prefsRef = useRef<UpdateCheckPrefs>(prefs);
   const checkedOnLaunchRef = useRef(false);
+  const [checking, setChecking] = useState(false);
 
   stateRef.current = state;
   prefsRef.current = prefs;
@@ -142,6 +145,7 @@ export function useAppUpdater(): AppUpdaterController {
       if (stateRef.current.kind === "downloading" || stateRef.current.kind === "restarting") return;
 
       inFlightRef.current = true;
+      setChecking(true);
       if (!silent) {
         setState({ kind: "checking" });
       }
@@ -173,6 +177,7 @@ export function useAppUpdater(): AppUpdaterController {
         }
       } finally {
         inFlightRef.current = false;
+        setChecking(false);
       }
     },
     [updatePrefs]
@@ -260,6 +265,7 @@ export function useAppUpdater(): AppUpdaterController {
   return {
     currentVersion,
     state,
+    checking,
     prefs,
     checkForUpdates,
     installUpdate,
