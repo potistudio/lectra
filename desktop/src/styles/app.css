@@ -178,6 +178,82 @@
     animation: lectra-panel-enter var(--lectra-motion-fast) var(--lectra-ease-out) both;
   }
 
+  /* Home update banners: slide down from above while the content below makes room,
+     and slide back up when leaving. Row 0fr→1fr animates the slot height. */
+  @keyframes lectra-banner-slot-open {
+    /* Negative margin cancels the parent .stack gap while collapsed. */
+    from { grid-template-rows: 0fr; margin-bottom: calc(var(--spacing-sd-system-dimension-spacing-medium) * -1); }
+    to { grid-template-rows: 1fr; margin-bottom: 0; }
+  }
+
+  @keyframes lectra-banner-slide-in {
+    from {
+      opacity: 0;
+      transform: translateY(-100%);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .update-banner-slot {
+    display: grid;
+    grid-template-rows: 1fr;
+    animation: lectra-banner-slot-open var(--lectra-motion-slow) var(--lectra-ease-out) both;
+  }
+
+  /* Same box for spinner and check icon so the label doesn't shift when they swap. */
+  .update-banner-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--spacing-sd-system-dimension-spacing-medium);
+    height: var(--spacing-sd-system-dimension-spacing-medium);
+  }
+
+  /* Padding-free wrapper so the row can collapse fully to 0. */
+  .update-banner-slot > * {
+    min-height: 0;
+  }
+
+  .update-banner-slot > * > * {
+    animation: lectra-banner-slide-in var(--lectra-motion-slow) var(--lectra-ease-out) both;
+  }
+
+  /* Separate keyframe names so the exit restarts instead of jumping to the end. */
+  @keyframes lectra-banner-slot-close {
+    from { grid-template-rows: 1fr; margin-bottom: 0; }
+    to { grid-template-rows: 0fr; margin-bottom: calc(var(--spacing-sd-system-dimension-spacing-medium) * -1); }
+  }
+
+  @keyframes lectra-banner-slide-out {
+    from {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(-100%);
+    }
+  }
+
+  .update-banner-slot.is-leaving {
+    animation: lectra-banner-slot-close var(--lectra-motion-slow) ease-in both;
+  }
+
+  .update-banner-slot.is-leaving > * > * {
+    animation: lectra-banner-slide-out var(--lectra-motion-slow) ease-in both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .update-banner-slot,
+    .update-banner-slot > * > * {
+      animation: none;
+    }
+  }
+
   .sd-icon-xs {
     width: var(--spacing-sd-system-dimension-spacing-small);
     height: var(--spacing-sd-system-dimension-spacing-small);

@@ -22,6 +22,12 @@ export type AppUpdateState =
   | { kind: "restarting"; version: string }
   | { kind: "error"; message: string };
 
+/** Result of the most recent check; `seq` changes on every finished check. */
+export interface UpdateCheckOutcome {
+  seq: number;
+  kind: "up_to_date" | "available" | "error";
+}
+
 interface PendingTauriUpdate {
   version: string;
   body?: string;
@@ -38,6 +44,7 @@ export interface AppUpdaterController {
   state: AppUpdateState;
   /** True while any check (manual or background) is in flight. */
   checking: boolean;
+  lastOutcome: UpdateCheckOutcome | null;
   prefs: UpdateCheckPrefs;
   checkForUpdates: (options?: { silent?: boolean }) => Promise<void>;
   installUpdate: () => Promise<void>;
@@ -111,6 +118,8 @@ export function useAppUpdater(): AppUpdaterController {
   const prefsRef = useRef<UpdateCheckPrefs>(prefs);
   const checkedOnLaunchRef = useRef(false);
   const [checking, setChecking] = useState(false);
+  const [lastOutcome, setLastOutcome] = useState<UpdateCheckOutcome | null>(null);
+  const outcomeSeqRef = useRef(0);
 
   stateRef.current = state;
   prefsRef.current = prefs;
@@ -155,6 +164,9 @@ export function useAppUpdater(): AppUpdaterController {
         const checkedAt = new Date().toISOString();
         updatePrefs((prev) => ({ ...prev, lastCheckedAt: checkedAt }));
 
+        outcomeSeqRef.current += 1;
+        setLastOutcome({ seq: outcomeSeqRef.current, kind: update ? "available" : "up_to_date" });
+
         if (!update) {
           pendingRef.current = null;
           if (!silent || stateRef.current.kind === "available") {
@@ -169,6 +181,8 @@ export function useAppUpdater(): AppUpdaterController {
           body: normalizeReleaseNotes(update.body),
         });
       } catch (err) {
+        outcomeSeqRef.current += 1;
+        setLastOutcome({ seq: outcomeSeqRef.current, kind: "error" });
         if (!silent) {
           setState({
             kind: "error",
@@ -266,6 +280,7 @@ export function useAppUpdater(): AppUpdaterController {
     currentVersion,
     state,
     checking,
+    lastOutcome,
     prefs,
     checkForUpdates,
     installUpdate,

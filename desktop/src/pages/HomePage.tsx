@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Course,
   Job,
@@ -26,6 +26,11 @@ import {
   SymIcon,
 } from "../components/SerendieControls";
 import { RecordingElapsedClock, RecordingLiveWaveform } from "../components/RecordingMonitor";
+
+/** How long "up to date" stays visible before the banner slides away. */
+const UPDATE_RESULT_HOLD_MS = 3000;
+/** Must match the update-banner-exit animation duration (--lectra-motion-slow). */
+const UPDATE_BANNER_EXIT_MS = 300;
 
 interface HomePageProps {
   locale: Locale;
@@ -178,6 +183,37 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
   };
 
+  // Update-check banner: slides in while checking; on "no update" it shows the result
+  // briefly, then slides back up and unmounts.
+  const [checkBanner, setCheckBanner] = useState<"hidden" | "checking" | "up_to_date" | "leaving">(
+    "hidden"
+  );
+  useEffect(() => {
+    if (updater.checking) setCheckBanner("checking");
+  }, [updater.checking]);
+  // Only react to checks that finish while Home is mounted, not to a stale earlier result.
+  const seenOutcomeSeqRef = useRef(updater.lastOutcome?.seq ?? 0);
+  useEffect(() => {
+    const outcome = updater.lastOutcome;
+    if (!outcome || outcome.seq === seenOutcomeSeqRef.current) return;
+    seenOutcomeSeqRef.current = outcome.seq;
+    if (outcome.kind === "available") {
+      setCheckBanner("hidden");
+      return;
+    }
+    setCheckBanner(outcome.kind === "up_to_date" ? "up_to_date" : "leaving");
+  }, [updater.lastOutcome]);
+  useEffect(() => {
+    if (checkBanner === "up_to_date") {
+      const timer = window.setTimeout(() => setCheckBanner("leaving"), UPDATE_RESULT_HOLD_MS);
+      return () => window.clearTimeout(timer);
+    }
+    if (checkBanner === "leaving") {
+      const timer = window.setTimeout(() => setCheckBanner("hidden"), UPDATE_BANNER_EXIT_MS);
+      return () => window.clearTimeout(timer);
+    }
+  }, [checkBanner]);
+
   const showUpdateNotice =
     updater.state.kind === "available" &&
     updater.prefs.dismissedVersion !== updater.state.version;
@@ -189,46 +225,62 @@ export const HomePage: React.FC<HomePageProps> = ({
   return (
     <div className="stack">
       {/* App Update Check In Progress */}
-      {updater.checking && (
-        <section className="card-accent row-md panel-transition" role="status" aria-live="polite">
-          <ProgressIndicatorIndeterminate type="circular" size="small" />
-          <span className="section-label">{t.updater.homeChecking}</span>
-        </section>
+      {checkBanner !== "hidden" && (
+        <div className={`update-banner-slot${checkBanner === "leaving" ? " is-leaving" : ""}`}>
+          <div>
+            <section className="card-accent row-md" role="status" aria-live="polite">
+              <span className="update-banner-icon">
+                {checkBanner === "checking" ? (
+                  <ProgressIndicatorIndeterminate type="circular" size="small" />
+                ) : (
+                  <SymIcon name="check-circle" size="sm" className="sd-icon-primary" />
+                )}
+              </span>
+              <span className="section-label">
+                {checkBanner === "checking" ? t.updater.homeChecking : t.updater.upToDate}
+              </span>
+            </section>
+          </div>
+        </div>
       )}
 
       {/* Available App Update Notice */}
-      {!updater.checking && showUpdateNotice && updater.state.kind === "available" && (
-        <section className="card-accent row-between panel-transition" role="status">
-          <div className="row-md">
-            <SymIcon name="download" size="md" className="sd-icon-primary" />
-            <div className="row">
-              <StatusBadge tone="primary" size="small" tabular>
-                v{updater.state.version}
-              </StatusBadge>
-              <span className="section-label">
-                {t.updater.availableTitle.replace("{version}", updater.state.version)}
-              </span>
-            </div>
+      {checkBanner === "hidden" && showUpdateNotice && updater.state.kind === "available" && (
+        <div className="update-banner-slot">
+          <div>
+            <section className="card-accent row-between" role="status">
+              <div className="row-md">
+                <SymIcon name="download" size="md" className="sd-icon-primary" />
+                <div className="row">
+                  <StatusBadge tone="primary" size="small" tabular>
+                    v{updater.state.version}
+                  </StatusBadge>
+                  <span className="section-label">
+                    {t.updater.availableTitle.replace("{version}", updater.state.version)}
+                  </span>
+                </div>
+              </div>
+              <div className="row">
+                <Button
+                  styleType="filled"
+                  size="small"
+                  leftIcon={<SymIcon name="download" size="xs" />}
+                  onClick={onOpenUpdateSettings}
+                >
+                  {t.updater.homeViewUpdate}
+                </Button>
+                <IconButton
+                  icon={<SymIcon name="close" size="xs" />}
+                  shape="rectangle"
+                  styleType="ghost"
+                  size="small"
+                  aria-label={t.updater.homeDismiss}
+                  onClick={updater.dismissHomeNotice}
+                />
+              </div>
+            </section>
           </div>
-          <div className="row">
-            <Button
-              styleType="filled"
-              size="small"
-              leftIcon={<SymIcon name="download" size="xs" />}
-              onClick={onOpenUpdateSettings}
-            >
-              {t.updater.homeViewUpdate}
-            </Button>
-            <IconButton
-              icon={<SymIcon name="close" size="xs" />}
-              shape="rectangle"
-              styleType="ghost"
-              size="small"
-              aria-label={t.updater.homeDismiss}
-              onClick={updater.dismissHomeNotice}
-            />
-          </div>
-        </section>
+        </div>
       )}
 
       {(updater.state.kind === "downloading" || updater.state.kind === "restarting") && (
