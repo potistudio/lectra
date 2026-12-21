@@ -22,7 +22,12 @@ const MAX_REVEAL_WINDOW_MS = 700;
 /** Most a character may wait behind earlier ones before the queue is caught up. */
 const MAX_REVEAL_LAG_MS = 500;
 
-function FlowChar({ ch, confirmed, delayMs }: { ch: string; confirmed: boolean; delayMs: number }) {
+/** How long a removed character takes to fade and close its gap (matches --lectra-motion-slow). */
+const EXIT_MS = 300;
+
+function FlowChar({ ch, confirmed, delayMs, leaving }: {
+  ch: string; confirmed: boolean; delayMs: number; leaving: boolean;
+}) {
   // Not rendered until its turn, so a waiting character never reserves blank space in the line.
   // The delay is fixed at mount; the fade itself runs when the span is inserted.
   const [shown, setShown] = useState(delayMs <= 0);
@@ -32,16 +37,30 @@ function FlowChar({ ch, confirmed, delayMs }: { ch: string; confirmed: boolean; 
     const timer = window.setTimeout(() => setShown(true), delay);
     return () => window.clearTimeout(timer);
   }, [shown, delay]);
-  if (!shown) return null;
-  return <span className={`live-char ${confirmed ? "is-confirmed" : "is-tentative"}`}>{ch}</span>;
+  if (!shown && !leaving) return null;
+  const tone = confirmed ? "is-confirmed" : "is-tentative";
+  return <span className={`live-char ${tone}${leaving ? " is-leaving" : ""}`}>{ch}</span>;
+}
+
+/** One rendered character: a current one (`until` null) or a removed one still closing. */
+interface RenderedChar {
+  id: number;
+  ch: string;
+  confirmed: boolean;
+  until: number | null;
 }
 
 interface RevealState {
   chars: string[];
   /** Stable identity per character, so unchanged characters keep their DOM node. */
   ids: number[];
+  confirmedChars: number;
+  /** When each current character starts (or started) to show (performance.now() clock). */
+  showAt: Map<number, number>;
+  /** Current and leaving characters in display order. */
+  rendered: RenderedChar[];
   nextId: number;
-  /** When the next new character may start fading in (performance.now() clock). */
+  /** When the next new character may start fading in. */
   revealAt: number;
   changedAt: number;
   /** Smoothed time between text updates. */
@@ -51,13 +70,15 @@ interface RevealState {
 /** Above this many DP cells the changed middle is treated as fully new (keeps updates cheap). */
 const MAX_ALIGN_CELLS = 40_000;
 
+/** Edit script from the old characters to the new: keep, delete (old index) or insert (new index). */
+type AlignOp = { kind: "keep"; from: number; to: number } | { kind: "del"; from: number } | { kind: "ins"; to: number };
+
 /**
- * Carry character identities from the previous text to the next one: common prefix and suffix
- * keep theirs, and the changed middle is aligned by longest common subsequence, so a word the
- * model rewrites early in a long line does not re-create (and re-fade) everything after it.
+ * Align the previous text with the next one: common prefix and suffix are kept, and the changed
+ * middle is aligned by longest common subsequence, so a word the model rewrites early in a long
+ * line does not re-create (and re-fade) everything after it.
  */
-function alignIds(prev: RevealState, chars: string[]): { ids: number[]; fresh: boolean[]; nextId: number } {
-  const old = prev.chars;
+function alignChars(old: string[], chars: string[]): AlignOp[] {
   let head = 0;
   while (head < old.length && head < chars.length && old[head] === chars[head]) head += 1;
   let tail = 0;
@@ -68,103 +89,137 @@ function alignIds(prev: RevealState, chars: string[]): { ids: number[]; fresh: b
   ) {
     tail += 1;
   }
-  const a = old.slice(head, old.length - tail);
-  const b = chars.slice(head, chars.length - tail);
-  // matchOf[j] = index in `a` matched to b[j], or -1.
-  const matchOf = new Array<number>(b.length).fill(-1);
+  const ops: AlignOp[] = [];
+  for (let i = 0; i < head; i += 1) ops.push({ kind: "keep", from: i, to: i });
+  const aEnd = old.length - tail;
+  const bEnd = chars.length - tail;
+  const a = old.slice(head, aEnd);
+  const b = chars.slice(head, bEnd);
+  let x = 0;
+  let y = 0;
   if (a.length > 0 && b.length > 0 && a.length * b.length <= MAX_ALIGN_CELLS) {
     const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-    for (let x = a.length - 1; x >= 0; x -= 1) {
-      for (let y = b.length - 1; y >= 0; y -= 1) {
-        lcs[x][y] = a[x] === b[y] ? lcs[x + 1][y + 1] + 1 : Math.max(lcs[x + 1][y], lcs[x][y + 1]);
+    for (let i = a.length - 1; i >= 0; i -= 1) {
+      for (let j = b.length - 1; j >= 0; j -= 1) {
+        lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
       }
     }
-    let x = 0;
-    let y = 0;
     while (x < a.length && y < b.length) {
       if (a[x] === b[y]) {
-        matchOf[y] = x;
+        ops.push({ kind: "keep", from: head + x, to: head + y });
         x += 1;
         y += 1;
       } else if (lcs[x + 1][y] >= lcs[x][y + 1]) {
+        ops.push({ kind: "del", from: head + x });
         x += 1;
       } else {
+        ops.push({ kind: "ins", to: head + y });
         y += 1;
       }
     }
   }
-  let nextId = prev.nextId;
-  const ids: number[] = [];
-  const fresh: boolean[] = [];
-  chars.forEach((_, i) => {
-    if (i < head) {
-      ids.push(prev.ids[i]);
-      fresh.push(false);
-    } else if (i >= chars.length - tail) {
-      ids.push(prev.ids[old.length - (chars.length - i)]);
-      fresh.push(false);
-    } else if (matchOf[i - head] >= 0) {
-      ids.push(prev.ids[head + matchOf[i - head]]);
-      fresh.push(false);
-    } else {
-      ids.push(nextId);
-      nextId += 1;
-      fresh.push(true);
-    }
-  });
-  return { ids, fresh, nextId };
+  for (; x < a.length; x += 1) ops.push({ kind: "del", from: head + x });
+  for (; y < b.length; y += 1) ops.push({ kind: "ins", to: head + y });
+  for (let i = 0; i < tail; i += 1) ops.push({ kind: "keep", from: aEnd + i, to: bEnd + i });
+  return ops;
 }
 
 /**
  * Live text rendered per character. Text arrives in batches every poll; instead of showing a
  * batch at once and then pausing, its new characters are spread evenly over the time until the
  * next batch is expected, in order, so the text flows at a steady pace. Characters that did not
- * change keep their node (and stay visible) even when earlier text is rewritten. Tentative
- * characters ease to the confirmed color when promoted.
+ * change keep their node (and stay visible) even when earlier text is rewritten; removed ones
+ * fade out while their gap closes. Tentative characters ease to the confirmed color when promoted.
  */
 function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: number }) {
   const chars = Array.from(text);
   const state = React.useRef<RevealState>({
     chars: [],
     ids: [],
+    confirmedChars: 0,
+    showAt: new Map(),
+    rendered: [],
     nextId: 0,
     revealAt: 0,
     changedAt: 0,
     windowMs: 350,
   });
+  const [, setTick] = useState(0);
   const prev = state.current;
+  const now = performance.now();
   // Render stays pure (StrictMode renders twice): compute here, commit in the effect below.
-  const { ids, fresh, nextId } = alignIds(prev, chars);
-  const freshCount = fresh.filter(Boolean).length;
-  const delays = new Map<number, number>();
-  let next: RevealState = { ...prev, chars, ids, nextId };
-  if (freshCount > 0) {
-    const now = performance.now();
-    const gap = prev.changedAt ? now - prev.changedAt : prev.windowMs;
-    const windowMs = Math.min(
-      MAX_REVEAL_WINDOW_MS,
-      Math.max(MIN_REVEAL_WINDOW_MS, prev.windowMs * 0.6 + gap * 0.4)
-    );
-    const step = windowMs / freshCount;
-    let at = Math.max(now, Math.min(prev.revealAt, now + MAX_REVEAL_LAG_MS));
-    fresh.forEach((isFresh, i) => {
-      if (!isFresh) return;
-      delays.set(ids[i], at - now);
-      at += step;
-    });
-    next = { chars, ids, nextId, revealAt: at, changedAt: now, windowMs };
+  const ops = alignChars(prev.chars, chars);
+  let nextId = prev.nextId;
+  const ids = new Array<number>(chars.length);
+  for (const op of ops) {
+    if (op.kind === "keep") ids[op.to] = prev.ids[op.from];
+    else if (op.kind === "ins") ids[op.to] = nextId++;
   }
+  const freshCount = nextId - prev.nextId;
+  let { revealAt, changedAt, windowMs } = prev;
+  const showAt = new Map<number, number>();
+  const delays = new Map<number, number>();
+  if (freshCount > 0) {
+    const gap = changedAt ? now - changedAt : windowMs;
+    windowMs = Math.min(MAX_REVEAL_WINDOW_MS, Math.max(MIN_REVEAL_WINDOW_MS, windowMs * 0.6 + gap * 0.4));
+    const step = windowMs / freshCount;
+    let at = Math.max(now, Math.min(revealAt, now + MAX_REVEAL_LAG_MS));
+    for (const op of ops) {
+      if (op.kind !== "ins") continue;
+      delays.set(ids[op.to], at - now);
+      showAt.set(ids[op.to], at);
+      at += step;
+    }
+    revealAt = at;
+    changedAt = now;
+  }
+  // Leaving characters sit in the gap before the current character that followed them.
+  const gaps: RenderedChar[][] = Array.from({ length: prev.chars.length + 1 }, () => []);
+  let k = 0;
+  for (const item of prev.rendered) {
+    if (item.until === null) k += 1;
+    else if (item.until > now) gaps[k].push(item);
+  }
+  const rendered: RenderedChar[] = [];
+  const flush = (gap: number) => {
+    rendered.push(...gaps[gap]);
+    gaps[gap] = [];
+  };
+  for (const op of ops) {
+    if (op.kind === "ins") {
+      rendered.push({ id: ids[op.to], ch: chars[op.to], confirmed: op.to < confirmedChars, until: null });
+      continue;
+    }
+    flush(op.from);
+    const id = prev.ids[op.from];
+    if (op.kind === "keep") {
+      showAt.set(id, prev.showAt.get(id) ?? now);
+      rendered.push({ id, ch: chars[op.to], confirmed: op.to < confirmedChars, until: null });
+    } else if ((prev.showAt.get(id) ?? now) <= now) {
+      // Only characters that were already visible animate out; never-shown ones just go.
+      rendered.push({ id, ch: prev.chars[op.from], confirmed: op.from < prev.confirmedChars, until: now + EXIT_MS });
+    }
+  }
+  flush(prev.chars.length);
+  const next: RevealState = { chars, ids, confirmedChars, showAt, rendered, nextId, revealAt, changedAt, windowMs };
+  const nextExpiry = rendered.reduce((min, item) => (item.until === null ? min : Math.min(min, item.until)), Infinity);
   React.useEffect(() => {
     state.current = next;
   });
+  React.useEffect(() => {
+    if (nextExpiry === Infinity) return;
+    const timer = window.setTimeout(() => setTick((n) => n + 1), Math.max(0, nextExpiry - performance.now()) + 16);
+    return () => window.clearTimeout(timer);
+  }, [nextExpiry]);
   return (
     <span>
-      {chars.map((ch, i) => (
+      {rendered.map((item) => (
         <FlowChar
-          key={ids[i]}
-          ch={ch}
-          confirmed={i < confirmedChars}
-          delayMs={delays.get(ids[i]) ?? 0}
+          key={item.id}
+          ch={item.ch}
+          confirmed={item.confirmed}
+          delayMs={delays.get(item.id) ?? 0}
+          leaving={item.until !== null}
         />
       ))}
     </span>

@@ -1743,10 +1743,33 @@
     opacity: 0.62;
   }
 
+  /* A removed character fades while its width closes, so the text after it slides in. */
+  @keyframes lectra-live-char-out {
+    from {
+      max-width: 1.2em;
+    }
+    to {
+      max-width: 0;
+      opacity: 0;
+    }
+  }
+
+  .live-char.is-leaving {
+    display: inline-block;
+    overflow: hidden;
+    vertical-align: top;
+    white-space: pre;
+    animation: lectra-live-char-out var(--lectra-motion-slow) ease-in forwards;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .live-char {
       animation: none;
       transition: none;
+    }
+
+    .live-char.is-leaving {
+      display: none;
     }
   }
 
