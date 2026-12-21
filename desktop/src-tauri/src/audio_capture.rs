@@ -91,6 +91,15 @@ impl LiveAudio {
         rms < LIVE_VAD_SILENCE_RMS
     }
 
+    /// All buffered audio from `after` (or the oldest retained frame, if `after` was already
+    /// dropped from the bounded backlog) to the newest frame, with its starting frame.
+    fn since(&self, after: u64) -> (u64, Vec<i16>) {
+        let oldest = self.end_frame - self.samples.len() as u64;
+        let start = after.clamp(oldest, self.end_frame);
+        let offset = (start - oldest) as usize;
+        (start, self.samples.range(offset..).copied().collect())
+    }
+
     fn window(&self, after: u64, last_preview_end: u64, paused: bool) -> Option<LiveAudioWindow> {
         let oldest = self.end_frame - self.samples.len() as u64;
         let start = after.max(oldest);
@@ -524,6 +533,12 @@ impl CaptureHandle {
         paused: bool,
     ) -> Option<LiveAudioWindow> {
         self.shared.live.lock().ok()?.window(after, last_preview_end, paused)
+    }
+
+    /// New live audio since `after` for a continuous streaming decoder: `(start_frame, samples)`.
+    /// `start_frame > after` means older audio fell out of the bounded backlog.
+    pub(crate) fn live_samples_since(&self, after: u64) -> Option<(u64, Vec<i16>)> {
+        Some(self.shared.live.lock().ok()?.since(after))
     }
 
     pub fn start(source: CaptureSource, sink: ChunkSink) -> Result<Self, String> {
@@ -1278,6 +1293,21 @@ mod tests {
         assert!(window.commit);
         assert_eq!(window.start_frame, (LIVE_WINDOW + 500) as u64);
         assert!(window.samples.iter().all(|&sample| sample == 500));
+    }
+
+    #[test]
+    fn live_audio_since_returns_new_audio_and_reports_dropped_backlog() {
+        let mut live = LiveAudio::default();
+        assert_eq!(live.since(0), (0, vec![]));
+        live.push(&[1, 2, 3, 4]);
+        assert_eq!(live.since(0), (0, vec![1, 2, 3, 4]));
+        assert_eq!(live.since(3), (3, vec![4]));
+        assert_eq!(live.since(4), (4, vec![]));
+        // Older audio beyond the bounded backlog is gone; the start moves forward.
+        live.push(&vec![9; LIVE_BUFFER]);
+        let (start, samples) = live.since(0);
+        assert_eq!(start, 4);
+        assert_eq!(samples.len(), LIVE_BUFFER);
     }
 
     #[test]

@@ -54,7 +54,10 @@ def install(folder, size, progress):
 
 
 def serve():
-    transcriber = stream = key = None
+    # One continuous stream per recording: Moonshine segments speech into lines with its own VAD
+    # and needs the run-up before an utterance, so it is only reopened when asked to (`reset`).
+    transcriber = stream = None
+    reported = set()
     for line in sys.stdin:
         req = json.loads(line)
         try:
@@ -81,20 +84,35 @@ def serve():
                     verify(folder, size)
                     arch = getattr(moon.ModelArch, size.upper() + "_STREAMING")
                     transcriber = moon.Transcriber(folder, arch)
-                if key != p["start"] or stream is None:
+                fresh = p["reset"] or stream is None
+                if fresh:
                     if stream is not None:
                         stream.close()
                     stream = transcriber.create_stream(update_interval=999)
                     stream.start()
-                    key = p["start"]
+                    reported = set()
                 samples = array("h", base64.b64decode(p["pcm"]))
                 if samples:
                     stream.add_audio([v / 32768 for v in samples])
-                transcript = stream.stop() if p["commit"] else stream.update_transcription()
-                result = "".join(item.text for item in transcript.lines)
-                if p["commit"]:
+                finish = p["finish"]
+                transcript = stream.stop() if finish else stream.update_transcription()
+                lines = []
+                for line in transcript.lines:
+                    if line.line_id in reported:
+                        continue
+                    complete = finish or line.is_complete
+                    if complete:
+                        reported.add(line.line_id)
+                    text = line.text.strip()
+                    if text:
+                        lines.append({
+                            "id": line.line_id, "start": line.start_time,
+                            "text": text, "complete": complete,
+                        })
+                if finish:
                     stream.close()
                     stream = None
+                result = {"fresh": fresh, "lines": lines}
             reply = {"ok": True, "result": result}
         except Exception as exc:
             reply = {"ok": False, "error": {"message": str(exc)}}

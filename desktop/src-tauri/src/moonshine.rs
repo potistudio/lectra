@@ -1,6 +1,8 @@
 use crate::commands::{blocking, AppState};
 use crate::worker_bridge::{WorkerBridge, WorkerConfig};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use crate::audio_capture::TARGET_SAMPLE_RATE;
+use serde::Deserialize;
 use serde_json::json;
 use tauri::AppHandle;
 
@@ -137,7 +139,7 @@ pub(crate) async fn manage_moonshine(
                 } else {
                     bridge.call(
                         "decode",
-                        json!({"folder":folder,"size":size,"start":0,"commit":true,
+                        json!({"folder":folder,"size":size,"reset":true,"finish":true,
                         "pcm":STANDARD.encode(vec![0u8;32000])}),
                     )
                 }
@@ -150,49 +152,92 @@ pub(crate) async fn manage_moonshine(
     .await
 }
 
+/// One Moonshine line: complete lines are final; an incomplete one is still being decoded.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Line {
+    pub id: u64,
+    pub start_ms: i64,
+    pub text: String,
+    pub complete: bool,
+}
+
+#[derive(Deserialize)]
+struct WireLine {
+    id: u64,
+    start: f64,
+    text: String,
+    complete: bool,
+}
+
+#[derive(Deserialize)]
+struct WireResult {
+    fresh: bool,
+    lines: Vec<WireLine>,
+}
+
+/// A continuous Moonshine stream over the recording timeline. Audio is appended as it arrives;
+/// the stream is only reopened after `finish` or when the timeline has a gap.
 pub(crate) struct Stream {
     id: String,
-    cursor: Option<(u64, u64)>,
     bridge: WorkerBridge,
+    /// Recording frame of the open stream's first sample, and the frame fed up to.
+    open: Option<(u64, u64)>,
 }
 
 impl Stream {
     pub fn new(id: &str, app_dir: &std::path::Path) -> Self {
         Self {
             id: id.to_owned(),
-            cursor: None,
             bridge: worker(app_dir, false),
+            open: None,
         }
     }
 
-    pub fn decode(
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Append `samples` starting at recording frame `start_frame`. With `finish`, flush the
+    /// remaining speech as complete lines and close the stream.
+    pub fn feed(
         &mut self,
         state: &AppState,
-        audio: &crate::audio_capture::LiveAudioWindow,
-    ) -> Result<String, String> {
-        let offset = match self.cursor {
-            Some((start, end)) if start == audio.start_frame => (end - start) as usize,
-            _ => 0,
-        };
-        let bytes: Vec<u8> = audio.samples[offset..]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
-        let result = self
+        start_frame: u64,
+        samples: &[i16],
+        finish: bool,
+    ) -> Result<Vec<Line>, String> {
+        let reset = !matches!(self.open, Some((_, fed)) if fed == start_frame);
+        let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let value = self
             .bridge
             .call(
                 "decode",
                 json!({
-                    "folder":state.models.model_dir(&self.id), "size":size(&self.id),
-                    "start":audio.start_frame, "commit":audio.commit, "pcm":STANDARD.encode(bytes)
+                    "folder": state.models.model_dir(&self.id), "size": size(&self.id),
+                    "reset": reset, "finish": finish, "pcm": STANDARD.encode(bytes)
                 }),
             )
             .map_err(|e| e.to_string())?;
-        self.cursor = Some((audio.start_frame, audio.end_frame));
-        result
-            .as_str()
-            .map(String::from)
-            .ok_or_else(|| "invalid Moonshine response".into())
+        let result: WireResult =
+            serde_json::from_value(value).map_err(|_| "invalid Moonshine response".to_string())?;
+        // A fresh stream (requested, or after a worker restart) starts at this chunk.
+        let base = match self.open {
+            Some((base, _)) if !result.fresh => base,
+            _ => start_frame,
+        };
+        let end_frame = start_frame + samples.len() as u64;
+        self.open = (!finish).then_some((base, end_frame));
+        let base_ms = (base * 1000 / u64::from(TARGET_SAMPLE_RATE)) as i64;
+        Ok(result
+            .lines
+            .into_iter()
+            .map(|line| Line {
+                id: line.id,
+                start_ms: base_ms + (line.start.max(0.0) * 1000.0).round() as i64,
+                text: line.text,
+                complete: line.complete,
+            })
+            .collect())
     }
 }
 
@@ -228,18 +273,18 @@ mod tests {
         for size in ["tiny", "small"] {
             let app_dir = std::path::PathBuf::from(std::env::var_os("LECTRA_DATA_DIR").unwrap());
             let mut bridge = worker(&app_dir, false);
-            for start in [0, 32000] {
-                for commit in [false, true] {
+            for _ in 0..2 {
+                for (reset, finish) in [(true, false), (false, true)] {
                     let result = bridge
                         .call(
                             "decode",
                             json!({
-                                "folder": root.join(size), "size": size, "start": start,
-                                "commit": commit, "pcm": STANDARD.encode(vec![0u8; 32000])
+                                "folder": root.join(size), "size": size, "reset": reset,
+                                "finish": finish, "pcm": STANDARD.encode(vec![0u8; 32000])
                             }),
                         )
                         .unwrap();
-                    assert_eq!(result, "");
+                    assert_eq!(result["lines"], json!([]));
                 }
             }
         }

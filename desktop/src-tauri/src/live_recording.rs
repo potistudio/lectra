@@ -18,6 +18,8 @@ use std::time::Duration;
 use tauri::AppHandle;
 
 const MAX_SEGMENTS: usize = 120;
+/// Minimum new audio (~0.35 s) before feeding the continuous Moonshine stream again.
+const MOONSHINE_STEP: usize = (TARGET_SAMPLE_RATE as usize * 35) / 100;
 const MAX_CONTEXT_BYTES: usize = 10_000;
 /// Sub-frame size (50 ms at 16 kHz) for speech-energy detection so a brief utterance inside a
 /// mostly silent window is never skipped, while steady room floor noise is ignored.
@@ -68,7 +70,15 @@ pub(crate) struct LiveTranscript {
     confirmed_prefix: String,
     tentative_suffix: String,
     last_hypothesis: String,
+    /// Moonshine line currently shown as the active (in-progress) segment.
+    active_line: Option<u64>,
     skipped_audio: bool,
+}
+
+/// Audio to decode for one poll: a bounded window for CrispASR, or new samples for Moonshine.
+enum LiveWork {
+    Window(crate::audio_capture::LiveAudioWindow, crate::model_manager::ModelStatus),
+    Moonshine { start: u64, samples: Vec<i16>, finish: bool },
 }
 
 #[derive(Serialize)]
@@ -167,6 +177,39 @@ impl LiveTranscript {
         self.last_hypothesis = trimmed;
     }
 
+    fn clear_active(&mut self) {
+        self.active_start_ms = None;
+        self.active_line = None;
+        self.confirmed_prefix.clear();
+        self.tentative_suffix.clear();
+        self.last_hypothesis.clear();
+    }
+
+    /// Apply new Moonshine lines: complete lines become committed segments (the decoder may
+    /// revise a line until it completes, so its final text wins); the in-progress line is shown
+    /// as the active segment with LocalAgreement confirmed/tentative text.
+    fn apply_moonshine_lines(&mut self, lines: Vec<crate::moonshine::Line>) {
+        for line in lines {
+            if line.complete {
+                if self.active_line == Some(line.id) || self.active_line.is_none() {
+                    self.clear_active();
+                }
+                self.segments.push(LiveSegment {
+                    start_ms: line.start_ms,
+                    text: line.text.chars().take(1000).collect(),
+                });
+            } else {
+                if self.active_line != Some(line.id) {
+                    self.clear_active();
+                    self.active_line = Some(line.id);
+                }
+                self.apply_preview(line.start_ms, &line.text);
+            }
+        }
+        let excess = self.segments.len().saturating_sub(MAX_SEGMENTS);
+        self.segments.drain(..excess);
+    }
+
     /// Finalize the current utterance window into committed `segments` and reset active state.
     fn apply_commit(&mut self, fallback_start_ms: i64, parsed: Vec<LiveSegment>) {
         let start_ms = self
@@ -254,7 +297,7 @@ impl AppState {
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
         };
         let live_model = self.get_app_settings()?.live_asr_model_id;
-        let (session_id, window, snapshot, model_status) = {
+        let (session_id, work) = {
             let rec = lock(&self.recorder);
             let Some(session_id) = rec.active_session_id().filter(|_| {
                 matches!(
@@ -278,10 +321,7 @@ impl AppState {
             if live.model_id != live_model {
                 live.model_id.clone_from(&live_model);
                 live.moonshine = None;
-                live.active_start_ms = None;
-                live.confirmed_prefix.clear();
-                live.tentative_suffix.clear();
-                live.last_hypothesis.clear();
+                live.clear_active();
                 live.preview_end_frame = live.next_frame;
             }
             let model_status = if crate::moonshine::size(&live_model).is_some() {
@@ -296,45 +336,45 @@ impl AppState {
                 }
                 Some(status)
             };
-            let window = capture.live_window(
-                live.next_frame,
-                live.preview_end_frame,
-                *rec.state() == RecordingState::Paused,
-            );
-            (session_id.to_owned(), window, live.snapshot("listening"), model_status)
-        };
-        let Some(window) = window else {
-            return Ok(Some(snapshot));
-        };
-        let Some(model_status) = model_status else {
-            // Keep inference outside the recorder and transcript locks.
-            let mut stream = lock(&self.live).moonshine.take()
-                .unwrap_or_else(|| crate::moonshine::Stream::new(&live_model, &self.app_dir));
-            let text = stream.decode(self, &window)?;
-            let mut live = lock(&self.live);
-            if live.session_id != session_id {
-                return Ok(None);
-            }
-            live.moonshine = Some(stream);
-            live.preview_end_frame = window.end_frame;
-            let start_ms = frame_to_ms(window.start_frame);
-            if window.commit {
-                live.skipped_audio |= window.start_frame > live.next_frame;
-                live.next_frame = window.end_frame;
-                // The streaming decoder may revise even an earlier stable prefix at finalization.
-                if !text.is_empty() {
-                    live.confirmed_prefix.clear();
-                }
-                let parsed = if text.is_empty() {
-                    vec![]
-                } else {
-                    vec![LiveSegment { start_ms, text }]
+            let paused = *rec.state() == RecordingState::Paused;
+            let work = if let Some(model_status) = model_status {
+                let Some(window) = capture.live_window(live.next_frame, live.preview_end_frame, paused)
+                else {
+                    return Ok(Some(live.snapshot("listening")));
                 };
-                live.apply_commit(start_ms, parsed);
+                LiveWork::Window(window, model_status)
             } else {
-                live.apply_preview(start_ms, &text);
+                let Some((start, samples)) = capture.live_samples_since(live.next_frame) else {
+                    return Ok(Some(live.snapshot("listening")));
+                };
+                // No audio arrives while paused: flush the open stream so its last line completes.
+                let streaming = live.moonshine.as_ref().is_some_and(|stream| stream.is_open());
+                let finish = paused && (streaming || !samples.is_empty());
+                if !finish && samples.len() < MOONSHINE_STEP {
+                    return Ok(Some(live.snapshot("listening")));
+                }
+                LiveWork::Moonshine { start, samples, finish }
+            };
+            (session_id.to_owned(), work)
+        };
+        let (window, model_status) = match work {
+            LiveWork::Window(window, model_status) => (window, model_status),
+            LiveWork::Moonshine { start, samples, finish } => {
+                // Keep inference outside the recorder and transcript locks.
+                let mut stream = lock(&self.live).moonshine.take()
+                    .unwrap_or_else(|| crate::moonshine::Stream::new(&live_model, &self.app_dir));
+                let lines = stream.feed(self, start, &samples, finish)?;
+                let mut live = lock(&self.live);
+                if live.session_id != session_id {
+                    return Ok(None);
+                }
+                live.moonshine = Some(stream);
+                live.skipped_audio |= start > live.next_frame;
+                live.next_frame = start + samples.len() as u64;
+                live.preview_end_frame = live.next_frame;
+                live.apply_moonshine_lines(lines);
+                return Ok(Some(live.snapshot("listening")));
             }
-            return Ok(Some(live.snapshot("listening")));
         };
         let Some(runtime) = asr_runtime::installed_runtime(&self.app_dir)? else {
             return self.live_snapshot_for(&session_id, "missing_runtime");
@@ -656,6 +696,38 @@ mod tests {
         assert!(live.active_segment().is_none());
         assert_eq!(live.segments.len(), 1);
         assert_eq!(live.segments[0].text, "今日の講義ではAI倫理について説明します。");
+    }
+
+    fn line(id: u64, start_ms: i64, text: &str, complete: bool) -> crate::moonshine::Line {
+        crate::moonshine::Line { id, start_ms, text: text.into(), complete }
+    }
+
+    #[test]
+    fn moonshine_lines_commit_when_complete_and_show_the_partial_line() {
+        let mut live = LiveTranscript::default();
+        live.apply_moonshine_lines(vec![line(1, 4_000, "今日の", false)]);
+        live.apply_moonshine_lines(vec![line(1, 4_000, "今日の講義は", false)]);
+        let active = live.active_segment().unwrap();
+        assert_eq!((active.start_ms, active.confirmed.as_str()), (4_000, "今日の"));
+        assert_eq!(active.tentative, "講義は");
+
+        // The final text of a completed line wins, even if it revises the shown prefix.
+        live.apply_moonshine_lines(vec![
+            line(1, 4_000, "今日は講義です。", true),
+            line(2, 7_500, "まず", false),
+        ]);
+        assert_eq!(
+            live.segments,
+            vec![LiveSegment { start_ms: 4_000, text: "今日は講義です。".into() }]
+        );
+        let active = live.active_segment().unwrap();
+        assert_eq!((active.start_ms, active.tentative.as_str()), (7_500, "まず"));
+
+        // A line that completes without having been shown as partial is still committed.
+        live.apply_moonshine_lines(vec![line(2, 7_500, "まず自律とは", true), line(3, 9_000, "何か", true)]);
+        assert!(live.active_segment().is_none());
+        assert_eq!(live.segments.len(), 3);
+        assert_eq!(live.segments[2], LiveSegment { start_ms: 9_000, text: "何か".into() });
     }
 
     #[test]
