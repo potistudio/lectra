@@ -7,7 +7,7 @@
 //! Layout under the app data directory:
 //!
 //! ```text
-//! <data_dir>/runtimes/crispasr-0.8.58/
+//! <data_dir>/runtimes/crispasr-0.8.61/
 //!   current.json                 {"variant": "windows-cuda13"}  (the active variant)
 //!   <variant>/                   extracted release (crispasr(.exe) + DLLs / dylibs)
 //!   <variant>/lectra-runtime.json manifest (variant, version, sha256, bytes, exe, installed_at)
@@ -47,8 +47,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-pub const CRISPASR_VERSION: &str = "0.8.58";
-pub const RELEASE_BASE_URL: &str = "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.58";
+pub const CRISPASR_VERSION: &str = "0.8.61";
+pub const RELEASE_BASE_URL: &str = "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.61";
 pub const RUNTIME_MANIFEST_FILE: &str = "lectra-runtime.json";
 const CURRENT_FILE: &str = "current.json";
 const STAGING_PREFIX: &str = ".staging-";
@@ -134,48 +134,48 @@ impl RuntimeVariant {
         let (file_name, bytes, sha256) = match self {
             Self::WindowsCuda13 => (
                 "crispasr-windows-x86_64-cuda13.zip",
-                615_137_224,
-                "c56e764c772b24c788214020f56d28d389b1bf7da3e5dd95258678cbe0f9f600",
+                615_309_198,
+                "3de98a08ba70cc2f4ff89faba7c421eda56b12bd042307db2f2483b4cd316009",
             ),
             Self::WindowsVulkan => (
                 "crispasr-windows-x86_64-vulkan.zip",
-                38_167_471,
-                "cdace76940ead94b0a44eae2ab36123dd8705f493f6003ac7e82e88cb0796c11",
+                38_348_609,
+                "528de6bcf1c98691a7c6900ab2599c194725b62613b77429ea534b43b70a8071",
             ),
             Self::WindowsCpu => (
                 "crispasr-windows-x86_64-cpu.zip",
-                9_989_655,
-                "f106a1a8a776df11e1515008fde40eb0543f277872068ae2bd97657ebbf92de9",
+                10_057_571,
+                "35dcb2920a5b0f8f2f9c4f70245baa3ba02b3ad67658e6415273898bb9ae7dee",
             ),
             Self::MacosArm64 => (
                 "crispasr-macos-arm64.tar.gz",
-                19_351_862,
-                "9808020c023e9f4de48295c36424a4e26e354e247de555ab888cf40ceafac7a1",
+                19_436_865,
+                "d01952d298a0e9f865b0bb73fb83996acc9e54119445e6582405fdc6068f3e5e",
             ),
             Self::MacosX86_64 => (
                 "crispasr-macos-x86_64.tar.gz",
-                19_944_119,
-                "ca6f608bb2d97ddae27e04e903469410c590ace2b731d9183ad8db0a63940d6a",
+                20_039_007,
+                "d6b3e562658f5e87e3ca7925cce2685f22867e7545665e671523013403de6409",
             ),
             Self::LinuxCuda13 => (
                 "crispasr-linux-x86_64-cuda13.tar.gz",
-                233_064_256,
-                "11e6eb147179ec49028dd99406ad32f23126c13365625af0e0425faf5a7926b7",
+                233_149_687,
+                "0dc8f26fade208a5fdd87381f6b8ea35a7f76fecc718243ccc3badff4ff60db8",
             ),
             Self::LinuxVulkan => (
                 "crispasr-linux-x86_64-vulkan.tar.gz",
-                73_202_061,
-                "abc22c8562ec3143c49c9fae9997d9a97efc259e81a971311fdd79452c9553f0",
+                73_376_746,
+                "479b57c950200bd191a06682e1b08a46b99c21768c23bc0984a88ca9a20b33c3",
             ),
             Self::LinuxCpu => (
                 "crispasr-linux-x86_64.tar.gz",
-                45_837_612,
-                "aae26dc8092ebd81e37665baef6ddd8f8b405d3f5223d8a6c35b19fcebe59baf",
+                46_010_891,
+                "f1ada06d9b60820d5367df9b1b4f53aca3197000c2228821a9faa93cc8de474b",
             ),
             Self::LinuxArm64 => (
                 "crispasr-linux-arm64.tar.gz",
-                30_815_045,
-                "fa9369b77fa5bbe5f5c3610d6767bef5cf286c6eeb70ed97202f9f3024f7f2a6",
+                30_906_736,
+                "fb5bf3d8f1e7f31d6975a41fb6d03a27859d27018e195eee296d90b182ffa00c",
             ),
         };
         RuntimeAsset { variant: self, file_name, bytes, sha256 }
@@ -923,7 +923,7 @@ pub fn run_self_test(variant: RuntimeVariant, exe: &Path) -> RuntimeSelfTest {
         if !out.success {
             return Err(format!("`crispasr {}` exited with {:?}: {}", flag, out.code, out.stderr.trim()));
         }
-        // 0.8.58 prints `--version` to stdout but `--diagnostics` to stderr: parse both.
+        // 0.8.61 prints `--version` to stdout but `--diagnostics` to stderr: parse both.
         Ok(format!("{}\n{}", out.stdout, out.stderr))
     };
     let mut report = RuntimeSelfTest {
@@ -1142,6 +1142,44 @@ impl AsrRuntimeManager {
         let mut inner = lock(&self.inner);
         f(&mut inner.status);
         inner.status.updated_at = now();
+    }
+
+    /// Only upgrade a previous Lectra installation. Never probe GitHub for newer releases.
+    pub fn update_on_startup(self: &Arc<Self>) -> Result<(), String> {
+        if self.status().state != RuntimeInstallState::NotInstalled {
+            return Ok(());
+        }
+        let root = self.data_dir.join("runtimes");
+        if !root.exists() {
+            return Ok(());
+        }
+        let version = |s: &str| -> Option<[u32; 3]> {
+            let mut parts = s.split('.');
+            let numbers = [parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?];
+            parts.next().is_none().then_some(numbers)
+        };
+        let latest = fs::read_dir(root).map_err(|e| e.to_string())?
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let name = entry.file_name();
+                let v = name.to_str()?.strip_prefix("crispasr-")?;
+                let dir = entry.path();
+                dir.join(CURRENT_FILE).is_file().then_some((version(v)?, v.to_owned(), dir))
+            })
+            .max_by_key(|(numbers, _, _)| *numbers);
+        let Some((installed, previous, dir)) = latest else { return Ok(()) };
+        if installed >= version(CRISPASR_VERSION).expect("pinned CrispASR version") {
+            return Ok(());
+        }
+        let CurrentPointer { variant } = read_json(&dir.join(CURRENT_FILE))?;
+        let path = dir.join(variant.id());
+        let manifest: RuntimeManifest = read_json(&path.join(RUNTIME_MANIFEST_FILE))?;
+        if variant.supported_here() && manifest.variant == variant && manifest.version == previous
+            && manifest.exe == variant.exe_name() && path.join(variant.exe_name()).is_file()
+        {
+            self.start_install(Some(variant.id()))?;
+        }
+        Ok(())
     }
 
     /// Start installing `variant` (`None` = the detected one) in the background. Returns the

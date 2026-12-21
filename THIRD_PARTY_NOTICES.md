@@ -9,7 +9,7 @@ M PLUS 3 — Copyright 2021 The M+ FONTS Project Authors.
 
 ## 別途取得するソフトウェアとモデル
 
-[CrispASR](https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.58)、
+[CrispASR](https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.61)、
 [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b12977)、
 [uv](https://github.com/astral-sh/uv)、Moonshine Voice および各モデルには配布元の利用条件が適用されます。
 モデルの配布元は[モデル一覧の定義](desktop/src-tauri/src/model_manager.rs)で確認できます。

@@ -19,22 +19,22 @@ const WAIT: Duration = Duration::from_secs(30);
 #[test]
 fn catalog_pins_release_assets_from_design_doc() {
     let expect = [
-        ("windows-cuda13", "crispasr-windows-x86_64-cuda13.zip", 615_137_224u64, "c56e764c772b24c788214020f56d28d389b1bf7da3e5dd95258678cbe0f9f600"),
-        ("windows-vulkan", "crispasr-windows-x86_64-vulkan.zip", 38_167_471, "cdace76940ead94b0a44eae2ab36123dd8705f493f6003ac7e82e88cb0796c11"),
-        ("windows-cpu", "crispasr-windows-x86_64-cpu.zip", 9_989_655, "f106a1a8a776df11e1515008fde40eb0543f277872068ae2bd97657ebbf92de9"),
-        ("macos-arm64", "crispasr-macos-arm64.tar.gz", 19_351_862, "9808020c023e9f4de48295c36424a4e26e354e247de555ab888cf40ceafac7a1"),
-        ("macos-x86_64", "crispasr-macos-x86_64.tar.gz", 19_944_119, "ca6f608bb2d97ddae27e04e903469410c590ace2b731d9183ad8db0a63940d6a"),
-        ("linux-cuda13", "crispasr-linux-x86_64-cuda13.tar.gz", 233_064_256, "11e6eb147179ec49028dd99406ad32f23126c13365625af0e0425faf5a7926b7"),
-        ("linux-vulkan", "crispasr-linux-x86_64-vulkan.tar.gz", 73_202_061, "abc22c8562ec3143c49c9fae9997d9a97efc259e81a971311fdd79452c9553f0"),
-        ("linux-cpu", "crispasr-linux-x86_64.tar.gz", 45_837_612, "aae26dc8092ebd81e37665baef6ddd8f8b405d3f5223d8a6c35b19fcebe59baf"),
-        ("linux-arm64", "crispasr-linux-arm64.tar.gz", 30_815_045, "fa9369b77fa5bbe5f5c3610d6767bef5cf286c6eeb70ed97202f9f3024f7f2a6"),
+        ("windows-cuda13", "crispasr-windows-x86_64-cuda13.zip", 615_309_198u64, "3de98a08ba70cc2f4ff89faba7c421eda56b12bd042307db2f2483b4cd316009"),
+        ("windows-vulkan", "crispasr-windows-x86_64-vulkan.zip", 38_348_609, "528de6bcf1c98691a7c6900ab2599c194725b62613b77429ea534b43b70a8071"),
+        ("windows-cpu", "crispasr-windows-x86_64-cpu.zip", 10_057_571, "35dcb2920a5b0f8f2f9c4f70245baa3ba02b3ad67658e6415273898bb9ae7dee"),
+        ("macos-arm64", "crispasr-macos-arm64.tar.gz", 19_436_865, "d01952d298a0e9f865b0bb73fb83996acc9e54119445e6582405fdc6068f3e5e"),
+        ("macos-x86_64", "crispasr-macos-x86_64.tar.gz", 20_039_007, "d6b3e562658f5e87e3ca7925cce2685f22867e7545665e671523013403de6409"),
+        ("linux-cuda13", "crispasr-linux-x86_64-cuda13.tar.gz", 233_149_687, "0dc8f26fade208a5fdd87381f6b8ea35a7f76fecc718243ccc3badff4ff60db8"),
+        ("linux-vulkan", "crispasr-linux-x86_64-vulkan.tar.gz", 73_376_746, "479b57c950200bd191a06682e1b08a46b99c21768c23bc0984a88ca9a20b33c3"),
+        ("linux-cpu", "crispasr-linux-x86_64.tar.gz", 46_010_891, "f1ada06d9b60820d5367df9b1b4f53aca3197000c2228821a9faa93cc8de474b"),
+        ("linux-arm64", "crispasr-linux-arm64.tar.gz", 30_906_736, "fb5bf3d8f1e7f31d6975a41fb6d03a27859d27018e195eee296d90b182ffa00c"),
     ];
     for (id, file, bytes, sha) in expect {
         let v = RuntimeVariant::from_id(id).unwrap();
         assert_eq!(v.id(), id);
         let a = v.asset();
         assert_eq!((a.file_name, a.bytes, a.sha256), (file, bytes, sha), "{}", id);
-        assert_eq!(v.download_url(), format!("https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.58/{}", file));
+        assert_eq!(v.download_url(), format!("https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.61/{}", file));
         assert_eq!(serde_json::to_value(v).unwrap(), serde_json::json!(id));
     }
     assert!(RuntimeVariant::from_id("freebsd-cpu").is_err());
@@ -160,8 +160,8 @@ fn performance_core_count_on_this_machine_is_positive() {
 
 // ---------------------------------------------------------------- self-test parsing
 
-const VERSION_OUT: &str = "=== build info ===\n  version       : 0.8.58\n  git sha       : ce620b0c\n  build type    : Release\n  os            : windows\n  arch          : x86_64\n  ggml backends : cpu\n\n";
-const DIAG_CPU: &str = "=== build info ===\n  version       : 0.8.58\n  ggml backends : cpu\n\n=== runtime env ===\n  PATH = C:\\secret\n\n=== ggml backends + devices ===\n  registered backends: 1\n    [0] CPU (devices: 1)\n  registered devices : 1\n    [0] cpu    name=CPU desc=13th Gen Intel(R) Core(TM) i7-13700K mem=9145/32449 MiB id=?\n";
+const VERSION_OUT: &str = "=== build info ===\n  version       : 0.8.61\n  git sha       : 1c8cfaab\n  build type    : Release\n  os            : windows\n  arch          : x86_64\n  ggml backends : cpu\n\n";
+const DIAG_CPU: &str = "=== build info ===\n  version       : 0.8.61\n  ggml backends : cpu\n\n=== runtime env ===\n  PATH = C:\\secret\n\n=== ggml backends + devices ===\n  registered backends: 1\n    [0] CPU (devices: 1)\n  registered devices : 1\n    [0] cpu    name=CPU desc=13th Gen Intel(R) Core(TM) i7-13700K mem=9145/32449 MiB id=?\n";
 /// Real `crispasr --diagnostics` (stderr) of the 0.8.58 Vulkan build on RTX 4070 Ti + UHD 770.
 const DIAG_GPU: &str = "=== ggml backends + devices ===\nggml_vulkan: Found 2 Vulkan devices:\nggml_vulkan: 0 = NVIDIA GeForce RTX 4070 Ti (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1\nggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1\n  registered backends: 2\n    [0] Vulkan (devices: 2)\n    [1] CPU (devices: 1)\n  registered devices : 3\n    [0] gpu    name=Vulkan0 desc=NVIDIA GeForce RTX 4070 Ti mem=11226/11994 MiB id=0000:01:00.0\n    [1] igpu   name=Vulkan1 desc=Intel(R) UHD Graphics 770 mem=15456/16224 MiB id=?\n    [2] cpu    name=CPU desc=13th Gen Intel(R) Core(TM) i7-13700K mem=8953/32449 MiB id=?\n";
 
@@ -182,7 +182,7 @@ fn diagnostics_devices_are_parsed_without_env_section() {
 fn self_test_evaluation() {
     let (ok, v, b, _, e) = evaluate_self_test(RuntimeVariant::WindowsCpu, VERSION_OUT, None);
     assert!(ok, "{:?}", e);
-    assert_eq!(v.as_deref(), Some("0.8.58"));
+    assert_eq!(v.as_deref(), Some("0.8.61"));
     assert_eq!(b.as_deref(), Some("cpu"));
     // A GPU build that only enumerates the CPU fails (no automatic variant switch).
     let (ok, _, _, _, e) = evaluate_self_test(RuntimeVariant::WindowsVulkan, VERSION_OUT, Some(DIAG_CPU));
@@ -191,9 +191,9 @@ fn self_test_evaluation() {
     let (ok, _, _, devices, _) = evaluate_self_test(RuntimeVariant::WindowsVulkan, VERSION_OUT, Some(DIAG_GPU));
     assert!(ok);
     assert_eq!(devices.len(), 3);
-    let (ok, _, _, _, e) = evaluate_self_test(RuntimeVariant::WindowsCpu, &VERSION_OUT.replace("0.8.58", "0.8.57"), None);
+    let (ok, _, _, _, e) = evaluate_self_test(RuntimeVariant::WindowsCpu, &VERSION_OUT.replace("0.8.61", "0.8.58"), None);
     assert!(!ok);
-    assert!(e.unwrap().contains("0.8.57"));
+    assert!(e.unwrap().contains("0.8.58"));
 }
 
 // ---------------------------------------------------------------- install (fake transport)
@@ -287,6 +287,48 @@ fn staging_dirs(data: &Path) -> Vec<String> {
 }
 
 #[test]
+fn startup_only_upgrades_an_installed_older_runtime_and_keeps_its_variant() {
+    let tmp = tempdir().unwrap();
+    let data = tmp.path();
+    let variant = ALL_VARIANTS.into_iter().find(|v| v.supported_here()).unwrap();
+    let manager = || AsrRuntimeManager::new(data, Arc::new(BytesDownloader {
+        payload: vec![1], delay: Duration::ZERO,
+    }));
+    let seed = |version: &str| {
+        let root = data.join("runtimes").join(format!("crispasr-{version}"));
+        let dir = root.join(variant.id());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(root.join("current.json"), serde_json::json!({"variant": variant}).to_string()).unwrap();
+        fs::write(dir.join(RUNTIME_MANIFEST_FILE), serde_json::json!({
+            "schema_version": 1, "variant": variant, "version": version, "asset": "",
+            "source_url": "", "sha256": "", "bytes": 1, "exe": variant.exe_name(), "installed_at": ""
+        }).to_string()).unwrap();
+        dir.join(variant.exe_name())
+    };
+    let fresh = manager();
+    fresh.update_on_startup().unwrap();
+    assert_eq!(fresh.status().state, RuntimeInstallState::NotInstalled);
+    let old = seed("0.8.58");
+    fresh.update_on_startup().unwrap();
+    assert_eq!(fresh.status().state, RuntimeInstallState::NotInstalled);
+    fs::write(&old, "previous").unwrap();
+    fresh.update_on_startup().unwrap();
+    let result = fresh.wait(WAIT);
+    assert_eq!(result.variant, Some(variant));
+    assert_eq!(result.state, RuntimeInstallState::Failed); // invalid mock payload
+    assert_eq!(fs::read_to_string(old).unwrap(), "previous");
+
+    fs::write(seed("0.8.100"), "newer").unwrap();
+    let newer = manager();
+    newer.update_on_startup().unwrap();
+    assert_eq!(newer.status().state, RuntimeInstallState::NotInstalled);
+    fs::write(seed(CRISPASR_VERSION), "current").unwrap();
+    let current = manager();
+    current.update_on_startup().unwrap();
+    assert_eq!(current.status().state, RuntimeInstallState::Installed);
+}
+
+#[test]
 fn install_verifies_extracts_atomically_and_writes_manifest() {
     let tmp = tempdir().unwrap();
     let archive = fake_release_archive(tmp.path(), "a");
@@ -315,7 +357,7 @@ fn install_verifies_extracts_atomically_and_writes_manifest() {
     // Manifest round-trip through the Phase 3 API and a manager restart.
     let rt = installed_runtime(&data).unwrap().expect("installed");
     assert_eq!(rt.variant, host_variant());
-    assert_eq!(rt.version, "0.8.58");
+    assert_eq!(rt.version, "0.8.61");
     assert_eq!(rt.exe_path, dir.join(host_variant().exe_name()));
     assert!(rt.threads > 0);
     let m2 = AsrRuntimeManager::new(&data, Arc::new(BytesDownloader { payload: vec![], delay: Duration::ZERO }));

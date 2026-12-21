@@ -151,6 +151,9 @@ pub fn run() {
             // Old copies of moved locations are deleted only now, after the new ones opened.
             let recordings_dir = storage_location::recordings_dir(&data_dir);
             storage_location::run_cleanup(&data_dir, &recordings_dir, state.models.models_dir());
+            if let Err(e) = state.asr_runtime.update_on_startup() {
+                eprintln!("[lectra] CrispASR update check failed: {e}");
+            }
             app.manage(state);
             let cleanup = app.handle().clone();
             std::thread::Builder::new().name("lectra-retention".into()).spawn(move || {

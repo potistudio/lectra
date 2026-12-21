@@ -626,14 +626,14 @@ export interface SessionAudio {
 // ---------- Browser-only Demo State (NEVER used when isTauriRuntime() is true) ----------
 
 const DEMO_RUNTIME_VARIANTS: AsrRuntimeVariantInfo[] = [
-  { variant: "windows-cuda13", asset: "crispasr-windows-x86_64-cuda13.zip", download_bytes: 615_137_224, gpu: true, recommended: true },
-  { variant: "windows-vulkan", asset: "crispasr-windows-x86_64-vulkan.zip", download_bytes: 38_167_471, gpu: true, recommended: false },
-  { variant: "windows-cpu", asset: "crispasr-windows-x86_64-cpu.zip", download_bytes: 9_989_655, gpu: false, recommended: false },
+  { variant: "windows-cuda13", asset: "crispasr-windows-x86_64-cuda13.zip", download_bytes: 615_309_198, gpu: true, recommended: true },
+  { variant: "windows-vulkan", asset: "crispasr-windows-x86_64-vulkan.zip", download_bytes: 38_348_609, gpu: true, recommended: false },
+  { variant: "windows-cpu", asset: "crispasr-windows-x86_64-cpu.zip", download_bytes: 10_057_571, gpu: false, recommended: false },
 ];
 
 let demoRuntimeStatus: AsrRuntimeStatus = {
   state: "not_installed",
-  version: "0.8.58",
+  version: "0.8.61",
   variant: null,
   downloaded_bytes: 0,
   total_bytes: 0,
@@ -653,10 +653,10 @@ function demoRuntimeSelfTest(variant: AsrRuntimeVariant): AsrRuntimeSelfTest {
   return {
     passed: true,
     variant,
-    version: "0.8.58",
+    version: "0.8.61",
     backends: variant === "windows-cpu" ? "cpu" : "cpu,cuda",
     devices: [],
-    summary: `ブラウザデモ: crispasr 0.8.58 (${variant})`,
+    summary: `ブラウザデモ: crispasr 0.8.61 (${variant})`,
     error: null,
     duration_ms: 180,
     checked_at: new Date().toISOString(),
@@ -2364,7 +2364,7 @@ export const desktopApi = {
       return tauriInvoke<AsrRuntimeDetection>("detect_asr_runtime");
     }
     return {
-      version: "0.8.58",
+      version: "0.8.61",
       variant: "windows-cuda13",
       reason: "ブラウザデモ: NVIDIA GeForce RTX 4070 Ti / driver 621.40 / sm_89 → CUDA",
       gpus: [
@@ -2419,8 +2419,8 @@ export const desktopApi = {
           demoRuntimeStatus = {
             ...s,
             state: "installed",
-            install_dir: `demo/runtimes/crispasr-0.8.58/${chosen}`,
-            exe_path: `demo/runtimes/crispasr-0.8.58/${chosen}/crispasr.exe`,
+            install_dir: `demo/runtimes/crispasr-0.8.61/${chosen}`,
+            exe_path: `demo/runtimes/crispasr-0.8.61/${chosen}/crispasr.exe`,
             sha256: "demo",
             installed_at: new Date().toISOString(),
             self_test: demoRuntimeSelfTest(chosen),

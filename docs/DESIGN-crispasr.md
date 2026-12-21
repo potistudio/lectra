@@ -3,7 +3,7 @@
 - 作成日：2026-12-10
 - 対象：`desktop/`（SPEC-01 §4 ASR）
 - 決定事項（ユーザー承認済み）：
-  1. ASR は Windows / macOS とも **CrispASR v0.8.58 + Cohere Transcribe 2 の GGUF** に統一する。
+  1. ASR は Windows / macOS とも **CrispASR v0.8.61 + Cohere Transcribe 2 の GGUF** に統一する。
   2. CrispASR 実行ファイルは **初期設定（オンボーディング）時にダウンロード**する。アプリには同梱しない。
   3. **faster-whisper と ASR のスタブ/フォールバック（`allow_fallback`）は削除**する。失敗は失敗として明示する。
   4. 量子化は選択可能にする。UI では量子化名だけでなく **サイズ・メモリ・精度を数値で説明**する。
@@ -22,20 +22,21 @@ Python worker ─ summarize / embed のみ（ASR は扱わない）
 
 ## 2. 実行ファイル（asr_runtime.rs）
 
-### 2.1 配布物（GitHub Release v0.8.58、SHA-256 は GitHub の asset digest と一致を確認済み）
+### 2.1 配布物（GitHub Release v0.8.61、SHA-256 は GitHub の asset digest と一致を確認済み）
 
 | variant | asset | bytes | sha256 |
 |---|---|---|---|
-| `windows-cuda13` | `crispasr-windows-x86_64-cuda13.zip` | 615137224 | `c56e764c772b24c788214020f56d28d389b1bf7da3e5dd95258678cbe0f9f600` |
-| `windows-vulkan` | `crispasr-windows-x86_64-vulkan.zip` | 38167471 | `cdace76940ead94b0a44eae2ab36123dd8705f493f6003ac7e82e88cb0796c11` |
-| `windows-cpu` | `crispasr-windows-x86_64-cpu.zip` | 9989655 | `f106a1a8a776df11e1515008fde40eb0543f277872068ae2bd97657ebbf92de9` |
-| `macos-arm64` (Metal) | `crispasr-macos-arm64.tar.gz` | 19351862 | `9808020c023e9f4de48295c36424a4e26e354e247de555ab888cf40ceafac7a1` |
+| `windows-cuda13` | `crispasr-windows-x86_64-cuda13.zip` | 615309198 | `3de98a08ba70cc2f4ff89faba7c421eda56b12bd042307db2f2483b4cd316009` |
+| `windows-vulkan` | `crispasr-windows-x86_64-vulkan.zip` | 38348609 | `528de6bcf1c98691a7c6900ab2599c194725b62613b77429ea534b43b70a8071` |
+| `windows-cpu` | `crispasr-windows-x86_64-cpu.zip` | 10057571 | `35dcb2920a5b0f8f2f9c4f70245baa3ba02b3ad67658e6415273898bb9ae7dee` |
+| `macos-arm64` (Metal) | `crispasr-macos-arm64.tar.gz` | 19436865 | `d01952d298a0e9f865b0bb73fb83996acc9e54119445e6582405fdc6068f3e5e` |
 
-URL：`https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.58/<asset>`
+URL：`https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.61/<asset>`
 
 - zip / tar.gz とも内部に `crispasr-<platform>/` ディレクトリがあり、その中に `crispasr(.exe)` と依存 DLL / dylib がある（CUDA 版は `cudart64_13.dll` 等を同梱）。
 - 展開は OS 標準の `tar`（Windows 10+ の `C:\Windows\System32\tar.exe` は zip も展開可能。確認済み）。
-- 導入先：`<data_dir>/runtimes/crispasr-0.8.58/<variant>/`。ダウンロード → SHA-256 検証 → 一時ディレクトリに展開 → 原子的にリネーム。manifest（variant・version・sha256・導入日時）を JSON で保存。
+- 導入先：`<data_dir>/runtimes/crispasr-0.8.61/<variant>/`。ダウンロード → SHA-256 検証 → 一時ディレクトリに展開 → 原子的にリネーム。manifest（variant・version・sha256・導入日時）を JSON で保存。
+- 起動時に導入済みの版をローカルで確認し、旧版のみの場合は直近の版で選択した variant のまま Lectra 指定版を自動導入する。初回導入は手動。旧版のファイルは保持する。
 - ダウンロードは model_manager の既存 HTTPS ダウンローダ（OS の curl）を再利用する。
 
 ### 2.2 variant 選択
@@ -130,7 +131,7 @@ Nano（`cstr/cohere-transcribe-2.0-nano-GGUF`）
 
 ### 4.5 記録（provenance）
 
-- `runtime`：`crispasr-0.8.58/<variant>`、`model_id`：catalog の id、`model_revision`：`<quant>@<sha256 先頭 12 桁>`。
+- `runtime`：`crispasr-0.8.61/<variant>`、`model_id`：catalog の id、`model_revision`：`<quant>@<sha256 先頭 12 桁>`。
 
 ## 5. Python ワーカー
 
