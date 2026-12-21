@@ -6,6 +6,7 @@
   "scripts": {
     "build:schema": "pnpm --filter @lectra/schema build",
     "dev:desktop": "pnpm --filter @lectra/desktop dev",
+    "dev:desktop:isolated": "pnpm --filter @lectra/desktop dev:isolated",
     "build:desktop": "pnpm --filter @lectra/desktop build",
     "typecheck:desktop": "pnpm --filter @lectra/desktop typecheck",
     "dev:server-web": "pnpm --filter @lectra/server-web dev",
