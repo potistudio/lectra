@@ -295,7 +295,6 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
       </h3>
       {status && <p className="muted" role="status">{status}</p>}
       {error && <p className="muted" role="alert">{live.transcriptionError} {error}</p>}
-      {snapshot?.skipped_audio && <p className="muted">{live.skippedAudio}</p>}
       {snapshot?.status === "missing_runtime" && (
         <div><Button styleType="outlined" size="small" onClick={onOpenSettings}>{live.openSettings}</Button></div>
       )}
