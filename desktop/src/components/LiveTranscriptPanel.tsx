@@ -42,8 +42,13 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
     return () => observer.disconnect();
   }, [showTranscript]);
   const downloading = startingDownload || model?.state === "downloading" || model?.state === "verifying";
-  const status = !isTauriRuntime() ? live.desktopOnly : paused && snapshot?.status === "listening"
-    ? live.paused : live[snapshot?.status ?? "listening"];
+  const statusKey = snapshot?.status ?? "listening";
+  // While transcribing normally the transcript speaks for itself; only explain other states.
+  const status = !isTauriRuntime()
+    ? live.desktopOnly
+    : statusKey === "listening"
+      ? (paused ? live.paused : null)
+      : live[statusKey];
 
   const ask = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -68,7 +73,7 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
         <SymIcon name="mic" size="sm" className="sd-icon-primary" />
         {live.title}
       </h3>
-      <p className="muted" role="status">{status}</p>
+      {status && <p className="muted" role="status">{status}</p>}
       {error && <p className="muted" role="alert">{live.transcriptionError} {error}</p>}
       {snapshot?.skipped_audio && <p className="muted">{live.skippedAudio}</p>}
       {snapshot?.status === "missing_runtime" && (

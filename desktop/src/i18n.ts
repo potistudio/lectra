@@ -5,7 +5,6 @@ const dict = {
     liveRecording: {
       title: "ライブ文字起こし",
       desktopOnly: "デスクトップアプリで利用できます。",
-      listening: "リアルタイムで文字起こし中",
       paused: "一時停止中の文字起こしにも質問できます。",
       missing_model: "リアルタイム文字起こし用のモデルが未取得です（設定 → AI・モデル → 文字起こしで変更できます）。",
       missing_runtime: "設定から音声認識エンジンを導入してください。",
@@ -753,7 +752,6 @@ const dict = {
     liveRecording: {
       title: "Live Transcript",
       desktopOnly: "Available in the desktop app.",
-      listening: "Transcribing in real time",
       paused: "You can ask about the transcript while recording is paused.",
       missing_model: "The live transcription model is not downloaded yet (change it in Settings → AI & Models → Transcription).",
       missing_runtime: "Install the speech recognition engine in Settings.",
