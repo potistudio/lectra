@@ -91,7 +91,26 @@ function TimeChip({ ms, ctx }: { ms: number; ctx: InlineContext }) {
   );
 }
 
-function renderInlineWith(text: string, ctx: InlineContext): React.ReactNode[] {
+/** Characters at the end of a growing text that may still be fading in. */
+const FADE_CHARS = 40;
+
+/** Text whose newest characters fade in one by one, like the live transcript. */
+function fadingText(text: string, key: string): React.ReactNode {
+  const start = Math.max(0, text.length - FADE_CHARS);
+  // Keyed by position, so a character animates only when it first appears.
+  const tail: React.ReactNode[] = [];
+  let at = 0;
+  let settled = "";
+  for (const ch of text) {
+    if (at < start) settled += ch;
+    else tail.push(<span key={at} className="live-char">{ch}</span>);
+    at += ch.length;
+  }
+  return <React.Fragment key={key}>{settled}{tail}</React.Fragment>;
+}
+
+function renderInlineWith(text: string, ctx: InlineContext, fade: boolean): React.ReactNode[] {
+  const plain = (value: string, id: string) => (fade ? fadingText(value, id) : value);
   const nodes: React.ReactNode[] = [];
   const pattern = new RegExp(INLINE_PATTERN.source, "g");
   let lastIndex = 0;
@@ -100,7 +119,7 @@ function renderInlineWith(text: string, ctx: InlineContext): React.ReactNode[] {
 
   while ((match = pattern.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
+      nodes.push(plain(text.slice(lastIndex, match.index), `t${lastIndex}`));
     }
     const token = match[0].trim();
     if (token.startsWith("`[seg:")) {
@@ -119,7 +138,7 @@ function renderInlineWith(text: string, ctx: InlineContext): React.ReactNode[] {
         </span>
       );
     } else if (token.startsWith("**") && token.endsWith("**")) {
-      nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+      nodes.push(<strong key={key++}>{plain(token.slice(2, -2), "b")}</strong>);
     } else if (token.startsWith("`") && token.endsWith("`")) {
       nodes.push(
         <code key={key++} className="summary-inline-code mono">
@@ -133,7 +152,7 @@ function renderInlineWith(text: string, ctx: InlineContext): React.ReactNode[] {
   }
 
   if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+    nodes.push(plain(text.slice(lastIndex), `t${lastIndex}`));
   }
   return nodes;
 }
@@ -147,6 +166,8 @@ interface SummaryMarkdownProps {
   /** Resolves legacy `[seg:<id>]` references to their time. */
   citations?: Citation[];
   seekLabel?: string;
+  /** The text is still growing: fade new characters in. */
+  streaming?: boolean;
 }
 
 export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = React.memo(({
@@ -156,6 +177,7 @@ export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = React.memo(({
   onSeek,
   citations,
   seekLabel = "",
+  streaming = false,
 }) => {
   const segmentTimes = useMemo(
     () => new Map((citations ?? []).map((c) => [c.segment_id, c.start_ms])),
@@ -164,12 +186,13 @@ export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = React.memo(({
 
   const blocks = useMemo(() => {
     const ctx: InlineContext = { onSeek, segmentTimes, seekLabel };
-    const renderInline = (text: string) => renderInlineWith(text, ctx);
   const displayMarkdown = stripLeadingDuplicateHeading(markdown, headerTitle, templateId);
   const lines = displayMarkdown.split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
   let i = 0;
   let key = 0;
+  // Only the newest lines can hold characters that are still fading in.
+  const renderInline = (text: string) => renderInlineWith(text, ctx, streaming && i >= lines.length - 3);
 
   while (i < lines.length) {
     const trimmed = lines[i].trim();
@@ -274,7 +297,7 @@ export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = React.memo(({
   }
 
     return blocks;
-  }, [markdown, headerTitle, templateId, onSeek, segmentTimes, seekLabel]);
+  }, [markdown, headerTitle, templateId, onSeek, segmentTimes, seekLabel, streaming]);
 
   return <div className="summary-markdown">{blocks}</div>;
 });

@@ -70,9 +70,15 @@ interface StreamedMarkdownProps {
 export const StreamedMarkdown: React.FC<StreamedMarkdownProps> = ({ markdown, from = 0, revealed, cursor }) => {
   const clean = stripMarkers(markdown);
   const text = useSmoothText(clean, from, revealed);
+  const streaming = cursor || text.length < clean.length;
   return (
     <>
-      <SummaryMarkdown markdown={text.length < clean.length || cursor ? closeBold(text) : text} headerTitle="" templateId="" />
+      <SummaryMarkdown
+        markdown={streaming ? closeBold(text) : text}
+        headerTitle=""
+        templateId=""
+        streaming={streaming}
+      />
       {cursor && <span className="generation-stream-cursor" aria-hidden="true" />}
     </>
   );
