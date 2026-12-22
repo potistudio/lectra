@@ -164,6 +164,12 @@ export interface AssignmentItem {
   due_at?: string | null;
 }
 
+export interface JobErrorEntry {
+  attempt: number;
+  error: string;
+  occurred_at: string;
+}
+
 export interface Job {
   job_id: string;
   session_id: string;
@@ -178,6 +184,7 @@ export interface Job {
   progress: number | null;
   result_ref: string | null;
   error: string | null;
+  error_history?: JobErrorEntry[];
   created_at?: string;
   updated_at?: string;
 }

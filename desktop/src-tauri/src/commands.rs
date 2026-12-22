@@ -31,8 +31,9 @@ use crate::model_manager::{
 };
 use crate::models::{
     AppSettings, AudioChunk, Course, DeleteMode, DeletionReport, ExecutionTarget, Job, JobKind,
-    JobStatus, RecordingState, RevisionInfo, SearchHit, SessionMetadata, SessionMetadataPatch,
-    SessionPolicy, SessionSource, Summary, TranscriptMode, TranscriptOrigin, TranscriptRevision,
+    JobStatus, RecordingState, RevisionInfo, SearchHit, Segment, SessionMetadata,
+    SessionMetadataPatch, SessionPolicy, SessionSource, Summary, TranscriptMode, TranscriptOrigin,
+    TranscriptRevision,
 };
 use crate::recorder::RecordingController;
 use crate::settings;
@@ -56,6 +57,7 @@ pub const ZOOM_TRACK_ID: &str = "zoom";
 pub struct AppState {
     pub(crate) chat_cancels: CancelMap,
     summary_cancels: CancelMap,
+    asr_cancels: CancelMap,
     preview_cache: Mutex<Option<(String, ExportPreview, Vec<usize>)>>,
     /// Shared with the audio capture thread, which persists chunks while recording.
     pub store: Arc<Mutex<LocalStore>>,
@@ -125,6 +127,16 @@ pub struct TranscribeOutcome {
     pub revision: Option<TranscriptRevision>,
     pub set_as_current: bool,
     pub adapter: serde_json::Value,
+    #[serde(default)]
+    pub reused_existing: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct AsrCheckpoint {
+    pub job_id: String,
+    pub idempotency_key: String,
+    pub total_units: usize,
+    pub completed: std::collections::BTreeMap<usize, Vec<Segment>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -150,6 +162,64 @@ pub(crate) fn asr_job_key(
         input.update(chunk.end_ms.to_le_bytes());
     }
     format!("asr:{session_id}:{model_id}:{quantization}:{sha256}:{language}:{:x}", input.finalize())
+}
+
+const ASR_SLICE_MS: i64 = 30_000;
+
+/// Split a PCM16 WAV into `slice_ms`-long WAV chunks so single-file imports report real
+/// incremental progress and can be cancelled mid-way without touching the original file.
+pub(crate) fn split_pcm16_wav_slices(
+    wav_bytes: &[u8],
+    base_start_ms: i64,
+    slice_ms: i64,
+) -> Option<Vec<(Vec<u8>, i64, i64)>> {
+    if slice_ms <= 0 {
+        return None;
+    }
+    let pcm = crate::audio_capture::parse_pcm_wav(wav_bytes)?;
+    if pcm.bits_per_sample != 16 || pcm.sample_rate == 0 || pcm.channels == 0 {
+        return None;
+    }
+    let frame_bytes = usize::from(pcm.channels) * 2;
+    let total_frames = pcm.data.len() / frame_bytes;
+    let slice_frames = ((pcm.sample_rate as u64) * (slice_ms as u64) / 1000) as usize;
+    if slice_frames == 0 || total_frames <= slice_frames {
+        return None;
+    }
+    let mut slices = Vec::new();
+    let mut frame_offset = 0usize;
+    while frame_offset < total_frames {
+        let end_frame = (frame_offset + slice_frames).min(total_frames);
+        let byte_start = frame_offset * frame_bytes;
+        let byte_end = end_frame * frame_bytes;
+        let mut samples = Vec::with_capacity((byte_end - byte_start) / 2);
+        for chunk in pcm.data[byte_start..byte_end].chunks_exact(2) {
+            samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+        }
+        let encoded = crate::audio_capture::encode_wav_pcm16(&samples, pcm.sample_rate, pcm.channels);
+        let start_ms = base_start_ms + ((frame_offset as i64) * 1000 / (pcm.sample_rate as i64));
+        let dur_ms = ((end_frame - frame_offset) as i64) * 1000 / (pcm.sample_rate as i64);
+        slices.push((encoded, start_ms, dur_ms.max(1)));
+        frame_offset = end_frame;
+    }
+    Some(slices)
+}
+
+fn single_chunk_wav_slices(
+    chunk: &AudioChunk,
+    session_dir: &Path,
+    scratch_dir: &Path,
+) -> Option<Vec<(Vec<u8>, i64, i64)>> {
+    let path = session_audio::chunk_file(session_dir, chunk).ok()?;
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase();
+    let wav_bytes = match extension.as_str() {
+        "wav" | "wave" => std::fs::read(&path).ok()?,
+        "mp3" | "flac" | "ogg" | "m4a" | "mp4" | "mov" | "aac" => {
+            session_audio::convert_to_wav(&path, scratch_dir)?
+        }
+        _ => return None,
+    };
+    split_pcm16_wav_slices(&wav_bytes, chunk.start_ms, ASR_SLICE_MS)
 }
 
 fn asr_audio_input(
@@ -207,6 +277,7 @@ impl AppState {
             recorder: Mutex::new(recorder),
             chat_cancels: Default::default(),
             summary_cancels: Default::default(),
+            asr_cancels: Default::default(),
             preview_cache: Default::default(),
             worker: Mutex::new(WorkerBridge::new(worker)),
             models,
@@ -571,6 +642,57 @@ impl AppState {
         self.app_dir.join("cache").join("playback").join(session_id)
     }
 
+    pub(crate) fn asr_checkpoint_path(&self, job_id: &str) -> PathBuf {
+        self.app_dir.join("cache").join("asr_checkpoints").join(format!("{job_id}.json"))
+    }
+
+    pub(crate) fn load_asr_checkpoint(
+        &self,
+        job_id: &str,
+        idempotency_key: &str,
+        total_units: usize,
+    ) -> AsrCheckpoint {
+        let path = self.asr_checkpoint_path(job_id);
+        if let Ok(bytes) = std::fs::read(&path) {
+            if let Ok(cp) = serde_json::from_slice::<AsrCheckpoint>(&bytes) {
+                if cp.job_id == job_id
+                    && cp.idempotency_key == idempotency_key
+                    && cp.total_units == total_units
+                {
+                    return cp;
+                }
+            }
+        }
+        AsrCheckpoint {
+            job_id: job_id.to_string(),
+            idempotency_key: idempotency_key.to_string(),
+            total_units,
+            completed: std::collections::BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn save_asr_checkpoint(&self, cp: &AsrCheckpoint) {
+        let path = self.asr_checkpoint_path(&cp.job_id);
+        if let Some(parent) = path.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                eprintln!("[lectra] failed to create checkpoint dir: {e}");
+                return;
+            }
+        }
+        let Ok(bytes) = serde_json::to_vec(cp) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, &bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    pub(crate) fn remove_asr_checkpoint(&self, job_id: &str) {
+        let path = self.asr_checkpoint_path(job_id);
+        let _ = std::fs::remove_file(path);
+    }
+
     /// The prepared playback file for the URI scheme (None = not prepared / unknown session).
     pub(crate) fn playback_file(&self, session_id: &str) -> Option<(PathBuf, String)> {
         lock(&self.playback).get(session_id).map(|p| (p.path.clone(), p.mime_type.clone()))
@@ -635,10 +757,34 @@ impl AppState {
         language: &str,
         on_started: impl FnOnce(),
     ) -> Result<TranscribeOutcome, String> {
+        self.transcribe_session_with_hooks(session_id, model_id, language, on_started, || {})
+    }
+
+    pub(crate) fn transcribe_session_with_hooks(
+        &self,
+        session_id: &str,
+        model_id: &str,
+        language: &str,
+        on_started: impl FnOnce(),
+        on_progress: impl FnMut(),
+    ) -> Result<TranscribeOutcome, String> {
+        self.transcribe_session_with_options(session_id, model_id, language, false, on_started, on_progress)
+    }
+
+    pub(crate) fn transcribe_session_with_options(
+        &self,
+        session_id: &str,
+        model_id: &str,
+        language: &str,
+        set_as_current_if_exists: bool,
+        on_started: impl FnOnce(),
+        mut on_progress: impl FnMut(),
+    ) -> Result<TranscribeOutcome, String> {
         if !lock(&self.transcribing).insert(session_id.to_string()) {
             return Err("transcription is already running for this session".into());
         }
         let _guard = TranscribeGuard { set: &self.transcribing, session_id: session_id.to_string() };
+        let cancel = CancelGuard::start(&self.asr_cancels, session_id)?;
         let model = self.models.status(model_id).and_then(|status| AsrModel::installed(&status));
         let (quantization, sha256) = model.as_ref()
             .map(|m| (m.quantization.as_str(), m.sha256.as_str()))
@@ -654,9 +800,20 @@ impl AppState {
             let job = store.enqueue_job(&key, session_id, JobKind::Asr, None, ExecutionTarget::Local)
                 .map_err(err)?;
             if job.status == JobStatus::Succeeded {
-                let revision = job.result_ref.as_deref().ok_or("completed ASR job has no result")?;
-                let revision = store.get_transcript_revision(revision).map_err(err)?;
-                return Ok(TranscribeOutcome { job, revision: Some(revision), set_as_current: false, adapter: serde_json::Value::Null });
+                let revision_id = job.result_ref.as_deref().ok_or("completed ASR job has no result")?;
+                let revision = store.get_transcript_revision(revision_id).map_err(err)?;
+                let mut switched = false;
+                if set_as_current_if_exists && session.current_revision_id.as_deref() != Some(revision_id) {
+                    store.restore_revision(session_id, revision_id).map_err(err)?;
+                    switched = true;
+                }
+                return Ok(TranscribeOutcome {
+                    job,
+                    revision: Some(revision),
+                    set_as_current: switched,
+                    adapter: serde_json::Value::Null,
+                    reused_existing: true,
+                });
             }
             let job = store.update_job_status(&job.job_id, JobStatus::Running, None, None).map_err(err)?;
             (chunks, store.session_dir(session_id), job, session.source == SessionSource::File)
@@ -664,6 +821,7 @@ impl AppState {
         on_started();
 
         let result = (|| -> Result<TranscribeOutcome, String> {
+            cancel.check()?;
             let data_dir = self.data_dir();
             let runtime = asr_runtime::installed_runtime(&data_dir)?
                 .ok_or("CrispASR runtime is not installed; install it before transcribing")?;
@@ -674,25 +832,95 @@ impl AppState {
             let mut segments = Vec::new();
             // Next to a Zoom track, the microphone track is the user's own voice (SPEC-01 §4).
             let has_zoom_track = chunks.iter().any(|c| c.track_id == ZOOM_TRACK_ID);
-            for (index, chunk) in chunks.iter().enumerate() {
-                let transcribe = || {
-                    let audio = asr_audio_input(chunk, &session_dir, &data_dir.join("tmp"))?;
-                    self.crispasr.transcribe(&runtime, &model, language, audio, chunk.start_ms)
-                };
-                // A failed request stops the server, so one retry runs on a fresh server and a
-                // transient hiccup does not discard every chunk transcribed so far.
-                let mut segs = transcribe().or_else(|first| {
-                    eprintln!("{}", crate::policy::redact_log_message(&format!("CrispASR chunk {index} failed, retrying: {first}")));
-                    transcribe()
-                })?;
-                if has_zoom_track && chunk.track_id == MIC_TRACK_ID {
-                    for seg in &mut segs {
-                        seg.speaker_kind = "self".into();
-                    }
+            let single_slices = if chunks.len() == 1 {
+                single_chunk_wav_slices(&chunks[0], &session_dir, &data_dir.join("tmp"))
+            } else {
+                None
+            };
+            if let Some(slices) = single_slices {
+                let total = slices.len();
+                let mut checkpoint = self.load_asr_checkpoint(&job.job_id, &job.idempotency_key, total);
+                if !checkpoint.completed.is_empty() {
+                    lock(&self.store)
+                        .update_job_progress(&job.job_id, checkpoint.completed.len() as f64 / total as f64)
+                        .map_err(err)?;
+                    on_progress();
                 }
-                segments.extend(segs);
-                lock(&self.store).update_job_progress(&job.job_id, (index + 1) as f64 / chunks.len() as f64)
-                    .map_err(err)?;
+                let is_self_mic = has_zoom_track && chunks[0].track_id == MIC_TRACK_ID;
+                for (index, (wav, start_ms, duration_ms)) in slices.into_iter().enumerate() {
+                    cancel.check()?;
+                    if let Some(cached) = checkpoint.completed.get(&index) {
+                        segments.extend(cached.iter().cloned());
+                        continue;
+                    }
+                    let transcribe = || {
+                        let audio = AudioInput {
+                            extension: "wav",
+                            bytes: wav.len() as u64,
+                            reader: Cursor::new(wav.as_slice()),
+                            duration_ms,
+                        };
+                        self.crispasr.transcribe(&runtime, &model, language, audio, start_ms)
+                    };
+                    let mut segs = transcribe().or_else(|first| {
+                        cancel.check()?;
+                        eprintln!("{}", crate::policy::redact_log_message(&format!("CrispASR slice {index} failed, retrying: {first}")));
+                        transcribe()
+                    })?;
+                    cancel.check()?;
+                    if is_self_mic {
+                        for seg in &mut segs {
+                            seg.speaker_kind = "self".into();
+                        }
+                    }
+                    checkpoint.completed.insert(index, segs.clone());
+                    self.save_asr_checkpoint(&checkpoint);
+                    segments.extend(segs);
+                    lock(&self.store)
+                        .update_job_progress(&job.job_id, checkpoint.completed.len() as f64 / total as f64)
+                        .map_err(err)?;
+                    on_progress();
+                }
+            } else {
+                let total = chunks.len();
+                let mut checkpoint = self.load_asr_checkpoint(&job.job_id, &job.idempotency_key, total);
+                if !checkpoint.completed.is_empty() {
+                    lock(&self.store)
+                        .update_job_progress(&job.job_id, checkpoint.completed.len() as f64 / total as f64)
+                        .map_err(err)?;
+                    on_progress();
+                }
+                for (index, chunk) in chunks.iter().enumerate() {
+                    cancel.check()?;
+                    if let Some(cached) = checkpoint.completed.get(&index) {
+                        segments.extend(cached.iter().cloned());
+                        continue;
+                    }
+                    let transcribe = || {
+                        let audio = asr_audio_input(chunk, &session_dir, &data_dir.join("tmp"))?;
+                        self.crispasr.transcribe(&runtime, &model, language, audio, chunk.start_ms)
+                    };
+                    // A failed request stops the server, so one retry runs on a fresh server and a
+                    // transient hiccup does not discard every chunk transcribed so far.
+                    let mut segs = transcribe().or_else(|first| {
+                        cancel.check()?;
+                        eprintln!("{}", crate::policy::redact_log_message(&format!("CrispASR chunk {index} failed, retrying: {first}")));
+                        transcribe()
+                    })?;
+                    cancel.check()?;
+                    if has_zoom_track && chunk.track_id == MIC_TRACK_ID {
+                        for seg in &mut segs {
+                            seg.speaker_kind = "self".into();
+                        }
+                    }
+                    checkpoint.completed.insert(index, segs.clone());
+                    self.save_asr_checkpoint(&checkpoint);
+                    segments.extend(segs);
+                    lock(&self.store)
+                        .update_job_progress(&job.job_id, checkpoint.completed.len() as f64 / total as f64)
+                        .map_err(err)?;
+                    on_progress();
+                }
             }
             segments.sort_by_key(|segment| segment.start_ms);
             let runtime = runtime_label(&runtime);
@@ -709,17 +937,38 @@ impl AppState {
                 segments,
             };
             let store = lock(&self.store);
-            let set_as_current = store.get_session(session_id).map_err(err)?.current_revision_id.is_none();
+            let set_as_current =
+                set_as_current_if_exists || store.get_session(session_id).map_err(err)?.current_revision_id.is_none();
             let job = store.finish_asr_job(&job.job_id, &revision, set_as_current).map_err(err)?;
+            self.remove_asr_checkpoint(&job.job_id);
             let adapter = serde_json::json!({ "selected": model_id, "runtime": runtime });
-            Ok(TranscribeOutcome { job, revision: Some(revision), set_as_current, adapter })
+            Ok(TranscribeOutcome {
+                job,
+                revision: Some(revision),
+                set_as_current,
+                adapter,
+                reused_existing: false,
+            })
         })();
         match result {
             Ok(outcome) => Ok(outcome),
             Err(reason) => {
-                let job = lock(&self.store).update_job_status(&job.job_id, JobStatus::Failed, None, Some(&reason))
+                let is_cancelled = reason.eq_ignore_ascii_case("cancelled");
+                let job = lock(&self.store)
+                    .update_job_status(
+                        &job.job_id,
+                        if is_cancelled { JobStatus::Cancelled } else { JobStatus::Failed },
+                        None,
+                        if is_cancelled { None } else { Some(&reason) },
+                    )
                     .map_err(err)?;
-                Ok(TranscribeOutcome { job, revision: None, set_as_current: false, adapter: serde_json::Value::Null })
+                Ok(TranscribeOutcome {
+                    job,
+                    revision: None,
+                    set_as_current: false,
+                    adapter: serde_json::Value::Null,
+                    reused_existing: false,
+                })
             }
         }
     }
@@ -1446,12 +1695,34 @@ pub async fn restore_transcript_revision(app: AppHandle, session_id: String, rev
 
 #[tauri::command]
 pub async fn transcribe_session(app: AppHandle, session_id: String, model_id: Option<String>, language: Option<String>) -> Result<TranscribeOutcome, String> {
+    let handle = app.clone();
     blocking(app, move |s| {
         let model_id = match model_id {
             Some(model_id) => model_id,
             None => s.get_app_settings()?.asr_model_id,
         };
-        s.transcribe_session(&session_id, &model_id, language.as_deref().unwrap_or("auto"))
+        let notify = || {
+            let _ = handle.emit(
+                crate::auto_process::EVENT,
+                crate::auto_process::ProcessingEvent { session_id: session_id.clone() },
+            );
+        };
+        let notify_progress = || {
+            let _ = handle.emit(
+                crate::auto_process::JOB_PROGRESS_EVENT,
+                crate::auto_process::ProcessingEvent { session_id: session_id.clone() },
+            );
+        };
+        let result = s.transcribe_session_with_options(
+            &session_id,
+            &model_id,
+            language.as_deref().unwrap_or("auto"),
+            true,
+            &notify,
+            &notify_progress,
+        );
+        notify();
+        result
     })
     .await
 }
@@ -1478,14 +1749,94 @@ pub async fn create_local_summary(
     let handle = app.clone();
     blocking(app, move |s| {
         let template_id = template_id.as_deref().unwrap_or("lecture_summary");
+        let notify = || {
+            let _ = handle.emit(
+                crate::auto_process::EVENT,
+                crate::auto_process::ProcessingEvent { session_id: session_id.clone() },
+            );
+        };
+        let notify_progress = || {
+            let _ = handle.emit(
+                crate::auto_process::JOB_PROGRESS_EVENT,
+                crate::auto_process::ProcessingEvent { session_id: session_id.clone() },
+            );
+        };
+        let tracked_job_id = {
+            let store = lock(&s.store);
+            if let Ok(session) = store.get_session(&session_id) {
+                let key = format!("manual-summary:{session_id}:{template_id}:{}", uuid::Uuid::new_v4());
+                store
+                    .enqueue_job(
+                        &key,
+                        &session_id,
+                        JobKind::Summarize,
+                        session.current_revision_id,
+                        ExecutionTarget::Local,
+                    )
+                    .ok()
+                    .and_then(|job| {
+                        store
+                            .update_job_status(&job.job_id, JobStatus::Running, None, None)
+                            .ok()
+                            .map(|j| j.job_id)
+                    })
+            } else {
+                None
+            }
+        };
+        if tracked_job_id.is_some() {
+            notify();
+        }
         // Live generation progress for the session screen (stage, streamed text, thinking).
         let emit = |data: &serde_json::Value| {
             let _ = handle.emit(
                 "summary-progress",
                 serde_json::json!({ "session_id": session_id, "template_id": template_id, "data": data }),
             );
+            if let Some(ref job_id) = tracked_job_id {
+                if let (Some(part), Some(total)) = (data["part"].as_f64(), data["total"].as_f64()) {
+                    if total > 0.0 {
+                        let frac = (part / total).clamp(0.0, 1.0);
+                        let _ = lock(&s.store).update_job_progress(job_id, frac);
+                        notify_progress();
+                    }
+                }
+            }
         };
-        s.create_summary(&session_id, template_id, use_worker.unwrap_or(true), custom_prompt.as_deref(), &emit)
+        let result = s.create_summary(&session_id, template_id, use_worker.unwrap_or(true), custom_prompt.as_deref(), &emit);
+        if let Some(ref job_id) = tracked_job_id {
+            let store = lock(&s.store);
+            match &result {
+                Ok(o) => {
+                    let status = if o.used_fallback || o.fallback_reason.is_some() {
+                        JobStatus::Failed
+                    } else {
+                        JobStatus::Succeeded
+                    };
+                    let _ = store.update_job_status(
+                        job_id,
+                        status,
+                        Some(&o.summary.summary_id),
+                        o.fallback_reason
+                            .as_deref()
+                            .map(|r| format!("fallback (extractive): {r}"))
+                            .as_deref(),
+                    );
+                }
+                Err(e) => {
+                    let is_cancelled = e.to_lowercase().contains("cancel");
+                    let _ = store.update_job_status(
+                        job_id,
+                        if is_cancelled { JobStatus::Cancelled } else { JobStatus::Failed },
+                        None,
+                        if is_cancelled { None } else { Some(e.as_str()) },
+                    );
+                }
+            }
+            drop(store);
+            notify();
+        }
+        result
     })
     .await
 }
@@ -1577,7 +1928,11 @@ pub async fn list_jobs(app: AppHandle) -> Result<Vec<Job>, String> {
 
 #[tauri::command]
 pub async fn delete_job(app: AppHandle, job_id: String) -> Result<bool, String> {
-    blocking(app, move |s| lock(&s.store).delete_job(&job_id).map_err(err)).await
+    blocking(app, move |s| {
+        s.remove_asr_checkpoint(&job_id);
+        lock(&s.store).delete_job(&job_id).map_err(err)
+    })
+    .await
 }
 
 #[tauri::command]

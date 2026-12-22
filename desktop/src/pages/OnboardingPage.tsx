@@ -215,12 +215,20 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
 
   const selectProfile = (profile: AiProfile) => {
     if (profile === "recording_only") {
-      onUpdateSettings({ aiProfile: profile });
+      onUpdateSettings({
+        aiProfile: profile,
+        liveTranscriptionEnabled: false,
+        autoTranscribeAfterRecording: false,
+        autoTranscribeOnImport: false,
+      });
       return;
     }
     onUpdateSettings({
       aiProfile: profile,
       defaultAsrModel: profile === "local_light" ? "cohere-transcribe-2.0-nano" : "cohere-transcribe-2.0",
+      liveTranscriptionEnabled: true,
+      autoTranscribeAfterRecording: true,
+      autoTranscribeOnImport: true,
     });
   };
 

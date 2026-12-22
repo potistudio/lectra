@@ -300,7 +300,11 @@ impl AppState {
             Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
         };
-        let live_model = self.get_app_settings()?.live_asr_model_id;
+        let settings = self.get_app_settings()?;
+        if !settings.live_transcription_enabled {
+            return Ok(None);
+        }
+        let live_model = settings.live_asr_model_id;
         let (session_id, work) = {
             let rec = lock(&self.recorder);
             let Some(session_id) = rec.active_session_id().filter(|_| {

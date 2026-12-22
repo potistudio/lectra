@@ -925,6 +925,39 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </Button>
               </div>
             )}
+            <div className="stack-xs">
+              <div className="switch-row">
+                <Switch
+                  label={t.settings.liveTranscriptionEnabledLabel}
+                  helperText={t.settings.liveTranscriptionEnabledHint}
+                  checked={settings.liveTranscriptionEnabled}
+                  onCheckedChange={(details) =>
+                    onUpdateSettings({ liveTranscriptionEnabled: details.checked })
+                  }
+                />
+              </div>
+              <div className="switch-row">
+                <Switch
+                  label={t.settings.autoTranscribeAfterRecordingLabel}
+                  helperText={t.settings.autoTranscribeAfterRecordingHint}
+                  checked={settings.autoTranscribeAfterRecording}
+                  onCheckedChange={(details) =>
+                    onUpdateSettings({ autoTranscribeAfterRecording: details.checked })
+                  }
+                />
+              </div>
+              <div className="switch-row">
+                <Switch
+                  label={t.settings.autoTranscribeOnImportLabel}
+                  helperText={t.settings.autoTranscribeOnImportHint}
+                  checked={settings.autoTranscribeOnImport}
+                  onCheckedChange={(details) =>
+                    onUpdateSettings({ autoTranscribeOnImport: details.checked })
+                  }
+                />
+              </div>
+            </div>
+            <Divider color="light" />
             <div className={hasServer ? "grid-3" : "grid-2"}>
               <SerendieSelect
                 id="settings-default-asr-model"

@@ -26,6 +26,7 @@ import {
   TimetableSummary,
   ZoomWindowStatus,
   desktopApi,
+  onJobProgressUpdated,
   onSessionProcessingUpdated,
   onSummaryProgress,
   GenerationProgress,
@@ -103,6 +104,9 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
   liveAsrModel: LIVE_ASR_MODEL_ID,
+  liveTranscriptionEnabled: true,
+  autoTranscribeAfterRecording: true,
+  autoTranscribeOnImport: true,
   defaultLlmModel: "qwen3.5-9b-gguf",
   asrTarget: "local",
   summaryTarget: "local",
@@ -135,15 +139,19 @@ export const App: React.FC = () => {
   const [audioLoading, setAudioLoading] = useState(false);
   const [summaryProgress, setSummaryProgress] = useState<GenerationProgress | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
-  const [generatingSummary, setGeneratingSummary] = useState(false);
+  const [transcribingSessionId, setTranscribingSessionId] = useState<string | null>(null);
+  const transcribingSessionIdRef = useRef<string | null>(null);
+  transcribingSessionIdRef.current = transcribingSessionId;
+  const [generatingSummarySessionId, setGeneratingSummarySessionId] = useState<string | null>(null);
+  const generatingSummarySessionIdRef = useRef<string | null>(null);
+  generatingSummarySessionIdRef.current = generatingSummarySessionId;
   const [exportReturnPage, setExportReturnPage] = useState<"library" | "detail">("library");
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
   const [recordingSessionId, setRecordingSessionId] = useState<string | null>(null);
   const liveActive = recordingState === "recording" || recordingState === "paused";
-  const showLiveTranscript = liveActive && settings.aiProfile !== "recording_only";
+  const showLiveTranscript = liveActive && settings.liveTranscriptionEnabled;
   const liveTranscript = useLiveTranscript(showLiveTranscript);
   const [zoomReconnectPending, setZoomReconnectPending] = useState(false);
   const [elapsedBaseMs, setElapsedBaseMs] = useState(0);
@@ -204,6 +212,8 @@ export const App: React.FC = () => {
   const searchTimerRef = useRef<number | null>(null);
   const searchReqIdRef = useRef(0);
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
+  const retryingJobIdsRef = useRef<Set<string>>(new Set());
+  const jobsReqIdRef = useRef(0);
   const t = getMessages(locale);
   const waitingForZoom =
     zoomReconnectPending && settings.zoomAutoStart && settings.zoomAutoStop && recordingState === "paused";
@@ -478,6 +488,11 @@ export const App: React.FC = () => {
       setSessions(s);
       setDeletedSessions(del);
       setJobs(j);
+      prevActiveJobIdsRef.current = new Set(
+        j
+          .filter((item) => item.status === "queued" || item.status === "running")
+          .map((item) => item.job_id)
+      );
       setRecordingState(r);
       setRecordingSessionId(r === "idle" ? null : activeId);
       setModels(m);
@@ -490,17 +505,30 @@ export const App: React.FC = () => {
   }, [showError]);
 
   const refreshJobsOnly = useCallback(async () => {
+    const reqId = ++jobsReqIdRef.current;
     try {
       const nextJobs = await desktopApi.listJobs();
+      if (jobsReqIdRef.current !== reqId) return;
       setJobs(nextJobs);
       const nextActive = new Set(
         nextJobs
           .filter((j) => j.status === "queued" || j.status === "running")
           .map((j) => j.job_id)
       );
-      const hadFinished = [...prevActiveJobIdsRef.current].some((id) => !nextActive.has(id));
+      const finishedIds = [...prevActiveJobIdsRef.current].filter((id) => !nextActive.has(id));
       prevActiveJobIdsRef.current = nextActive;
-      if (hadFinished) {
+      if (finishedIds.length > 0) {
+        const failedJob = nextJobs.find(
+          (j) =>
+            finishedIds.includes(j.job_id) &&
+            j.status === "failed" &&
+            !retryingJobIdsRef.current.has(j.job_id) &&
+            !(j.kind === "asr" && transcribingSessionIdRef.current === j.session_id) &&
+            !(j.kind === "summarize" && generatingSummarySessionIdRef.current === j.session_id)
+        );
+        if (failedJob?.error) {
+          setErrorMsg(failedJob.error);
+        }
         const nextSessions = await desktopApi.listSessions();
         setSessions(nextSessions);
       }
@@ -685,7 +713,7 @@ export const App: React.FC = () => {
 
   // Live summary generation progress for the open session.
   useEffect(() => {
-    if (!generatingSummary) return;
+    if (!generatingSummarySessionId) return;
     let unlisten: (() => void) | null = null;
     let disposed = false;
     void onSummaryProgress((sessionId, _templateId, progress) => {
@@ -698,11 +726,12 @@ export const App: React.FC = () => {
       disposed = true;
       unlisten?.();
     };
-  }, [generatingSummary]);
+  }, [generatingSummarySessionId]);
 
   // Subscribe to backend session/job processing updates and refresh active session without interrupting playback.
   useEffect(() => {
     let unlisten: (() => void) | null = null;
+    let unlistenProgress: (() => void) | null = null;
     let disposed = false;
     void onSessionProcessingUpdated((sessionId) => {
       void refreshJobsOnly();
@@ -717,9 +746,16 @@ export const App: React.FC = () => {
       if (disposed) fn();
       else unlisten = fn;
     });
+    void onJobProgressUpdated(() => {
+      void refreshJobsOnly();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenProgress = fn;
+    });
     return () => {
       disposed = true;
       unlisten?.();
+      unlistenProgress?.();
     };
   }, [loadSessionDetail, page, refreshJobsOnly, showingSession]);
 
@@ -1435,6 +1471,14 @@ export const App: React.FC = () => {
               deletedSessions={deletedSessions}
               recordingState={recordingState}
               recordingSessionId={recordingSessionId}
+              transcribingSessionIds={
+                new Set([
+                  ...(transcribingSessionId ? [transcribingSessionId] : []),
+                  ...jobs
+                    .filter((j) => j.kind === "asr" && (j.status === "queued" || j.status === "running"))
+                    .map((j) => j.session_id),
+                ])
+              }
               onOpenSession={(id) => handleOpenSession(id)}
               onExportSession={(id) => handleOpenExport(id, "library")}
               onUpdateSessionMetadata={(id, patch) => void handleUpdateSessionMetadata(id, patch)}
@@ -1522,9 +1566,41 @@ export const App: React.FC = () => {
               sessionAudio={sessionAudio}
               audioLoading={audioLoading}
               loading={detailLoading}
-              transcribing={transcribing}
-              generatingSummary={generatingSummary}
-              summaryProgress={summaryProgress}
+              transcribing={
+                selectedSession !== null &&
+                (transcribingSessionId === selectedSession.session_id ||
+                  jobs.some(
+                    (j) =>
+                      j.session_id === selectedSession.session_id &&
+                      j.kind === "asr" &&
+                      (j.status === "queued" || j.status === "running")
+                  ))
+              }
+              transcribeProgress={
+                selectedSession !== null
+                  ? (jobs.find(
+                      (j) =>
+                        j.session_id === selectedSession.session_id &&
+                        j.kind === "asr" &&
+                        (j.status === "queued" || j.status === "running")
+                    )?.progress ?? null)
+                  : null
+              }
+              generatingSummary={
+                selectedSession !== null &&
+                (generatingSummarySessionId === selectedSession.session_id ||
+                  jobs.some(
+                    (j) =>
+                      j.session_id === selectedSession.session_id &&
+                      j.kind === "summarize" &&
+                      (j.status === "queued" || j.status === "running")
+                  ))
+              }
+              summaryProgress={
+                selectedSession !== null && generatingSummarySessionId === selectedSession.session_id
+                  ? summaryProgress
+                  : null
+              }
               summaryDisabled={settings.summaryEngine === "none"}
               summaryIsCloud={settings.summaryEngine === "cloud"}
               summaryProvider={settings.summaryEngine === "cloud" ? settings.cloudProvider : "llamacpp"}
@@ -1549,16 +1625,24 @@ export const App: React.FC = () => {
               }}
               onTranscribe={async () => {
                 if (!selectedSession) return;
-                setTranscribing(true);
+                const targetSessionId = selectedSession.session_id;
+                setTranscribingSessionId(targetSessionId);
                 setErrorMsg(null);
                 try {
                   const res = await desktopApi.transcribeSession(
-                    selectedSession.session_id,
+                    targetSessionId,
                     settings.defaultAsrModel
                   );
                   await refreshCore();
-                  await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
-                  if (res.job.status === "succeeded") {
+                  if (selectedSessionIdRef.current === targetSessionId) {
+                    await loadSessionDetail(targetSessionId, {
+                      preservePlayback: true,
+                      revisionId: res.revision?.revision_id,
+                    });
+                  }
+                  if (res.job.status === "cancelled") {
+                    showToast(t.detail.transcribeCancelled, "info");
+                  } else if (res.job.status === "succeeded") {
                     setNoticeMsg(res.message);
                   } else {
                     setErrorMsg(res.message);
@@ -1566,8 +1650,12 @@ export const App: React.FC = () => {
                 } catch (err) {
                   showError(err);
                 } finally {
-                  setTranscribing(false);
+                  setTranscribingSessionId((cur) => (cur === targetSessionId ? null : cur));
                 }
+              }}
+              onCancelTranscribe={() => {
+                if (!selectedSession) return;
+                void desktopApi.cancelSessionTranscription(selectedSession.session_id);
               }}
               onSaveDerivedEdit={async (parentRevId, segId, text) => {
                 if (!selectedSession) return;
@@ -1618,16 +1706,19 @@ export const App: React.FC = () => {
               }}
               onGenerateSummary={async (templateId, customPrompt) => {
                 if (!selectedSession) return;
-                setGeneratingSummary(true);
+                const targetSessionId = selectedSession.session_id;
+                setGeneratingSummarySessionId(targetSessionId);
                 setSummaryProgress(null);
                 setErrorMsg(null);
                 try {
                   const out = await desktopApi.generateLocalSummary(
-                    selectedSession.session_id,
+                    targetSessionId,
                     templateId,
                     customPrompt
                   );
-                  await loadSessionDetail(selectedSession.session_id, { preservePlayback: true });
+                  if (selectedSessionIdRef.current === targetSessionId) {
+                    await loadSessionDetail(targetSessionId, { preservePlayback: true });
+                  }
                   if (out.fallbackReason) {
                     setNoticeMsg(t.detail.summaryFallback.replace("{reason}", out.fallbackReason));
                   }
@@ -1638,7 +1729,7 @@ export const App: React.FC = () => {
                     showError(err);
                   }
                 } finally {
-                  setGeneratingSummary(false);
+                  setGeneratingSummarySessionId((cur) => (cur === targetSessionId ? null : cur));
                 }
               }}
             />
@@ -1677,13 +1768,43 @@ export const App: React.FC = () => {
               locale={locale}
               jobs={jobs}
               sessions={sessions}
-              onRefreshJobs={() => void refreshJobsOnly()}
+              onRefreshJobs={refreshJobsOnly}
               onRetryJob={async (jobId) => {
+                retryingJobIdsRef.current.add(jobId);
                 try {
-                  await desktopApi.retryJob(jobId);
+                  const retried = await desktopApi.retryJob(jobId);
                   await refreshJobsOnly();
                   void desktopApi.listSessions().then(setSessions).catch(() => {});
-                  showToast(t.jobs.retryStarted);
+                  if (retried.status === "cancelled") {
+                    showToast(
+                      retried.kind === "asr"
+                        ? t.detail.transcribeCancelled
+                        : t.detail.summaryCancelled,
+                      "info"
+                    );
+                  } else if (retried.status === "failed") {
+                    setErrorMsg(
+                      retried.error ??
+                        (locale === "ja"
+                          ? "ジョブの再実行に失敗しました。"
+                          : "Job retry failed.")
+                    );
+                  } else {
+                    showToast(t.jobs.retryStarted);
+                  }
+                } catch (err) {
+                  showError(err);
+                } finally {
+                  retryingJobIdsRef.current.delete(jobId);
+                }
+              }}
+              onCancelJob={async (job) => {
+                try {
+                  if (job.kind === "asr") {
+                    await desktopApi.cancelSessionTranscription(job.session_id);
+                  } else if (job.kind === "summarize") {
+                    await desktopApi.cancelSessionSummary(job.session_id);
+                  }
                 } catch (err) {
                   showError(err);
                 }

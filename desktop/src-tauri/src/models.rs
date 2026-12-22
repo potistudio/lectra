@@ -212,6 +212,13 @@ pub enum ExecutionTarget {
     ServerOnly,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobErrorEntry {
+    pub attempt: i32,
+    pub error: String,
+    pub occurred_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Job {
     pub job_id: String,
@@ -225,6 +232,8 @@ pub struct Job {
     pub progress: Option<f64>,
     pub result_ref: Option<String>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub error_history: Vec<JobErrorEntry>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -320,6 +329,12 @@ pub struct AppSettings {
     pub asr_model_id: String,
     /// ASR model for the live preview while recording; the saved transcript still uses `asr_model_id`.
     pub live_asr_model_id: String,
+    /// Enable real-time live transcription while recording.
+    pub live_transcription_enabled: bool,
+    /// Automatically transcribe after a recording finishes.
+    pub auto_transcribe_after_recording: bool,
+    /// Automatically transcribe when an audio file is imported.
+    pub auto_transcribe_on_import: bool,
     pub server_url: Option<String>,
     /// First-run onboarding (SPEC-01 §3.1) finished or explicitly skipped.
     pub onboarding_completed: bool,
@@ -381,6 +396,9 @@ impl Default for AppSettings {
             cloud_asr_fallback_enabled: false, // SPEC-01 §4.1 クラウドASRへの自動切替は既定OFF
             asr_model_id: "cohere-transcribe-2.0".into(),
             live_asr_model_id: "cohere-transcribe-2.0-nano".into(),
+            live_transcription_enabled: true,
+            auto_transcribe_after_recording: true,
+            auto_transcribe_on_import: true,
             server_url: None, // SPEC-01 §10 接続なしが既定
             onboarding_completed: false,
             models_dir_override: None,

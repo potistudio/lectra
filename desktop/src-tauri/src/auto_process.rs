@@ -18,6 +18,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Event emitted when processing of a session starts, changes step, or finishes.
 pub const EVENT: &str = "session-processing-updated";
+/// Lightweight event emitted when a running job updates its progress percentage.
+pub const JOB_PROGRESS_EVENT: &str = "job-progress-updated";
 /// Standard summary template (same id the session screen uses by default).
 pub const SUMMARY_TEMPLATE_ID: &str = "講義要約";
 
@@ -76,9 +78,12 @@ pub fn spawn(app: AppHandle, session_id: String) {
         let notify = || {
             let _ = app.emit(EVENT, ProcessingEvent { session_id: session_id.clone() });
         };
+        let notify_progress = || {
+            let _ = app.emit(JOB_PROGRESS_EVENT, ProcessingEvent { session_id: session_id.clone() });
+        };
         let report = run(&state, &session_id, &notify, |s, sid| {
             let model_id = s.get_app_settings()?.asr_model_id;
-            s.transcribe_session_with_start(sid, &model_id, "auto", &notify)
+            s.transcribe_session_with_hooks(sid, &model_id, "auto", &notify, &notify_progress)
         });
         if let Some(reason) = report.skipped {
             eprintln!("[lectra] automatic processing skipped: {}", crate::policy::redact_log_message(&reason));
@@ -87,6 +92,22 @@ pub fn spawn(app: AppHandle, session_id: String) {
     if let Err(e) = spawned {
         eprintln!("[lectra] automatic processing could not start: {e}");
     }
+}
+
+/// Record an abnormal pre-flight failure (e.g. session not finalized, zero audio chunks)
+/// as a persistent failed ASR job so the user sees why automatic transcription did not start.
+fn record_auto_asr_failure(state: &AppState, session_id: &str, reason: &str) -> Option<Job> {
+    let store = lock(&state.store);
+    let key = format!("auto-asr-error:{session_id}");
+    let job = store
+        .enqueue_job(&key, session_id, JobKind::Asr, None, ExecutionTarget::Local)
+        .ok()?;
+    let running = store
+        .update_job_status(&job.job_id, JobStatus::Running, None, None)
+        .ok()?;
+    store
+        .update_job_status(&running.job_id, JobStatus::Failed, None, Some(reason))
+        .ok()
 }
 
 /// Transcribe (through `transcribe`), then summarize. `notify` is called at every state change.
@@ -99,10 +120,17 @@ where
         report.skipped = Some("automatic processing is already running for this session".into());
         return report;
     };
-    let source = match lock(&state.store).get_session(session_id) {
+    let session_result = lock(&state.store).get_session(session_id);
+    let source = match session_result {
         Ok(s) if s.recording_state == RecordingState::Finalized => s.source,
         Ok(s) => {
-            report.skipped = Some(format!("session is not saved yet ({:?})", s.recording_state));
+            let reason = format!(
+                "録音が正常に確定されていないため自動文字起こしを開始できませんでした ({:?}) / session is not saved yet ({:?})",
+                s.recording_state, s.recording_state
+            );
+            report.asr = record_auto_asr_failure(state, session_id, &reason);
+            report.skipped = Some(reason);
+            notify();
             return report;
         }
         Err(e) => {
@@ -110,28 +138,43 @@ where
             return report;
         }
     };
-    if source != SessionSource::File {
-        match state.get_app_settings() {
-            Ok(s) if s.ai_profile == "recording_only" => return report,
-            Ok(_) => {}
-            Err(e) => {
-                report.skipped = Some(e);
+    match state.get_app_settings() {
+        Ok(s) => {
+            let enabled = if source == SessionSource::File {
+                s.auto_transcribe_on_import
+            } else {
+                s.auto_transcribe_after_recording
+            };
+            if !enabled {
                 return report;
             }
+        }
+        Err(e) => {
+            report.asr = record_auto_asr_failure(state, session_id, &e);
+            report.skipped = Some(e);
+            notify();
+            return report;
         }
     }
 
     notify();
     let outcome = transcribe(state, session_id);
-    notify();
     let asr = match outcome {
         Ok(outcome) => outcome.job,
-        // Not a job failure (e.g. a manual transcription is already running): leave it to that run.
         Err(e) => {
+            // If a manual transcription is already running, leave it to that run without creating an error job.
+            if e.contains("already running") {
+                report.skipped = Some(e);
+                notify();
+                return report;
+            }
+            report.asr = record_auto_asr_failure(state, session_id, &e);
             report.skipped = Some(e);
+            notify();
             return report;
         }
     };
+    notify();
     let revision_id = asr.result_ref.clone().filter(|_| asr.status == JobStatus::Succeeded);
     report.asr = Some(asr);
     let Some(revision_id) = revision_id else {
@@ -213,7 +256,15 @@ pub(crate) fn summarize(
                     .as_deref(),
             )
         }
-        Err(e) => store.update_job_status(&job.job_id, JobStatus::Failed, None, Some(&e)),
+        Err(e) => {
+            let is_cancelled = e.to_lowercase().contains("cancel");
+            store.update_job_status(
+                &job.job_id,
+                if is_cancelled { JobStatus::Cancelled } else { JobStatus::Failed },
+                None,
+                if is_cancelled { None } else { Some(&e) },
+            )
+        }
     };
     drop(store);
     notify();

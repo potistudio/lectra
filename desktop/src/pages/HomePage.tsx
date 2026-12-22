@@ -747,6 +747,12 @@ export const HomePage: React.FC<HomePageProps> = ({
                         >
                           {isRecording ? t.status.recording : t.status.paused}
                         </StatusBadge>
+                      ) : activeJobs.some(
+                          (j) => j.session_id === session.session_id && j.kind === "asr"
+                        ) ? (
+                        <StatusBadge tone="notice" size="small" pulse>
+                          {t.library.transcribingBadge}
+                        </StatusBadge>
                       ) : (
                         session.current_revision_id && (
                           <StatusBadge tone="positive" size="small">
@@ -795,6 +801,9 @@ export const HomePage: React.FC<HomePageProps> = ({
             <div className="stack-xs">
               {jobs.slice(0, 5).map((job) => {
                 const targetSession = sessions.find((s) => s.session_id === job.session_id);
+                const status = job.status === "succeeded" && job.error ? "failed" : job.status;
+                const isActive = status === "queued" || status === "running";
+                const pct = Math.min(100, Math.max(0, Math.round((job.progress ?? 0) * 100)));
                 return (
                   <button
                     key={job.job_id}
@@ -807,19 +816,38 @@ export const HomePage: React.FC<HomePageProps> = ({
                   >
                     <div className="row-between">
                       <span className="section-label">{t.jobs.kinds[job.kind] ?? job.kind}</span>
-                      <StatusBadge
-                        tone={
-                          job.status === "succeeded"
-                            ? "positive"
-                            : job.status === "failed"
-                              ? "negative"
-                              : "notice"
-                        }
-                        size="small"
-                      >
-                        {t.jobs.statuses[job.status] ?? job.status}
-                      </StatusBadge>
+                      <div className="row">
+                        {isActive && <span className="muted mono tabular-nums">{pct}%</span>}
+                        <StatusBadge
+                          tone={
+                            status === "succeeded"
+                              ? "positive"
+                              : status === "failed"
+                                ? "negative"
+                                : "notice"
+                          }
+                          size="small"
+                        >
+                          {t.jobs.statuses[status] ?? status}
+                        </StatusBadge>
+                      </div>
                     </div>
+                    {isActive &&
+                      (pct > 0 ? (
+                        <ProgressIndicator
+                          type="linear"
+                          size="small"
+                          value={pct}
+                          max={100}
+                          className="sd-progress-full"
+                        />
+                      ) : (
+                        <ProgressIndicatorIndeterminate
+                          type="linear"
+                          size="small"
+                          className="sd-progress-full"
+                        />
+                      ))}
                     <div className="muted">{targetSession?.title ?? ""}</div>
                   </button>
                 );

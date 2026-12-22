@@ -139,6 +139,7 @@ pub fn run() {
                 Err(e) => fatal_startup_error(&e),
             };
             let _ = sync_outbox::recover_in_flight(&store);
+            let _ = store.recover_interrupted_jobs();
             let worker = worker_config(&resolve_worker_dir(app), &data_dir);
             if let Err(e) = settings::migrate_to_builtin_llm(&store) {
                 eprintln!("[lectra] settings migration skipped: {e}");
@@ -240,6 +241,7 @@ pub fn run() {
             commands::empty_trash,
             commands::cancel_chat_stream,
             commands::cancel_session_summary,
+            commands::cancel_session_transcription,
             commands::retry_job,
             commands::test_cloud_llm_connection,
             commands::preview_export,

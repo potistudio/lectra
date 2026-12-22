@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Job, SessionMetadata } from "@lectra/schema";
-import { Banner, Button, IconButton, ProgressIndicator } from "@serendie/ui";
+import { Banner, Button, IconButton, ProgressIndicator, ProgressIndicatorIndeterminate } from "@serendie/ui";
 import { Locale, getMessages } from "../i18n";
 import { EmptyState, StatusBadge, SymIcon } from "../components/SerendieControls";
 
@@ -12,6 +12,7 @@ interface JobsPageProps {
   sessions: SessionMetadata[];
   onRefreshJobs: () => void;
   onRetryJob: (jobId: string) => Promise<void> | void;
+  onCancelJob: (job: Job) => Promise<void> | void;
   onDeleteJob: (jobId: string) => void;
   onClearFinishedJobs: () => void;
   onOpenSession: (sessionId: string) => void;
@@ -23,13 +24,15 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   sessions,
   onRefreshJobs,
   onRetryJob,
+  onCancelJob,
   onDeleteJob,
   onClearFinishedJobs,
   onOpenSession,
 }) => {
   const t = getMessages(locale);
   const [filter, setFilter] = useState<JobFilter>("all");
-  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [retryingIds, setRetryingIds] = useState<Set<string>>(() => new Set());
+  const [cancellingIds, setCancellingIds] = useState<Set<string>>(() => new Set());
 
   // Treat any job carrying an error (including legacy fallback-errored rows) as failed.
   const effectiveStatus = (job: Job): Job["status"] =>
@@ -51,6 +54,11 @@ export const JobsPage: React.FC<JobsPageProps> = ({
     }),
     [jobs]
   );
+
+  // Refresh immediately when opening the Jobs page so any in-flight jobs started elsewhere appear right away.
+  useEffect(() => {
+    onRefreshJobs();
+  }, [onRefreshJobs]);
 
   // Poll jobs list only (not all 6 core IPCs) while any job is queued or running.
   useEffect(() => {
@@ -86,11 +94,28 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   ];
 
   const handleRetry = async (jobId: string) => {
-    setRetryingId(jobId);
+    setRetryingIds((prev) => new Set(prev).add(jobId));
     try {
       await onRetryJob(jobId);
     } finally {
-      setRetryingId(null);
+      setRetryingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(jobId);
+        return next;
+      });
+    }
+  };
+
+  const handleCancel = async (job: Job) => {
+    setCancellingIds((prev) => new Set(prev).add(job.job_id));
+    try {
+      await onCancelJob(job);
+    } finally {
+      setCancellingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(job.job_id);
+        return next;
+      });
     }
   };
 
@@ -157,6 +182,10 @@ export const JobsPage: React.FC<JobsPageProps> = ({
             const targetSession = sessions.find((s) => s.session_id === job.session_id);
             const canRetry =
               job.status === "failed" && (job.kind === "asr" || job.kind === "summarize");
+            const canCancel =
+              isActive && (job.kind === "asr" || job.kind === "summarize");
+            const isRetrying = retryingIds.has(job.job_id);
+            const isCancelling = cancellingIds.has(job.job_id);
             return (
               <article key={job.job_id} className="card-subtle stack-xs">
                 <div className="row-between">
@@ -168,15 +197,26 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                     {isActive && <span className="muted mono tabular-nums">{pct}%</span>}
                   </div>
                   <div className="row">
+                    {canCancel && (
+                      <Button
+                        styleType="outlined"
+                        size="small"
+                        leftIcon={<SymIcon name="stop" size="xs" />}
+                        disabled={isCancelling}
+                        onClick={() => void handleCancel(job)}
+                      >
+                        {isCancelling ? t.jobs.cancelling : t.jobs.cancel}
+                      </Button>
+                    )}
                     {canRetry && (
                       <Button
                         styleType="outlined"
                         size="small"
                         leftIcon={<SymIcon name="refresh" size="xs" />}
-                        disabled={retryingId === job.job_id}
+                        disabled={isRetrying}
                         onClick={() => void handleRetry(job.job_id)}
                       >
-                        {retryingId === job.job_id ? t.jobs.retrying : t.jobs.retry}
+                        {isRetrying ? t.jobs.retrying : t.jobs.retry}
                       </Button>
                     )}
                     {targetSession && (
@@ -203,13 +243,21 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                 </div>
 
                 {isActive && (
-                  <ProgressIndicator
-                    type="linear"
-                    size="small"
-                    value={pct}
-                    max={100}
-                    className="sd-progress-full"
-                  />
+                  pct > 0 ? (
+                    <ProgressIndicator
+                      type="linear"
+                      size="small"
+                      value={pct}
+                      max={100}
+                      className="sd-progress-full"
+                    />
+                  ) : (
+                    <ProgressIndicatorIndeterminate
+                      type="linear"
+                      size="small"
+                      className="sd-progress-full"
+                    />
+                  )
                 )}
 
                 {targetSession && <div className="muted">{targetSession.title}</div>}
@@ -220,6 +268,35 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                     description={job.error}
                   />
                 )}
+                {(() => {
+                  const history = job.error_history ?? [];
+                  const showHistory =
+                    history.length > 1 ||
+                    (history.length === 1 && (!job.error || history[0].error !== job.error));
+                  if (!showHistory) return null;
+                  return (
+                    <details className="stack-xs">
+                      <summary className="muted">
+                        {t.jobs.errorHistoryTitle.replace("{count}", String(history.length))}
+                      </summary>
+                      <div className="stack-xs">
+                        {history.map((entry, idx) => (
+                          <div key={`${entry.occurred_at}-${idx}`} className="card-subtle stack-xs">
+                            <div className="row-between">
+                              <span className="muted mono tabular-nums">
+                                {t.jobs.attemptLabel.replace("{n}", String(entry.attempt))}
+                              </span>
+                              <span className="muted mono tabular-nums">
+                                {new Date(entry.occurred_at).toLocaleString(locale)}
+                              </span>
+                            </div>
+                            <div className="muted">{entry.error}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  );
+                })()}
               </article>
             );
           })}

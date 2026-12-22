@@ -382,6 +382,7 @@ interface SessionDetailPageProps {
   /** Audio is still being prepared (transcript and summaries are already shown). */
   audioLoading: boolean;
   transcribing: boolean;
+  transcribeProgress?: number | null;
   generatingSummary: boolean;
   summaryProgress: GenerationProgress | null;
   summaryDisabled?: boolean;
@@ -395,6 +396,7 @@ interface SessionDetailPageProps {
   onRenameSession: (title: string) => void;
   onUpdateCourse: (courseId: string | null) => void;
   onTranscribe: () => void;
+  onCancelTranscribe: () => void;
   onSaveDerivedEdit: (parentRevId: string, segmentId: string, text: string) => void;
   onRestoreRevision: (revisionId: string) => void;
   onGenerateSummary: (templateId: string, customPrompt?: string) => void;
@@ -426,6 +428,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   loading,
   audioLoading,
   transcribing,
+  transcribeProgress = null,
   generatingSummary,
   summaryProgress,
   summaryDisabled = false,
@@ -439,6 +442,7 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
   onRenameSession,
   onUpdateCourse,
   onTranscribe,
+  onCancelTranscribe,
   onSaveDerivedEdit,
   onRestoreRevision,
   onGenerateSummary,
@@ -913,8 +917,22 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
               leftIcon={<SymIcon name="captions" size="xs" />}
               onClick={onTranscribe}
             >
-              {transcribing ? t.detail.transcribing : t.detail.transcribe}
+              {transcribing
+                ? transcribeProgress && transcribeProgress > 0
+                  ? `${t.detail.transcribing} ${Math.min(100, Math.round(transcribeProgress * 100))}%`
+                  : t.detail.transcribing
+                : t.detail.transcribe}
             </Button>
+            {transcribing && (
+              <Button
+                styleType="outlined"
+                size="small"
+                leftIcon={<SymIcon name="stop" size="xs" />}
+                onClick={onCancelTranscribe}
+              >
+                {t.detail.cancel}
+              </Button>
+            )}
             {!loading && activeRevision && (
               <StatusBadge tone="primary" size="small">
                 {activeRevision.origin === "manual"
@@ -1084,7 +1102,11 @@ export const SessionDetailPage: React.FC<SessionDetailPageProps> = ({
                   leftIcon={<SymIcon name="captions" size="xs" />}
                   onClick={onTranscribe}
                 >
-                  {transcribing ? t.detail.transcribing : t.detail.transcribe}
+                  {transcribing
+                    ? transcribeProgress && transcribeProgress > 0
+                      ? `${t.detail.transcribing} ${Math.min(100, Math.round(transcribeProgress * 100))}%`
+                      : t.detail.transcribing
+                    : t.detail.transcribe}
                 </Button>
               }
             />

@@ -257,14 +257,34 @@ pub fn load_app_settings(store: &LocalStore) -> StorageResult<AppSettings> {
         return Ok(AppSettings::default());
     };
     let mut merged = serde_json::to_value(AppSettings::default())?;
+    let mut legacy_recording_only = false;
+    let mut has_live_flag = false;
+    let mut has_auto_rec_flag = false;
+    let mut has_auto_import_flag = false;
     if let (Some(base), Some(over)) = (merged.as_object_mut(), raw.as_object()) {
+        legacy_recording_only = over.get("ai_profile").and_then(|v| v.as_str()) == Some("recording_only");
+        has_live_flag = over.contains_key("live_transcription_enabled");
+        has_auto_rec_flag = over.contains_key("auto_transcribe_after_recording");
+        has_auto_import_flag = over.contains_key("auto_transcribe_on_import");
         for (k, v) in over {
             if base.contains_key(k) {
                 base.insert(k.clone(), v.clone());
             }
         }
     }
-    Ok(serde_json::from_value(merged).unwrap_or_default())
+    let mut settings: AppSettings = serde_json::from_value(merged).unwrap_or_default();
+    if legacy_recording_only {
+        if !has_live_flag {
+            settings.live_transcription_enabled = false;
+        }
+        if !has_auto_rec_flag {
+            settings.auto_transcribe_after_recording = false;
+        }
+        if !has_auto_import_flag {
+            settings.auto_transcribe_on_import = false;
+        }
+    }
+    Ok(settings)
 }
 
 /// Built-in GGUF that replaces an Ollama tag saved by an older version.

@@ -22,6 +22,7 @@ interface LibraryPageProps {
   deletedSessions: DeletedSessionItem[];
   recordingState: RecordingState;
   recordingSessionId: string | null;
+  transcribingSessionIds: Set<string>;
   onOpenSession: (sessionId: string) => void;
   onExportSession: (sessionId: string) => void;
   onUpdateSessionMetadata: (
@@ -43,6 +44,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   deletedSessions,
   recordingState,
   recordingSessionId,
+  transcribingSessionIds,
   onOpenSession,
   onExportSession,
   onUpdateSessionMetadata,
@@ -605,6 +607,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       pulse={recordingState === "recording"}
                     >
                       {recordingState === "recording" ? t.status.recording : t.status.paused}
+                    </StatusBadge>
+                  ) : transcribingSessionIds.has(session.session_id) ? (
+                    <StatusBadge tone="notice" size="small" pulse>
+                      {t.library.transcribingBadge}
                     </StatusBadge>
                   ) : (
                     <StatusBadge

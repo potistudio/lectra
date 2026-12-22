@@ -2,10 +2,10 @@ use crate::chat::{
     ChatCitation, ChatNote, ChatSessionDetail, ChatSessionSummary, StoredChatMessage,
 };
 use crate::models::{
-    AudioChunk, Course, DeleteMode, DeletionReport, ExecutionTarget, Job, JobKind, JobStatus,
-    RecordingManifest, RecordingState, RevisionInfo, SearchHit, Segment, SessionMetadata,
-    SessionMetadataPatch, SessionPolicy, SessionSource, Summary, TranscriptMode, TranscriptOrigin,
-    TranscriptRevision, SCHEMA_VERSION,
+    AudioChunk, Course, DeleteMode, DeletionReport, ExecutionTarget, Job, JobErrorEntry, JobKind,
+    JobStatus, RecordingManifest, RecordingState, RevisionInfo, SearchHit, Segment,
+    SessionMetadata, SessionMetadataPatch, SessionPolicy, SessionSource, Summary, TranscriptMode,
+    TranscriptOrigin, TranscriptRevision, SCHEMA_VERSION,
 };
 use std::io::{Read, Write};
 use chrono::Utc;
@@ -284,6 +284,7 @@ impl LocalStore {
             "#,
         )?;
         Self::ensure_column(conn, "chat_messages", "stats_json", "TEXT")?;
+        Self::ensure_column(conn, "jobs", "error_history_json", "TEXT NOT NULL DEFAULT '[]'")?;
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (3, ?1)",
             params![Utc::now().to_rfc3339()],
@@ -1055,7 +1056,7 @@ impl LocalStore {
         let existing: Option<Job> = self
             .conn
             .query_row(
-                "SELECT job_id, idempotency_key, session_id, kind, input_revision_id, status, execution_target, attempts, progress, result_ref, error, created_at, updated_at
+                "SELECT job_id, idempotency_key, session_id, kind, input_revision_id, status, execution_target, attempts, progress, result_ref, error, created_at, updated_at, error_history_json
                  FROM jobs WHERE idempotency_key = ?1",
                 params![idempotency_key],
                 Self::row_to_job,
@@ -1078,13 +1079,14 @@ impl LocalStore {
             progress: Some(0.0),
             result_ref: None,
             error: None,
+            error_history: Vec::new(),
             created_at: now.clone(),
             updated_at: now,
         };
         self.conn.execute(
             "INSERT INTO jobs
-             (job_id, idempotency_key, session_id, kind, input_revision_id, status, execution_target, attempts, progress, result_ref, error, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             (job_id, idempotency_key, session_id, kind, input_revision_id, status, execution_target, attempts, progress, result_ref, error, created_at, updated_at, error_history_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, '[]')",
             params![
                 job.job_id,
                 job.idempotency_key,
@@ -1106,7 +1108,7 @@ impl LocalStore {
 
     pub fn list_jobs(&self) -> StorageResult<Vec<Job>> {
         let mut stmt = self.conn.prepare(
-            "SELECT job_id, idempotency_key, session_id, kind, input_revision_id, status, execution_target, attempts, progress, result_ref, error, created_at, updated_at
+            "SELECT job_id, idempotency_key, session_id, kind, input_revision_id, status, execution_target, attempts, progress, result_ref, error, created_at, updated_at, error_history_json
              FROM jobs ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], Self::row_to_job)?;
@@ -1117,6 +1119,9 @@ impl LocalStore {
         let kind_raw: String = row.get(3)?;
         let status_raw: String = row.get(5)?;
         let target_raw: String = row.get(6)?;
+        let history_raw: String = row.get(13).unwrap_or_else(|_| "[]".into());
+        let error_history: Vec<JobErrorEntry> =
+            serde_json::from_str(&history_raw).unwrap_or_default();
         Ok(Job {
             job_id: row.get(0)?,
             idempotency_key: row.get(1)?,
@@ -1131,6 +1136,7 @@ impl LocalStore {
             progress: row.get(8)?,
             result_ref: row.get(9)?,
             error: row.get(10)?,
+            error_history,
             created_at: row.get(11)?,
             updated_at: row.get(12)?,
         })
@@ -1415,7 +1421,7 @@ impl LocalStore {
     pub fn get_job(&self, job_id: &str) -> StorageResult<Job> {
         self.conn
             .query_row(
-                "SELECT job_id, idempotency_key, session_id, kind, input_revision_id, status, execution_target, attempts, progress, result_ref, error, created_at, updated_at
+                "SELECT job_id, idempotency_key, session_id, kind, input_revision_id, status, execution_target, attempts, progress, result_ref, error, created_at, updated_at, error_history_json
                  FROM jobs WHERE job_id = ?1",
                 params![job_id],
                 Self::row_to_job,
@@ -1424,7 +1430,30 @@ impl LocalStore {
             .ok_or_else(|| StorageError::NotFound(format!("job {}", job_id)))
     }
 
+    fn append_error_history_json(
+        existing_json: &str,
+        attempt: i32,
+        error: &str,
+        occurred_at: &str,
+    ) -> StorageResult<String> {
+        const MAX_ERROR_HISTORY: usize = 20;
+        let mut history: Vec<JobErrorEntry> =
+            serde_json::from_str(existing_json).unwrap_or_default();
+        history.push(JobErrorEntry {
+            attempt,
+            error: error.to_string(),
+            occurred_at: occurred_at.to_string(),
+        });
+        if history.len() > MAX_ERROR_HISTORY {
+            let drain = history.len() - MAX_ERROR_HISTORY;
+            history.drain(0..drain);
+        }
+        Ok(serde_json::to_string(&history)?)
+    }
+
     /// Update persistent job state. `Running` increments the attempt counter.
+    /// Any error recorded is also appended to `error_history_json` so retries never erase
+    /// the diagnostic reason of earlier attempts.
     pub fn update_job_status(
         &self,
         job_id: &str,
@@ -1438,18 +1467,40 @@ impl LocalStore {
             JobStatus::Succeeded => Some(1.0),
             _ => None,
         };
+        let now = Utc::now().to_rfc3339();
         let safe_error = error.map(crate::policy::redact_log_message);
+        let next_history_json = if let Some(ref err_msg) = safe_error {
+            let (cur_attempts, cur_history): (i32, String) = self
+                .conn
+                .query_row(
+                    "SELECT attempts, error_history_json FROM jobs WHERE job_id = ?1",
+                    params![job_id],
+                    |r| Ok((r.get(0)?, r.get::<_, String>(1).unwrap_or_else(|_| "[]".into()))),
+                )
+                .optional()?
+                .unwrap_or((0, "[]".into()));
+            Some(Self::append_error_history_json(
+                &cur_history,
+                cur_attempts + attempts_inc,
+                err_msg,
+                &now,
+            )?)
+        } else {
+            None
+        };
         self.conn.execute(
             "UPDATE jobs SET status = ?1, attempts = attempts + ?2, progress = COALESCE(?3, progress),
-                    result_ref = COALESCE(?4, result_ref), error = ?5, updated_at = ?6
-             WHERE job_id = ?7",
+                    result_ref = COALESCE(?4, result_ref), error = ?5,
+                    error_history_json = COALESCE(?6, error_history_json), updated_at = ?7
+             WHERE job_id = ?8",
             params![
                 Self::enum_wire(&status)?,
                 attempts_inc,
                 progress,
                 result_ref,
                 safe_error,
-                Utc::now().to_rfc3339(),
+                next_history_json,
+                now,
                 job_id
             ],
         )?;
@@ -1462,6 +1513,43 @@ impl LocalStore {
             params![progress, Utc::now().to_rfc3339(), job_id],
         )?;
         Ok(())
+    }
+
+    /// Mark jobs left in `queued` or `running` from a previous process as `failed` on startup
+    /// so they never appear stuck forever and can be retried by the user.
+    pub fn recover_interrupted_jobs(&self) -> StorageResult<usize> {
+        let now = Utc::now().to_rfc3339();
+        let default_msg = "前回のアプリ終了により中断されました / Interrupted by app shutdown";
+        let rows: Vec<(String, i32, Option<String>, String)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT job_id, attempts, error, error_history_json
+                 FROM jobs WHERE status IN ('queued', 'running')",
+            )?;
+            let mapped = stmt.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get::<_, String>(3).unwrap_or_else(|_| "[]".into()),
+                ))
+            })?;
+            mapped.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut updated = 0usize;
+        for (job_id, attempts, existing_err, history_json) in rows {
+            let msg = existing_err.unwrap_or_else(|| default_msg.to_string());
+            let next_history = Self::append_error_history_json(&history_json, attempts, &msg, &now)?;
+            updated += self.conn.execute(
+                "UPDATE jobs
+                 SET status = 'failed',
+                     error = ?1,
+                     error_history_json = ?2,
+                     updated_at = ?3
+                 WHERE job_id = ?4",
+                params![msg, next_history, now, job_id],
+            )?;
+        }
+        Ok(updated)
     }
 
     pub fn delete_job(&self, job_id: &str) -> StorageResult<bool> {

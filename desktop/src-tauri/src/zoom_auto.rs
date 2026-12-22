@@ -230,12 +230,15 @@ pub fn run_loop(app: AppHandle) {
                         crate::auto_process::spawn(app.clone(), session_id.clone());
                         Some(AutoEvent { kind: "stopped", source: "timetable", session_id: Some(session_id), message: None })
                     }
-                    Err(error) => Some(AutoEvent {
-                        kind: "error",
-                        source: "timetable",
-                        session_id: Some(session_id),
-                        message: Some(error),
-                    }),
+                    Err(error) => {
+                        crate::auto_process::spawn(app.clone(), session_id.clone());
+                        Some(AutoEvent {
+                            kind: "error",
+                            source: "timetable",
+                            session_id: Some(session_id),
+                            message: Some(error),
+                        })
+                    }
                 }
             }
         };

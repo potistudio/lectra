@@ -97,6 +97,12 @@ export async function onSessionProcessingUpdated(cb: (sessionId: string) => void
   return listen<{ session_id: string }>("session-processing-updated", (event) => cb(event.payload.session_id));
 }
 
+export async function onJobProgressUpdated(cb: (sessionId: string) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ session_id: string }>("job-progress-updated", (event) => cb(event.payload.session_id));
+}
+
 export interface TokenUsage {
   input_tokens: number;
   output_tokens: number;
@@ -306,6 +312,12 @@ export interface LocalSettingsState {
   defaultAsrModel: string;
   /** ASR model for the live preview while recording. */
   liveAsrModel: string;
+  /** Enable real-time live transcription while recording. */
+  liveTranscriptionEnabled: boolean;
+  /** Automatically transcribe after a recording finishes. */
+  autoTranscribeAfterRecording: boolean;
+  /** Automatically transcribe when an audio file is imported. */
+  autoTranscribeOnImport: boolean;
   defaultLlmModel: string;
   asrTarget: "local" | "server_preferred" | "server_only";
   summaryTarget: "local" | "server_preferred" | "server_only";
@@ -842,6 +854,9 @@ let demoSettings: LocalSettingsState = {
   captureMic: false,
   defaultAsrModel: "cohere-transcribe-2.0",
   liveAsrModel: LIVE_ASR_MODEL_ID,
+  liveTranscriptionEnabled: true,
+  autoTranscribeAfterRecording: true,
+  autoTranscribeOnImport: true,
   defaultLlmModel: "qwen3.5-9b-gguf",
   asrTarget: "local",
   summaryTarget: "local",
@@ -1027,6 +1042,18 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     captureMic: Boolean(raw.microphone_enabled ?? false),
     defaultAsrModel: String(raw.asr_model_id ?? "cohere-transcribe-2.0"),
     liveAsrModel: String(raw.live_asr_model_id ?? LIVE_ASR_MODEL_ID),
+    liveTranscriptionEnabled:
+      raw.live_transcription_enabled !== undefined
+        ? Boolean(raw.live_transcription_enabled)
+        : raw.ai_profile !== "recording_only",
+    autoTranscribeAfterRecording:
+      raw.auto_transcribe_after_recording !== undefined
+        ? Boolean(raw.auto_transcribe_after_recording)
+        : raw.ai_profile !== "recording_only",
+    autoTranscribeOnImport:
+      raw.auto_transcribe_on_import !== undefined
+        ? Boolean(raw.auto_transcribe_on_import)
+        : raw.ai_profile !== "recording_only",
     defaultLlmModel: String(raw.llm_model_id ?? "qwen3.5-9b-gguf"),
     asrTarget: (raw.asr_execution_target as LocalSettingsState["asrTarget"]) ?? "local",
     summaryTarget: (raw.summarize_execution_target as LocalSettingsState["summaryTarget"]) ?? "local",
@@ -1064,6 +1091,9 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     reconnect_grace_ms: s.zoomGraceSeconds * 1000,
     asr_model_id: s.defaultAsrModel,
     live_asr_model_id: s.liveAsrModel,
+    live_transcription_enabled: s.liveTranscriptionEnabled,
+    auto_transcribe_after_recording: s.autoTranscribeAfterRecording,
+    auto_transcribe_on_import: s.autoTranscribeOnImport,
     llm_model_id: s.defaultLlmModel,
     asr_execution_target: s.asrTarget,
     microphone_enabled: s.captureMic,
@@ -1627,15 +1657,20 @@ export const desktopApi = {
       const outcome = await tauriInvoke<{
         job: Job;
         revision: TranscriptRevision | null;
+        reused_existing?: boolean;
       }>("transcribe_session", {
         sessionId,
         modelId: modelId ?? null,
         language: "auto",
       });
       const msg =
-        outcome.job.status === "succeeded"
-          ? "文字起こしが完了しました。"
-          : outcome.job.error ?? "文字起こしを実行できませんでした（対応モデル/ランタイム未導入）。";
+        outcome.job.status === "cancelled"
+          ? "文字起こしをキャンセルしました。"
+          : outcome.job.status === "succeeded"
+            ? outcome.reused_existing
+              ? "同じモデルで文字起こし済みのため既存の結果を表示しました。"
+              : "文字起こしが完了しました。"
+            : outcome.job.error ?? "文字起こしを実行できませんでした（対応モデル/ランタイム未導入）。";
       return { job: outcome.job, revision: outcome.revision, message: msg };
     }
     throw new Error("実文字起こしはデスクトップアプリで実行してください。");
@@ -1815,6 +1850,13 @@ export const desktopApi = {
   async cancelSessionSummary(sessionId: string): Promise<boolean> {
     if (isTauriRuntime()) {
       return tauriInvoke<boolean>("cancel_session_summary", { sessionId });
+    }
+    return false;
+  },
+
+  async cancelSessionTranscription(sessionId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return tauriInvoke<boolean>("cancel_session_transcription", { sessionId });
     }
     return false;
   },

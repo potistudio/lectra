@@ -184,23 +184,50 @@ pub async fn cancel_session_summary(app: AppHandle, session_id: String) -> Resul
 }
 
 #[tauri::command]
+pub async fn cancel_session_transcription(app: AppHandle, session_id: String) -> Result<bool, String> {
+    blocking(app, move |s| Ok(cancel(&s.asr_cancels, &session_id))).await
+}
+
+#[tauri::command]
 pub async fn retry_job(app: AppHandle, job_id: String) -> Result<Job, String> {
+    let handle = app.clone();
     blocking(app, move |s| {
         let j = lock(&s.store).get_job(&job_id).map_err(err)?;
         if j.status != JobStatus::Failed {
             return Err("only failed jobs can be retried".into());
         }
-        match j.kind {
+        let session_id = j.session_id.clone();
+        let notify = || {
+            let _ = handle.emit(
+                crate::auto_process::EVENT,
+                crate::auto_process::ProcessingEvent { session_id: session_id.clone() },
+            );
+        };
+        let notify_progress = || {
+            let _ = handle.emit(
+                crate::auto_process::JOB_PROGRESS_EVENT,
+                crate::auto_process::ProcessingEvent { session_id: session_id.clone() },
+            );
+        };
+        let res = match j.kind {
             JobKind::Asr => Ok(s
-                .transcribe_session_with_start(&j.session_id, &s.get_app_settings()?.asr_model_id, "auto", &|| {})?
+                .transcribe_session_with_hooks(
+                    &j.session_id,
+                    &s.get_app_settings()?.asr_model_id,
+                    "auto",
+                    &notify,
+                    &notify_progress,
+                )?
                 .job),
             JobKind::Summarize => {
                 let rev = j.input_revision_id.ok_or("missing revision")?;
-                crate::auto_process::summarize(s, &j.session_id, &rev, &|| {}, &mut None, true)
+                crate::auto_process::summarize(s, &j.session_id, &rev, &notify, &mut None, true)
                     .ok_or_else(|| "summary retry failed".into())
             }
             _ => Err("unsupported job kind".into()),
-        }
+        };
+        notify();
+        res
     })
     .await
 }
