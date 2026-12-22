@@ -76,6 +76,13 @@ jobs:
       - name: Build shared schema
         run: pnpm build:schema
 
+      - name: Import macOS signing certificate
+        if: startsWith(matrix.platform, 'macos')
+        run: .github/scripts/import-macos-certificate.sh
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+
       - name: Build and publish Tauri release
         uses: tauri-apps/tauri-action@v0
         env:
