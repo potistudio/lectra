@@ -1370,11 +1370,13 @@ export const App: React.FC = () => {
               onPauseRecording={() => void handlePauseRecording()}
               onResumeRecording={() => void handleResumeRecording()}
               onStopRecording={() => void handleStopRecording()}
-              onImportNativeFile={async (courseId) => {
+              onImportNativeFile={async (courseId, path) => {
                 setErrorMsg(null);
                 try {
-                  const imported = await desktopApi.pickAndImportAudioFile(courseId);
-                  if (!imported) return;
+                  const imported = path
+                    ? await desktopApi.importAudioFile(path, courseId)
+                    : await desktopApi.pickAndImportAudioFile(courseId);
+                  if (!imported) return true;
                   await refreshCore();
                   if (imported.warnings.length > 0) {
                     setNoticeMsg(
@@ -1384,8 +1386,10 @@ export const App: React.FC = () => {
                     showToast(t.home.importedTitle.replace("{title}", imported.session.title));
                   }
                   handleOpenSession(imported.session.session_id);
+                  return true;
                 } catch (err) {
                   showError(err);
+                  return false;
                 }
               }}
               onImportDemoFile={async (fileName, courseId) => {

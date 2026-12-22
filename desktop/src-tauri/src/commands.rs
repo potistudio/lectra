@@ -165,7 +165,7 @@ fn asr_audio_input(
         "mp3" => "mp3",
         "flac" => "flac",
         "ogg" => "ogg",
-        "m4a" | "mp4" | "aac" => {
+        "m4a" | "mp4" | "mov" | "aac" => {
             let wav = session_audio::convert_to_wav(&path, scratch_dir)
                 .ok_or_else(|| format!("cannot convert .{extension} audio to WAV (afconvert / ffmpeg unavailable)"))?;
             return Ok(AudioInput { extension: "wav", bytes: wav.len() as u64, reader: Box::new(Cursor::new(wav)), duration_ms });
@@ -1741,8 +1741,8 @@ pub async fn complete_onboarding(app: AppHandle) -> Result<AppSettings, String> 
 #[tauri::command]
 pub async fn pick_audio_file() -> Result<Option<String>, String> {
     let picked = rfd::AsyncFileDialog::new()
-        .set_title("音声ファイルを選択 / Choose an audio file")
-        .add_filter("Audio (wav, flac, mp3, ogg, m4a, aac)", &["wav", "wave", "flac", "mp3", "ogg", "m4a", "mp4", "aac"])
+        .set_title("音声・動画ファイルを選択 / Choose an audio or video file")
+        .add_filter("Audio / Video (wav, flac, mp3, ogg, m4a, aac, mp4, mov)", &["wav", "wave", "flac", "mp3", "ogg", "m4a", "aac", "mp4", "mov"])
         .pick_file()
         .await;
     Ok(picked.map(|f| f.path().to_string_lossy().into_owned()))

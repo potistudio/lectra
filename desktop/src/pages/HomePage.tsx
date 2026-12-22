@@ -14,7 +14,7 @@ import {
   ProgressIndicatorIndeterminate,
   TextField,
 } from "@serendie/ui";
-import { RecordingAudioSource, TimetableMatch, ZoomWindowStatus, isTauriRuntime } from "../api/client";
+import { RecordingAudioSource, TimetableMatch, ZoomWindowStatus, isTauriRuntime, onFileDrop } from "../api/client";
 import { AppUpdaterController } from "../hooks/useAppUpdater";
 import { Locale, getMessages } from "../i18n";
 import { HighlightText } from "../components/HighlightText";
@@ -54,7 +54,8 @@ interface HomePageProps {
   onPauseRecording: () => void;
   onResumeRecording: () => void;
   onStopRecording: () => void;
-  onImportNativeFile: (courseId: string | null) => void;
+  /** Imports `path`, or opens the file picker without one. Resolves to false when it failed. */
+  onImportNativeFile: (courseId: string | null, path?: string) => Promise<boolean>;
   onImportDemoFile: (fileName: string, courseId: string | null) => void;
   onOpenSession: (sessionId: string, seekMs?: number) => void;
   onOpenTimetableUrl: (url: string) => void;
@@ -169,14 +170,35 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
   };
 
+  // The desktop app receives OS file drops through Tauri; `handleDrop` only serves the browser demo.
+  const nativeDropRef = useRef<(paths: string[]) => void>(() => {});
+  nativeDropRef.current = async (paths) => {
+    if (isActive) return;
+    // Stop at the first failure so the next import does not clear its error message.
+    for (const path of paths) {
+      if (!(await onImportNativeFile(courseId || null, path))) return;
+    }
+  };
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void onFileDrop({
+      onHover: setIsDragOver,
+      onDrop: (paths) => nativeDropRef.current(paths),
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   const handleDrop = (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault();
     setIsDragOver(false);
     if (isActive) return;
-    if (isTauriRuntime()) {
-      onImportNativeFile(courseId || null);
-      return;
-    }
     const file = e.dataTransfer.files?.[0];
     if (file) {
       onImportDemoFile(file.name, courseId || null);
@@ -414,7 +436,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* Recording Control Card (with audio file drag-and-drop highlight) */}
       <section
-        className={`card recorder-card${isRecording ? " is-recording" : ""}${isDragOver ? " is-drag-over" : ""}`}
+        className={`card recorder-card${isRecording ? " is-recording" : ""}${isDragOver && !isActive ? " is-drag-over" : ""}`}
         aria-label={t.home.recorderTitle}
         onDragOver={(e) => {
           if (isActive) return;
@@ -526,7 +548,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                       <span>{t.home.importFile}</span>
                       <input
                         type="file"
-                        accept=".wav,.flac,.mp3,.m4a"
+                        accept=".wav,.flac,.mp3,.ogg,.m4a,.aac,.mp4,.mov"
                         onChange={handleFileInput}
                         className="sd-sr-input"
                       />
@@ -566,7 +588,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </>
               )}
             </div>
-            {isDragOver && (
+            {isDragOver && !isActive && (
               <div className="drop-overlay-hint muted">
                 <SymIcon name="file-upload" size="xs" className="sd-icon-primary" />
                 <span>{t.home.dropHint}</span>

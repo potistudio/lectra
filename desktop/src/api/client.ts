@@ -67,6 +67,23 @@ export async function onZoomAutoRecord(cb: (e: ZoomAutoRecordEvent) => void): Pr
   return listen<ZoomAutoRecordEvent>("zoom-auto-record", (ev) => cb(ev.payload));
 }
 
+/** Files dragged from the OS onto the window. Tauri delivers their paths here, not as HTML5 drops. */
+export async function onFileDrop(handlers: {
+  onHover: (hovering: boolean) => void;
+  onDrop: (paths: string[]) => void;
+}): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+  return getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type === "enter") handlers.onHover(payload.paths.length > 0);
+    else if (payload.type === "leave") handlers.onHover(false);
+    else if (payload.type === "drop") {
+      handlers.onHover(false);
+      if (payload.paths.length > 0) handlers.onDrop(payload.paths);
+    }
+  });
+}
+
 /** Subscribe to Zoom meeting detection updates pushed from the Rust monitor thread. */
 export async function onZoomDetectionUpdated(cb: (d: ZoomWindowStatus) => void): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
@@ -1549,9 +1566,12 @@ export const desktopApi = {
       throw new Error("ネイティブファイル選択はデスクトップアプリ (.app) で利用できます。");
     }
     const picked = await tauriInvoke<string | null>("pick_audio_file");
-    if (!picked) return null;
+    return picked ? this.importAudioFile(picked, courseId) : null;
+  },
+
+  async importAudioFile(path: string, courseId: string | null): Promise<{ session: SessionMetadata; warnings: string[] }> {
     const res = await tauriInvoke<{ session: SessionMetadata; warnings: string[] }>("import_audio_file", {
-      path: picked,
+      path,
       options: { course_id: courseId, tags: [] },
     });
     return { session: res.session, warnings: res.warnings ?? [] };

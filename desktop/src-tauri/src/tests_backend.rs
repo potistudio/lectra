@@ -489,6 +489,27 @@ fn m4a_bytes(timescale: u32, duration: u32) -> Vec<u8> {
     v
 }
 
+/// Append a second `moov` holding one `trak/mdia/hdlr` per handler type.
+fn with_tracks(base: &[u8], handlers: &[&[u8; 4]]) -> Vec<u8> {
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut v = (8 + body.len() as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(kind);
+        v.extend_from_slice(body);
+        v
+    }
+    let traks: Vec<u8> = handlers
+        .iter()
+        .flat_map(|kind| {
+            let mut hdlr = vec![0u8; 24];
+            hdlr[8..12].copy_from_slice(*kind);
+            boxed(b"trak", &boxed(b"mdia", &boxed(b"hdlr", &hdlr)))
+        })
+        .collect();
+    let mut v = base.to_vec();
+    v.extend(boxed(b"moov", &traks));
+    v
+}
+
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> std::path::PathBuf {
     let p = dir.join(name);
     fs::write(&p, bytes).unwrap();
@@ -567,6 +588,19 @@ fn audio_import_validation_and_sha256_verification() {
     let m4a = write(inbox.path(), "a.m4a", &m4a_bytes(1000, 3_000));
     let p = probe_audio_file(&m4a, u64::MAX).unwrap();
     assert_eq!((p.format, p.duration_ms), (AudioFormat::M4a, Some(3_000)));
+
+    // Videos: MOV keeps its own extension, and a video without an audio track is refused.
+    let mut mov = m4a_bytes(1000, 3_000);
+    mov[8..12].copy_from_slice(b"qt  ");
+    let silent = with_tracks(&mov, &[b"vide"]);
+    let mov = write(inbox.path(), "a.mov", &with_tracks(&mov, &[b"vide", b"soun"]));
+    let r = import_audio_file(&store, &mov, &ImportOptions::default()).unwrap();
+    assert_eq!((r.probe.format, r.probe.duration_ms), (AudioFormat::Mov, Some(3_000)));
+    assert!(r.chunk.relative_path.ends_with(".mov"));
+    let mp4 = write(inbox.path(), "a.mp4", &with_tracks(&m4a_bytes(1000, 3_000), &[b"vide", b"soun"]));
+    assert_eq!(probe_audio_file(&mp4, u64::MAX).unwrap().format, AudioFormat::M4a);
+    let silent = write(inbox.path(), "silent.mov", &silent);
+    assert!(matches!(probe_audio_file(&silent, u64::MAX), Err(ImportError::NoAudioTrack)));
 }
 
 // ---------------------------------------------------------------- 4. export overwrite protection

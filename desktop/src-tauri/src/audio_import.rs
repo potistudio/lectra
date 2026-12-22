@@ -27,6 +27,8 @@ pub enum AudioFormat {
     Mp3,
     Ogg,
     M4a,
+    /// QuickTime movie. Kept apart from `M4a`: decoders reject PCM-in-MOV under an .m4a name.
+    Mov,
     Aac,
 }
 
@@ -38,6 +40,7 @@ impl AudioFormat {
             "mp3" => Some(Self::Mp3),
             "ogg" => Some(Self::Ogg),
             "m4a" | "mp4" => Some(Self::M4a),
+            "mov" => Some(Self::Mov),
             "aac" => Some(Self::Aac),
             _ => None,
         }
@@ -50,6 +53,7 @@ impl AudioFormat {
             Self::Mp3 => "audio/mpeg",
             Self::Ogg => "audio/ogg",
             Self::M4a => "audio/mp4",
+            Self::Mov => "video/quicktime",
             Self::Aac => "audio/aac",
         }
     }
@@ -61,6 +65,7 @@ impl AudioFormat {
             Self::Mp3 => "mp3",
             Self::Ogg => "ogg",
             Self::M4a => "m4a",
+            Self::Mov => "mov",
             Self::Aac => "aac",
         }
     }
@@ -68,10 +73,12 @@ impl AudioFormat {
 
 #[derive(Debug, Error)]
 pub enum ImportError {
-    #[error("Unsupported file extension '{0}' (supported: wav, flac, mp3, ogg, m4a, aac)")]
+    #[error("Unsupported file extension '{0}' (supported: wav, flac, mp3, ogg, m4a, aac, mp4, mov)")]
     UnsupportedExtension(String),
     #[error("File content does not look like {expected:?} audio (header mismatch)")]
     HeaderMismatch { expected: AudioFormat },
+    #[error("動画に音声トラックがありません / The video has no audio track")]
+    NoAudioTrack,
     #[error("File is too small to be valid audio ({0} bytes)")]
     TooSmall(u64),
     #[error("File exceeds the import size limit ({size} > {limit} bytes)")]
@@ -148,7 +155,7 @@ pub fn sniff_format(header: &[u8]) -> Option<AudioFormat> {
         return Some(AudioFormat::Flac);
     }
     if header.len() >= 12 && &header[4..8] == b"ftyp" {
-        return Some(AudioFormat::M4a);
+        return Some(if &header[8..12] == b"qt  " { AudioFormat::Mov } else { AudioFormat::M4a });
     }
     if header.starts_with(b"OggS") {
         return Some(AudioFormat::Ogg);
@@ -294,6 +301,7 @@ fn probe_m4a(file: &mut fs::File, size: u64) -> Result<HeaderInfo, ImportError> 
         end: u64,
         depth: u32,
         out: &mut HeaderInfo,
+        tracks: &mut (bool, bool),
     ) -> std::io::Result<()> {
         let mut pos = start;
         while pos + 8 <= end && depth < 8 {
@@ -319,7 +327,17 @@ fn probe_m4a(file: &mut fs::File, size: u64) -> Result<HeaderInfo, ImportError> 
             let body_len = len - hdr_len;
             match &kind {
                 b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" => {
-                    walk(file, body_start, body_start + body_len, depth + 1, out)?;
+                    walk(file, body_start, body_start + body_len, depth + 1, out, tracks)?;
+                }
+                b"hdlr" if body_len >= 12 => {
+                    let mut b = [0u8; 12];
+                    file.seek(SeekFrom::Start(body_start))?;
+                    file.read_exact(&mut b)?;
+                    match &b[8..12] {
+                        b"soun" => tracks.0 = true,
+                        b"vide" => tracks.1 = true,
+                        _ => {}
+                    }
                 }
                 b"mvhd" => {
                     let mut b = vec![0u8; body_len.min(40) as usize];
@@ -342,7 +360,7 @@ fn probe_m4a(file: &mut fs::File, size: u64) -> Result<HeaderInfo, ImportError> 
                     let mut b = vec![0u8; body_len.min(48) as usize];
                     file.seek(SeekFrom::Start(body_start))?;
                     file.read_exact(&mut b)?;
-                    if b.len() >= 44 && matches!(&b[12..16], b"mp4a" | b"alac" | b"Opus" | b"fLaC") {
+                    if b.len() >= 44 && matches!(&b[12..16], b"mp4a" | b"alac" | b"Opus" | b"fLaC" | b"sowt" | b"twos") {
                         let ch = u16::from_be_bytes([b[32], b[33]]);
                         let rate = u32be(&b, 40).unwrap_or(0) >> 16;
                         if ch > 0 {
@@ -360,7 +378,12 @@ fn probe_m4a(file: &mut fs::File, size: u64) -> Result<HeaderInfo, ImportError> 
         Ok(())
     }
     let mut out = (None, None, None);
-    walk(file, 0, size, 0, &mut out)?;
+    // (has audio track, has video track)
+    let mut tracks = (false, false);
+    walk(file, 0, size, 0, &mut out, &mut tracks)?;
+    if tracks == (false, true) {
+        return Err(ImportError::NoAudioTrack);
+    }
     Ok(out)
 }
 
@@ -389,7 +412,10 @@ pub fn probe_audio_file(path: &Path, max_bytes: u64) -> Result<ProbedAudio, Impo
     let mut head = vec![0u8; HEADER_PROBE_BYTES.min(size as usize)];
     file.read_exact(&mut head)?;
     let actual = match sniff_format(&head) {
-        Some(found) if found == expected || (expected == AudioFormat::Aac && found == AudioFormat::M4a) => found,
+        Some(found) if found == expected => found,
+        // MP4 and QuickTime share one container family; extensions are used interchangeably.
+        Some(found @ (AudioFormat::M4a | AudioFormat::Mov))
+            if matches!(expected, AudioFormat::M4a | AudioFormat::Mov | AudioFormat::Aac) => found,
         _ => return Err(ImportError::HeaderMismatch { expected }),
     };
 
@@ -398,7 +424,7 @@ pub fn probe_audio_file(path: &Path, max_bytes: u64) -> Result<ProbedAudio, Impo
         AudioFormat::Flac => probe_flac(&head)?,
         AudioFormat::Mp3 => probe_mp3(&head),
         AudioFormat::Ogg => probe_ogg(&head)?,
-        AudioFormat::M4a => probe_m4a(&mut file, size)?,
+        AudioFormat::M4a | AudioFormat::Mov => probe_m4a(&mut file, size)?,
         AudioFormat::Aac => (None, None, None),
     };
     Ok(ProbedAudio {

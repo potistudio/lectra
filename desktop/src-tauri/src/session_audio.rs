@@ -87,6 +87,17 @@ pub fn assemble(chunks: &[AudioChunk], session_dir: &Path, tmp_dir: &Path) -> Re
     if chunks.is_empty() {
         return Err(SessionAudioError::NoAudio);
     }
+    // An imported MP4/MOV may be far larger than its audio: extract the audio before the size check
+    // (which `convert_to_wav` applies to its result) and without loading the video into memory.
+    if let [chunk] = chunks {
+        let src = chunk_file(session_dir, chunk)?;
+        if src.extension().is_some_and(|e| e == "m4a" || e == "mov") {
+            if let Some(wav) = convert_to_wav(&src, tmp_dir) {
+                let duration_ms = parse_pcm_wav(&wav).map(|p| pcm_duration_ms(&p));
+                return Ok(SessionAudio { mime_type: "audio/wav".into(), bytes: wav, duration_ms, converted: true });
+            }
+        }
+    }
     let total: u64 = chunks.iter().map(|c| c.bytes.max(0) as u64).sum();
     if total > MAX_PLAYBACK_BYTES {
         return Err(SessionAudioError::TooLarge(total));

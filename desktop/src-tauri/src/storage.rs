@@ -1148,7 +1148,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Allowed stored audio container extensions (M1: never derived from untrusted free text).
-pub const ALLOWED_AUDIO_EXTS: &[&str] = &["flac", "wav", "mp3", "ogg", "m4a", "aac"];
+pub const ALLOWED_AUDIO_EXTS: &[&str] = &["flac", "wav", "mp3", "ogg", "m4a", "mov", "aac"];
 
 /// `track_id` must match `^[a-zA-Z0-9_-]{1,32}$` (it becomes a directory name).
 pub fn validate_track_id(track_id: &str) -> StorageResult<()> {
