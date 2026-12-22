@@ -340,8 +340,13 @@ pub fn parse_pcm_wav(bytes: &[u8]) -> Option<PcmWav<'_>> {
                 return None;
             }
             let b = &bytes[body_start..body_end];
+            // `afconvert` writes mono PCM16 as WAVE_FORMAT_EXTENSIBLE: use the sub-format instead.
+            let mut format = u16::from_le_bytes([b[0], b[1]]);
+            if format == 0xFFFE && b.len() >= 26 && b[14..16] == [16, 0] {
+                format = u16::from_le_bytes([b[24], b[25]]);
+            }
             fmt = Some((
-                u16::from_le_bytes([b[0], b[1]]),
+                format,
                 u16::from_le_bytes([b[2], b[3]]),
                 u32::from_le_bytes([b[4], b[5], b[6], b[7]]),
                 u16::from_le_bytes([b[14], b[15]]),

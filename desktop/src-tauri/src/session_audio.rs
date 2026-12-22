@@ -470,6 +470,18 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn afconvert_output_is_accepted_as_pcm() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("in.wav");
+        fs::write(&src, encode_wav_pcm16(&vec![1_000; 44_100], 44_100, 1)).unwrap();
+        let wav = convert_to_wav(&src, dir.path()).expect("afconvert output must parse");
+        let pcm = parse_pcm_wav(&wav).unwrap();
+        assert_eq!((pcm.sample_rate, pcm.channels, pcm.bits_per_sample), (16_000, 1, 16));
+        assert_eq!(pcm_duration_ms(&pcm), 1_000);
+    }
+
     #[test]
     fn concatenates_with_silence_for_gaps_and_rejects_traversal() {
         let dir = tempfile::tempdir().unwrap();
