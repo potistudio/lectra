@@ -246,9 +246,10 @@ pub fn sanitize_online_url(raw: Option<&str>) -> Option<String> {
 }
 
 /// Open a validated online class URL using the OS default handler (browser / Zoom client).
-pub fn open_online_url(url: &str) -> Result<(), String> {
-    let clean = sanitize_online_url(Some(url))
-        .ok_or_else(|| "有効なオンライン授業 URL（https:// / http:// / zoommtg://）ではありません".to_string())?;
+pub fn open_online_url(url: &str, locale: &str) -> Result<(), String> {
+    let clean = sanitize_online_url(Some(url)).ok_or_else(|| {
+        crate::messages::invalid_class_url(locale).to_string()
+    })?;
     #[cfg(windows)]
     {
         use std::ffi::OsStr;
@@ -271,7 +272,7 @@ pub fn open_online_url(url: &str) -> Result<(), String> {
             )
         } as isize;
         if rc <= 32 {
-            return Err(format!("URL を開けませんでした (ShellExecuteW error {rc})"));
+            return Err(crate::messages::shell_failed(locale, &rc));
         }
         Ok(())
     }
@@ -287,7 +288,7 @@ pub fn open_online_url(url: &str) -> Result<(), String> {
             .status()
             .map_err(|e| e.to_string())?;
         if !status.success() {
-            return Err(format!("URL を開けませんでした (/usr/bin/open exited with {status})"));
+            return Err(crate::messages::open_failed(locale, &status));
         }
         Ok(())
     }

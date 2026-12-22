@@ -13,6 +13,7 @@
     "build:server-web": "pnpm --filter @lectra/server-web build",
     "typecheck:server-web": "pnpm --filter @lectra/server-web typecheck",
     "build:all": "pnpm build:schema && pnpm build:desktop && pnpm build:server-web",
+    "test:i18n": "pnpm build:schema && node --test desktop/scripts/i18n.test.mjs",
     "typecheck": "pnpm build:schema && pnpm typecheck:desktop && pnpm typecheck:server-web"
   }
 }

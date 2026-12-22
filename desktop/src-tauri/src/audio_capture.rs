@@ -547,6 +547,10 @@ impl CaptureHandle {
     }
 
     pub fn start(source: CaptureSource, sink: ChunkSink) -> Result<Self, String> {
+        Self::start_localized(source, sink, "ja")
+    }
+
+    pub fn start_localized(source: CaptureSource, sink: ChunkSink, locale: &str) -> Result<Self, String> {
         let shared = Arc::new(Shared::new());
         let (tx, rx) = mpsc::sync_channel::<Msg>(CHANNEL_CAPACITY);
         let pipeline = Pipeline::new(sink, Arc::clone(&shared));
@@ -567,7 +571,7 @@ impl CaptureHandle {
         };
         let started = match source {
             CaptureSource::DefaultInput => Some(device::spawn(handle.tx.clone(), Arc::clone(&handle.shared))),
-            CaptureSource::ProcessLoopback { pid } => Some(start_process_loopback(pid, handle.tx.clone(), Arc::clone(&handle.shared))),
+            CaptureSource::ProcessLoopback { pid } => Some(start_process_loopback(pid, handle.tx.clone(), Arc::clone(&handle.shared), locale)),
             CaptureSource::Synthetic => None,
         };
         if let Some(started) = started {
@@ -672,23 +676,23 @@ impl Drop for CaptureHandle {
 }
 
 #[cfg(windows)]
-fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
-    process_loopback::spawn(pid, tx, shared)
+fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>, locale: &str) -> Result<DeviceStarted, String> {
+    process_loopback::spawn(pid, tx, shared, locale)
 }
 
 #[cfg(target_os = "macos")]
-fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
-    macos_process_loopback::spawn(pid, tx, shared)
+fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>, locale: &str) -> Result<DeviceStarted, String> {
+    macos_process_loopback::spawn(pid, tx, shared, locale)
 }
 
 #[cfg(target_os = "linux")]
-fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
-    linux_process_loopback::spawn(pid, tx, shared)
+fn start_process_loopback(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>, locale: &str) -> Result<DeviceStarted, String> {
+    linux_process_loopback::spawn(pid, tx, shared, locale)
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-fn start_process_loopback(_pid: u32, _tx: SyncSender<Msg>, _shared: Arc<Shared>) -> Result<DeviceStarted, String> {
-    Err("Zoom 音声の取り込みはこの OS ではまだ対応していません / capturing Zoom audio is not supported on this OS yet".into())
+fn start_process_loopback(_pid: u32, _tx: SyncSender<Msg>, _shared: Arc<Shared>, locale: &str) -> Result<DeviceStarted, String> {
+    Err(crate::messages::zoom_unsupported(locale).into())
 }
 
 /// A running device thread: stop signal, thread handle and a display name.
@@ -828,8 +832,10 @@ mod process_loopback {
     /// Fill silence once delivered audio lags wall-clock time by more than this.
     const MAX_LAG_FRAMES: u64 = RATE as u64 / 5;
 
-    fn open(pid: u32) -> Result<(AudioClient, AudioCaptureClient, Handle), String> {
-        let ctx = |what: &str, e: wasapi::WasapiError| format!("Zoom 音声を取り込めません / cannot capture Zoom audio (pid {}): {}: {}", pid, what, e);
+    fn open(pid: u32, locale: &str) -> Result<(AudioClient, AudioCaptureClient, Handle), String> {
+        let ctx = |what: &str, e: wasapi::WasapiError| {
+            crate::messages::capture_zoom(locale, &pid, &what, &e)
+        };
         // A fresh thread: COM is not initialised yet, so the result can be ignored safely.
         let _ = wasapi::initialize_mta();
         let format = WaveFormat::new(32, 32, SampleType::Float, RATE as usize, CHANNELS as usize, None);
@@ -849,13 +855,14 @@ mod process_loopback {
         Ok(())
     }
 
-    pub(super) fn spawn(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+    pub(super) fn spawn(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>, locale: &str) -> Result<DeviceStarted, String> {
+        let locale = if locale == "en" { "en" } else { "ja" };
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let thread = thread::Builder::new()
             .name("lectra-audio-loopback".into())
             .spawn(move || {
-                let (client, capture, event) = match open(pid) {
+                let (client, capture, event) = match open(pid, locale) {
                     Ok(v) => {
                         let _ = ready_tx.send(Ok(()));
                         v
@@ -970,7 +977,7 @@ mod macos_process_loopback {
         offer(&c.tx, &c.shared, slice.to_vec(), rate, channels);
     }
 
-    pub(super) fn spawn(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+    pub(super) fn spawn(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>, _locale: &str) -> Result<DeviceStarted, String> {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let thread = thread::Builder::new()
@@ -1100,14 +1107,14 @@ mod linux_process_loopback {
     const CHANNELS: u16 = 2;
     const BYTES_PER_FRAME: usize = 4 * CHANNELS as usize;
 
-    fn find_zoom_sink_input(root_pid: u32) -> Result<u32, String> {
+    fn find_zoom_sink_input(root_pid: u32, locale: &str) -> Result<u32, String> {
         let out = Command::new(system_tool("pactl"))
             .args(["list", "sink-inputs"])
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .output()
             .map_err(|e| {
-                format!("pactl が見つかりません（PulseAudio / PipeWire の pulseaudio-utils が必要です）/ pactl not found (install pulseaudio-utils): {e}")
+                crate::messages::pactl_missing(locale, &e)
             })?;
         if !out.status.success() {
             return Err(format!("pactl list sink-inputs failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
@@ -1118,11 +1125,11 @@ mod linux_process_loopback {
             pids.push(root_pid);
         }
         parse_pactl_zoom_sink_input(&stdout, &pids).ok_or_else(|| {
-            "Zoom の音声ストリームが見つかりません。Zoom 会議で音声に接続してから開始してください / No Zoom audio stream found in PulseAudio/PipeWire; join meeting audio first".into()
+            crate::messages::stream_missing(locale).into()
         })
     }
 
-    fn spawn_parec(sink_input: u32) -> Result<(Child, ChildStdout), String> {
+    fn spawn_parec(sink_input: u32, locale: &str) -> Result<(Child, ChildStdout), String> {
         let mut child = Command::new(system_tool("parec"))
             .args([
                 format!("--monitor-stream={sink_input}"),
@@ -1136,7 +1143,7 @@ mod linux_process_loopback {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("parec を起動できません（pulseaudio-utils が必要です）/ cannot start parec: {e}"))?;
+            .map_err(|e| crate::messages::parec_failed(locale, &e))?;
         match child.stdout.take() {
             Some(stdout) => Ok((child, stdout)),
             None => {
@@ -1171,10 +1178,11 @@ mod linux_process_loopback {
         }
     }
 
-    pub(super) fn spawn(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>) -> Result<DeviceStarted, String> {
+    pub(super) fn spawn(pid: u32, tx: SyncSender<Msg>, shared: Arc<Shared>, locale: &str) -> Result<DeviceStarted, String> {
+        let locale = if locale == "en" { "en" } else { "ja" };
         // Fail fast with a clear message when Zoom has no audio stream yet.
-        let sink_input = find_zoom_sink_input(pid)?;
-        let (first_child, first_stdout) = spawn_parec(sink_input)?;
+        let sink_input = find_zoom_sink_input(pid, locale)?;
+        let (first_child, first_stdout) = spawn_parec(sink_input, locale)?;
 
         let child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(Some(first_child)));
         let stopping = Arc::new(AtomicBool::new(false));
@@ -1207,7 +1215,7 @@ mod linux_process_loopback {
                         if stopping.load(Ordering::SeqCst) {
                             break;
                         }
-                        match find_zoom_sink_input(pid).and_then(spawn_parec) {
+                        match find_zoom_sink_input(pid, locale).and_then(|s| spawn_parec(s, locale)) {
                             Ok((c, out)) => {
                                 if let Ok(mut g) = child.lock() {
                                     *g = Some(c);

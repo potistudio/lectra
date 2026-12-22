@@ -105,7 +105,8 @@ pub(crate) async fn download_moonshine(
     let model = id.clone();
     let result = blocking(app, move |s| {
         let folder = s.models.model_dir(&model);
-        crate::python_runtime::ensure_moonshine(&s.app_dir, &cancel)?;
+        let locale = s.get_app_settings()?.language;
+        crate::python_runtime::ensure_moonshine_localized(&s.app_dir, &cancel, &locale)?;
         let mut bridge = worker(&s.app_dir, true);
         let timeout = std::time::Duration::from_millis(bridge.config().request_timeout_ms);
         let mut call = |method: &str, params: serde_json::Value| {

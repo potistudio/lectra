@@ -468,31 +468,16 @@ impl AppState {
             let rec = lock(&self.recorder);
             let live = lock(&self.live);
             if rec.active_session_id() != Some(session_id) || live.session_id != session_id {
-                return Err((if locale == "en" {
-                    "The recording has ended"
-                } else {
-                    "録音は終了しました"
-                })
-                .into());
+                return Err(crate::messages::recording_ended(&locale).into());
             }
             live.context()
         };
         let question = question.trim();
         if question.is_empty() || question.chars().count() > 1000 {
-            return Err((if locale == "en" {
-                "Enter a question of 1–1,000 characters"
-            } else {
-                "質問を1〜1,000文字で入力してください"
-            })
-            .into());
+            return Err(crate::messages::live_question_length(&locale).into());
         }
         if context.is_empty() {
-            return Err((if locale == "en" {
-                "Wait for live text"
-            } else {
-                "文字起こしの表示をお待ちください"
-            })
-            .into());
+            return Err(crate::messages::wait_live(&locale).into());
         }
 
         let settings = self.get_app_settings()?;
@@ -502,13 +487,7 @@ impl AppState {
             { "role": "user", "content": format!("Transcript:\n{context}\n\nQuestion:\n{question}") }
         ]);
         let answer = if settings.summary_engine == "cloud" {
-            let target = self.cloud_target(&settings).map_err(|e| {
-                if locale == "en" {
-                    "Check the cloud provider, model and saved API key, or switch to built-in AI.".to_string()
-                } else {
-                    e
-                }
-            })?;
+            let target = self.cloud_target(&settings)?;
             let mut policy = lock(&self.store)
                 .get_session(session_id)
                 .map_err(|e| e.to_string())?
@@ -521,12 +500,7 @@ impl AppState {
             };
             let mut worker = lock(&self.worker);
             if self.active_session_id().as_deref() != Some(session_id) {
-                return Err((if locale == "en" {
-                    "The recording has ended"
-                } else {
-                    "録音は終了しました"
-                })
-                .into());
+                return Err(crate::messages::recording_ended(&locale).into());
             }
             worker
                 .answer(
@@ -544,22 +518,13 @@ impl AppState {
             self.ask_live_builtin(&settings, session_id, messages, locale)?
         };
         if self.active_session_id().as_deref() != Some(session_id) {
-            return Err((if locale == "en" {
-                "The recording has ended"
-            } else {
-                "録音は終了しました"
-            })
-            .into());
+            return Err(crate::messages::recording_ended(&locale).into());
         }
         Some(answer.trim())
             .filter(|answer| !answer.is_empty())
             .map(str::to_owned)
             .ok_or_else(|| {
-                (if locale == "en" {
-                    "The AI returned an empty answer"
-                } else {
-                    "AI の回答が空でした"
-                })
+                (crate::messages::empty_answer(&locale))
                 .to_owned()
             })
     }
@@ -572,12 +537,7 @@ impl AppState {
         locale: &str,
     ) -> Result<String, String> {
         if self.active_session_id().as_deref() != Some(session_id) {
-            return Err((if locale == "en" {
-                "The recording has ended"
-            } else {
-                "録音は終了しました"
-            })
-            .into());
+            return Err(crate::messages::recording_ended(&locale).into());
         }
         self.builtin_chat(&settings.llm_model_id, messages, 512, Duration::from_secs(90))
     }

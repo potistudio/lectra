@@ -1,3 +1,4 @@
+mod messages;
 pub mod asr_runtime;
 mod crispasr_engine;
 pub mod audio_capture;

@@ -6,7 +6,8 @@ import {
   AsrRuntimeStatus,
   AsrRuntimeVariant,
 } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { formatDownloadBytes } from "./QuantizationSelector";
 import { StatusBadge, StatusTone, SymIcon, SymbolName } from "./SerendieControls";
 
@@ -48,7 +49,8 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
   onRunSelfTest,
 }) => {
   const reactId = useId();
-  const t = getMessages(locale);
+  const t = useMessages();
+  const { t: translate } = useTranslation();
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [internalSelectedVariant, setInternalSelectedVariant] = useState<AsrRuntimeVariant | null>(null);
@@ -122,7 +124,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
 
   const threadsText =
     detection && detection.performance_cores !== null
-      ? t.asrRuntime.threadsValue.replace("{n}", String(detection.performance_cores))
+      ? translate("asrRuntime.threadsValue", { n: detection.performance_cores })
       : t.asrRuntime.threadsUnknown;
 
   const advancedPanelId = `asr-runtime-advanced-${reactId}`;
@@ -137,7 +139,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
               <div className="runtime-meta-value">{gpu.name}</div>
               <div className="muted">
                 {gpu.cuda_unsupported_reason
-                  ? t.asrRuntime.cudaUnavailable.replace("{reason}", gpu.cuda_unsupported_reason)
+                  ? translate("asrRuntime.cudaUnavailable", { reason: gpu.cuda_unsupported_reason })
                   : t.asrRuntime.cudaAvailable}
               </div>
             </div>
@@ -157,11 +159,11 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
     const size = formatDownloadBytes(chosenVariantInfo.download_bytes);
     if (state === "installed") {
       if (status?.variant === activeChosenVariant) {
-        return t.asrRuntime.reinstall.replace("{engine}", engine).replace("{size}", size);
+        return translate("asrRuntime.reinstall", { engine, size });
       }
-      return t.asrRuntime.switchAndInstall.replace("{engine}", engine).replace("{size}", size);
+      return translate("asrRuntime.switchAndInstall", { engine, size });
     }
-    return t.asrRuntime.installSelected.replace("{engine}", engine).replace("{size}", size);
+    return translate("asrRuntime.installSelected", { engine, size });
   };
 
   return (
@@ -331,7 +333,7 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
       {!busy && status?.notice && (
         <Banner
           type="warning"
-          title={locale === "ja" ? "注意" : "Notice"}
+          title={translate("common.caution")}
           description={status.notice}
         />
       )}
@@ -356,9 +358,10 @@ export const AsrRuntimePanel: React.FC<AsrRuntimePanelProps> = ({
             leftIcon={<SymIcon name="download" size="xs" />}
             onClick={() => onInstall(detection.variant)}
           >
-            {t.asrRuntime.installPrimary
-              .replace("{engine}", variantLabel(detection.variant))
-              .replace("{size}", formatDownloadBytes(detectedVariantInfo.download_bytes))}
+            {translate("asrRuntime.installPrimary", {
+              engine: variantLabel(detection.variant),
+              size: formatDownloadBytes(detectedVariantInfo.download_bytes),
+            })}
           </Button>
         )}
 

@@ -39,11 +39,13 @@ pub struct AutoProcessReport {
 /// Why the configured summary engine may not run automatically (None = it may).
 /// Respects the engine the user explicitly configured in settings (including `cloud`).
 pub fn auto_summary_block_reason(summary_engine: &str) -> Option<String> {
+    auto_summary_block_reason_localized(summary_engine, "ja")
+}
+
+pub fn auto_summary_block_reason_localized(summary_engine: &str, locale: &str) -> Option<String> {
     match summary_engine {
         "extractive" | "builtin" | "cloud" => None,
-        other => Some(format!(
-            "未対応の要約エンジンです（{other}） / unsupported summary engine: {other}"
-        )),
+        other => Some(crate::messages::unsupported_engine(locale, &other)),
     }
 }
 
@@ -193,8 +195,11 @@ pub(crate) fn summarize(
     skipped: &mut Option<String>,
     retry: bool,
 ) -> Option<Job> {
-    let engine = match state.get_app_settings() {
-        Ok(s) => s.summary_engine,
+    let (engine, locale) = match state.get_app_settings() {
+        Ok(s) => (
+            s.summary_engine,
+            s.language,
+        ),
         Err(e) => {
             *skipped = Some(e);
             return None;
@@ -221,7 +226,7 @@ pub(crate) fn summarize(
         {
             return Some(job);
         }
-        let block = auto_summary_block_reason(&engine);
+        let block = auto_summary_block_reason_localized(&engine, &locale);
         let next = if block.is_some() { JobStatus::Cancelled } else { JobStatus::Running };
         match store.update_job_status(&job.job_id, next, None, block.as_deref()) {
             Ok(job) => (job, block),

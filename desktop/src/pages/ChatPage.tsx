@@ -12,7 +12,8 @@ import {
   onChatProgress,
 } from "../api/client";
 import { GenerationProgressCard, formatTokenUsage } from "../components/GenerationProgressCard";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { SerendieSelect, SymIcon } from "../components/SerendieControls";
 import { useFollowBottom } from "../hooks/useFollowBottom";
 import { StreamedMarkdown } from "../components/StreamedMarkdown";
@@ -103,7 +104,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   localModelId,
   onOpenSession,
 }) => {
-  const t = getMessages(locale);
+  const t = useMessages();
+  const { t: translate } = useTranslation();
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(true);
@@ -278,7 +280,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         const created = await desktopApi.createChatSession(
           titleFromQuestion(q) || t.chat.untitledChat,
           courseFilter === "all" ? null : courseFilter,
-          provider
+          provider,
+          locale
         );
         sessionId = created.chat_id;
         setActiveChatId(sessionId);
@@ -321,13 +324,13 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         } else {
           note = {
             type: "warning",
-            text: t.chat.fallbackNote.replace("{reason}", out.fallback_reason ?? ""),
+            text: translate("chat.fallbackNote", { reason: out.fallback_reason ?? "" }),
           };
         }
       } else if (out.withheld_sessions > 0) {
         note = {
           type: "information",
-          text: t.chat.withheldNote.replace("{count}", String(out.withheld_sessions)),
+          text: translate("chat.withheldNote", { count: out.withheld_sessions }),
         };
       }
       assistantMsg = {
@@ -351,7 +354,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         content: "",
         note: {
           type: isCancelled ? "information" : "warning",
-          text: isCancelled ? t.chat.cancelled : t.chat.failed.replace("{reason}", errStr),
+          text: isCancelled ? t.chat.cancelled : translate("chat.failed", { reason: errStr }),
         },
         stats: stats(),
       };
@@ -423,7 +426,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                     >
                       <span className="chat-session-title">{s.title}</span>
                       <span className="muted mono tabular-nums chat-session-meta">
-                        {s.updated_at.slice(0, 10)} · {t.chat.messageCount.replace("{count}", String(s.message_count))}
+                        {s.updated_at.slice(0, 10)} · {translate("chat.messageCount", { count: s.message_count })}
                       </span>
                     </button>
                     <IconButton

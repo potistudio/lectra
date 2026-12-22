@@ -1767,6 +1767,16 @@ impl LocalStore {
     /// Soft- or hard-delete a session. Never deletes anything on remote destinations
     /// (no automatic remote deletion); the report spells out which copies may remain.
     pub fn delete_session(&self, session_id: &str, mode: DeleteMode) -> StorageResult<DeletionReport> {
+        self.delete_session_localized(session_id, mode, "ja")
+    }
+
+    /// Locale-aware variant: `locale == "en"` emits English residual notices.
+    pub fn delete_session_localized(
+        &self,
+        session_id: &str,
+        mode: DeleteMode,
+        locale: &str,
+    ) -> StorageResult<DeletionReport> {
         let (_session, deleted_at) = self.get_session_any(session_id)?;
         let synced = self.synced_destinations(session_id)?;
         let now = Utc::now().to_rfc3339();
@@ -1780,15 +1790,9 @@ impl LocalStore {
             params![now, session_id],
         )?;
 
-        let mut notices = vec![
-            "OSのバックアップ（Time Machine / ファイル履歴など）や、ユーザーが書き出し・コピーしたファイルはこの操作では削除されません。".to_string(),
-            "exports/ などに書き出したファイルは自動削除されません。必要に応じて手動で削除してください。".to_string(),
-        ];
+        let mut notices = vec![crate::messages::backup_copies(locale).into(), crate::messages::export_copies(locale).into()];
         for dest in &synced {
-            notices.push(format!(
-                "同期先 {} 上のコピーは自動削除されません（自動削除なし）。必要であれば同期先で手動削除してください。",
-                dest
-            ));
+            notices.push(crate::messages::sync_copy(locale, &dest));
         }
 
         let local_files_removed = match mode {
@@ -1800,8 +1804,8 @@ impl LocalStore {
                     )?;
                 }
                 notices.push(
-                    "ソフト削除です。ローカルの音声・文字起こし・要約は保持され、復元できます。完全に消去するには完全削除を実行してください。"
-                        .to_string(),
+                    crate::messages::trashed(locale)
+                    .to_string(),
                 );
                 false
             }
@@ -1828,7 +1832,8 @@ impl LocalStore {
                     fs::remove_dir_all(&dir)?;
                 }
                 notices.push(
-                    "完全削除しました。ローカルの音声・文字起こし・要約・ジョブ・未送信の同期キューを削除しました。".to_string(),
+                    crate::messages::deleted(locale)
+                    .to_string(),
                 );
                 true
             }
@@ -1984,7 +1989,7 @@ impl LocalStore {
     ) -> StorageResult<ChatSessionSummary> {
         let clean_title: String = title.trim().chars().take(120).collect();
         let clean_title = if clean_title.is_empty() {
-            "新しいチャット".to_string()
+            "New Chat".to_string()
         } else {
             clean_title
         };

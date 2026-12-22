@@ -242,38 +242,21 @@ pub async fn test_cloud_llm_connection(
 ) -> Result<CloudTestResult, String> {
     blocking(app, move |s| {
         let start = std::time::Instant::now();
-        let en = locale.as_deref() == Some("en");
+        let locale = locale.as_deref().unwrap_or("ja");
         let result = (|| -> Result<(), String> {
             let trimmed_base_url = base_url.as_deref().map(str::trim).filter(|v| !v.is_empty());
             if !crate::settings::CLOUD_PROVIDERS.contains(&provider.as_str())
                 || (provider != "custom" && trimmed_base_url.is_some())
             {
-                return Err((if en {
-                    "Unsupported provider or custom endpoint"
-                } else {
-                    "未対応のプロバイダまたは接続先です"
-                })
-                .into());
+                return Err(crate::messages::provider_unsupported(locale).into());
             }
             if provider == "custom" {
-                let url = trimmed_base_url.ok_or(if en {
-                    "Base URL is required for custom endpoints"
-                } else {
-                    "カスタムエンドポイントの Base URL を入力してください"
-                })?;
+                let url = trimmed_base_url.ok_or(crate::messages::url_required(locale))?;
                 crate::settings::validate_cloud_base_url(url, false).map_err(|_| {
-                    if en {
-                        "Base URL must start with http:// or https://"
-                    } else {
-                        "Base URL は http:// または https:// で始まる有効な URL を入力してください"
-                    }
+                    crate::messages::url_scheme(locale)
                 })?;
             }
-            let key = crate::secrets::get_api_key(&provider)?.ok_or(if en {
-                "No saved API key"
-            } else {
-                "API キーが登録されていません"
-            })?;
+            let key = crate::secrets::get_api_key_localized(&provider, locale)?.ok_or(crate::messages::no_key(locale))?;
             let mut params = serde_json::json!({
                 "provider": provider, "model_id": model_id, "api_key": key,
                 "is_cloud_provider": true,
@@ -295,11 +278,7 @@ pub async fn test_cloud_llm_connection(
             model_id,
             latency_ms: start.elapsed().as_millis() as u64,
             message: result.err().unwrap_or_else(|| {
-                if en {
-                    "Connected".into()
-                } else {
-                    "接続しました".into()
-                }
+                crate::messages::connected(locale).into()
             }),
         })
     })

@@ -8,6 +8,8 @@ import {
   createDefaultPolicy,
 } from "@lectra/schema";
 
+import { getMessages, translate, type Locale } from "../i18n";
+
 export interface AuditEntry {
   id: string;
   timestamp: string;
@@ -95,7 +97,7 @@ const DEMO_SNAPSHOT: ServerDashboardSnapshot = {
       session_id: "a19cbf88-d61b-4ed5-9781-8794a9112ca5",
       device_id: "65d0d711-48cb-4097-9f9c-6c19cb0277df",
       source: "zoom",
-      title: "科学技術社会論 第10回（デモ表示）",
+      title: "",
       course_id: "c1111111-1111-4111-8111-111111111111",
       started_at: "2026-12-08T00:00:00Z",
       ended_at: "2026-12-08T01:30:00Z",
@@ -146,24 +148,33 @@ async function parseError(res: Response): Promise<string> {
   }
 }
 
+function localizeDemoSnapshot(snapshot: ServerDashboardSnapshot, locale: Locale): ServerDashboardSnapshot {
+  const msgs = getMessages(locale);
+  return {
+    ...snapshot,
+    sessions: snapshot.sessions.map((s) => ({ ...s, title: msgs.demoSessionTitle })),
+  };
+}
+
 export const serverApi = {
-  demoSnapshot(): ServerDashboardSnapshot {
-    return structuredClone(DEMO_SNAPSHOT);
+  demoSnapshot(locale: Locale = "ja"): ServerDashboardSnapshot {
+    return localizeDemoSnapshot(structuredClone(DEMO_SNAPSHOT), locale);
   },
 
-  async loadSnapshot(token: string): Promise<ServerDashboardSnapshot> {
+  async loadSnapshot(token: string, locale: Locale = "ja"): Promise<ServerDashboardSnapshot> {
+    const msgs = getMessages(locale);
     if (!token.trim()) {
       return {
-        ...structuredClone(DEMO_SNAPSHOT),
+        ...localizeDemoSnapshot(structuredClone(DEMO_SNAPSHOT), locale),
         live: false,
-        authError: "API へ接続するには管理者またはデバイスの Bearer トークンを入力してください（現在はデモ表示中）。",
+        authError: msgs.errors.tokenRequired,
       };
     }
 
     const headers = authHeaders(token);
     const capRes = await fetch("/v1/capabilities", { headers });
     if (!capRes.ok) {
-      throw new Error(`認証または接続エラー: ${await parseError(capRes)}`);
+      throw new Error(translate(locale, "errors.authOrConnection", { detail: await parseError(capRes) }));
     }
     const capData = await capRes.json();
 
@@ -175,8 +186,8 @@ export const serverApi = {
       fetch("/v1/admin/stats", { headers }),
     ]);
 
-    if (!sessRes.ok) throw new Error(`セッション取得失敗: ${await parseError(sessRes)}`);
-    if (!devRes.ok) throw new Error(`端末一覧取得失敗: ${await parseError(devRes)}`);
+    if (!sessRes.ok) throw new Error(translate(locale, "errors.sessionsFetchFailed", { detail: await parseError(sessRes) }));
+    if (!devRes.ok) throw new Error(translate(locale, "errors.devicesFetchFailed", { detail: await parseError(devRes) }));
 
     const sessionsJson = await sessRes.json();
     const devicesJson = await devRes.json();
@@ -221,37 +232,37 @@ export const serverApi = {
     };
   },
 
-  async createPairingCode(token: string): Promise<{ code: string; expires_at: string }> {
+  async createPairingCode(token: string, locale: Locale = "ja"): Promise<{ code: string; expires_at: string }> {
     const res = await fetch("/v1/devices/pairing-codes", {
       method: "POST",
       headers: authHeaders(token, true),
       body: JSON.stringify({}),
     });
-    if (!res.ok) throw new Error(`ペアリングコード発行失敗: ${await parseError(res)}`);
+    if (!res.ok) throw new Error(translate(locale, "errors.pairingCodeFailed", { detail: await parseError(res) }));
     return res.json();
   },
 
-  async revokeDevice(token: string, deviceId: string): Promise<void> {
+  async revokeDevice(token: string, deviceId: string, locale: Locale = "ja"): Promise<void> {
     const res = await fetch(`/v1/devices/${encodeURIComponent(deviceId)}`, {
       method: "DELETE",
       headers: authHeaders(token),
     });
     if (!res.ok && res.status !== 204) {
-      throw new Error(`端末失効失敗: ${await parseError(res)}`);
+      throw new Error(translate(locale, "errors.revokeFailed", { detail: await parseError(res) }));
     }
   },
 
-  async setSessionMcpAllowed(token: string, sessionId: string, mcpAllowed: boolean): Promise<SessionMetadata> {
+  async setSessionMcpAllowed(token: string, sessionId: string, mcpAllowed: boolean, locale: Locale = "ja"): Promise<SessionMetadata> {
     const res = await fetch(`/v1/sessions/${encodeURIComponent(sessionId)}/mcp`, {
       method: "PATCH",
       headers: authHeaders(token, true),
       body: JSON.stringify({ mcp_allowed: mcpAllowed }),
     });
-    if (!res.ok) throw new Error(`MCP 公開設定の更新失敗: ${await parseError(res)}`);
+    if (!res.ok) throw new Error(translate(locale, "errors.mcpUpdateFailed", { detail: await parseError(res) }));
     return res.json();
   },
 
-  async search(query: string, token: string, live: boolean, sessions: SessionMetadata[]): Promise<SearchHit[]> {
+  async search(query: string, token: string, live: boolean, sessions: SessionMetadata[], locale: Locale = "ja"): Promise<SearchHit[]> {
     const trimmed = query.trim();
     if (!trimmed) return [];
     if (live) {
@@ -260,7 +271,7 @@ export const serverApi = {
         headers: authHeaders(token, true),
         body: JSON.stringify({ query: trimmed, mode: "hybrid", limit: 20 }),
       });
-      if (!res.ok) throw new Error(`検索失敗: ${await parseError(res)}`);
+      if (!res.ok) throw new Error(translate(locale, "errors.searchFailed", { detail: await parseError(res) }));
       const data = await res.json();
       return data.results ?? [];
     }
@@ -274,7 +285,7 @@ export const serverApi = {
         title: s.title,
         start_ms: 0,
         end_ms: 0,
-        excerpt: `${s.title}（オフラインデモ検索結果）`,
+        excerpt: translate(locale, "searchOfflineExcerpt", { title: s.title }),
         score: 0.5,
       }));
   },

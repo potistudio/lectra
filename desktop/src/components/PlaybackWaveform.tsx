@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatMsShort } from "@lectra/schema";
 import { IconButton } from "@serendie/ui";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
 import { SymIcon } from "./SerendieControls";
 
 const MAX_WAVEFORM_PEAKS = 32_768;
@@ -83,7 +83,7 @@ export const PlaybackWaveform: React.FC<PlaybackWaveformProps> = React.memo(({
   ariaLabel,
   onSeek,
 }) => {
-  const t = getMessages(locale);
+  const t = useMessages();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overviewRef = useRef<HTMLDivElement | null>(null);

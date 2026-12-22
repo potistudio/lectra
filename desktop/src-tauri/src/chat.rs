@@ -452,12 +452,7 @@ impl AppState {
     ) -> Result<ChatAnswer, String> {
         let question = question.trim();
         if question.is_empty() || question.chars().count() > 2000 {
-            return Err((if locale == "en" {
-                "Enter a question of 1–2,000 characters"
-            } else {
-                "質問を1〜2,000文字で入力してください"
-            })
-            .into());
+            return Err(crate::messages::question_length(&locale).into());
         }
         let is_cloud = provider == "cloud";
         let settings = self.get_app_settings()?;
@@ -680,11 +675,14 @@ pub(crate) async fn create_chat_session(
     title: Option<String>,
     course_id: Option<String>,
     provider: Option<String>,
+    locale: Option<String>,
 ) -> Result<ChatSessionSummary, String> {
+    let default_title = crate::messages::new_chat(locale.as_deref().unwrap_or("ja"));
+    let title: Option<String> = title.filter(|t| !t.trim().is_empty());
     blocking(app, move |s| {
         lock(&s.store)
             .create_chat_session(
-                title.as_deref().unwrap_or("新しいチャット"),
+                title.as_deref().unwrap_or(default_title),
                 course_id.as_deref(),
                 provider.as_deref().unwrap_or("local"),
             )

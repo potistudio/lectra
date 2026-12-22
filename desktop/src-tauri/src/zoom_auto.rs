@@ -71,7 +71,8 @@ pub fn run_loop(app: AppHandle) {
                     if let Some(url) = m.online_url.as_deref() {
                         timetable_joiner.mark_attempted(&m.occurrence_key);
                         let prefs = crate::zoom_join::ZoomJoinPrefs::from_settings(&settings);
-                        let event = match crate::zoom_join::join_online_class(url, prefs) {
+                        let locale = settings.language.as_str();
+                        let event = match crate::zoom_join::join_online_class(url, prefs, locale) {
                             Ok(()) => AutoEvent {
                                 kind: "joined",
                                 source: "timetable",
@@ -129,10 +130,14 @@ pub fn run_loop(app: AppHandle) {
                     let title = status
                         .suggested_title
                         .filter(|t| settings.zoom_auto_fill_title && !crate::zoom_window::is_generic_meeting_title(t))
-                        .unwrap_or_else(|| format!("Zoom 会議 {}", chrono::Local::now().format("%Y-%m-%d %H:%M")));
+                        .unwrap_or_else(|| {
+                            let prefix = crate::messages::zoom_meeting(&settings.language);
+                            format!("{} {}", prefix, chrono::Local::now().format("%Y-%m-%d %H:%M"))
+                        });
                     (title, status.matched_course_id.clone())
                 };
-                let started = crate::commands::zoom_capture_source().and_then(|source| {
+                let locale = settings.language.as_str();
+                let started = crate::commands::zoom_capture_source(locale).and_then(|source| {
                     state.start_recording(&title, course_id, vec![], Some(source))
                 });
                 Some(match started {
@@ -201,7 +206,7 @@ pub fn run_loop(app: AppHandle) {
                 // Online class: record Zoom's own audio (Windows / macOS 14.2+ / Linux) when
                 // Zoom is running; otherwise fall back to the microphone.
                 let source = if m.is_online {
-                    crate::commands::zoom_capture_source()
+                    crate::commands::zoom_capture_source(settings.language.as_str())
                         .unwrap_or(crate::audio_capture::CaptureSource::DefaultInput)
                 } else {
                     crate::audio_capture::CaptureSource::DefaultInput

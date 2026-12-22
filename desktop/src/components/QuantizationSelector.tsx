@@ -1,7 +1,8 @@
 import React from "react";
 import { RadioButton, RadioGroup } from "@serendie/ui";
 import { QuantizationOption } from "../api/client";
-import { Locale, getMessages } from "../i18n";
+import { Locale, useMessages } from "../i18n";
+import { useTranslation } from "react-i18next";
 import { StatusBadge, SymIcon } from "./SerendieControls";
 
 interface QuantizationSelectorProps {
@@ -44,7 +45,8 @@ export const QuantizationSelector: React.FC<QuantizationSelectorProps> = ({
   readOnly = false,
   onChange,
 }) => {
-  const t = getMessages(locale);
+  const t = useMessages();
+  const { t: translate } = useTranslation();
 
   if (options.length === 0) return null;
 
@@ -150,31 +152,31 @@ export const QuantizationSelector: React.FC<QuantizationSelectorProps> = ({
             const selected = selectable && q.id === value;
             const memoryText =
               q.peak_memory_bytes !== null
-                ? t.quantization.approxMemory.replace("{size}", formatMemoryBytes(q.peak_memory_bytes))
+                ? translate("quantization.approxMemory", { size: formatMemoryBytes(q.peak_memory_bytes) })
                 : t.quantization.notAvailable;
 
             const cerNote = q.wer_percent === null ? extractCerNote(q.source_note) : null;
             const werText =
               q.wer_percent !== null
-                ? t.quantization.werValue.replace("{value}", q.wer_percent.toFixed(2))
+                ? translate("quantization.werValue", { value: q.wer_percent.toFixed(2) })
                 : cerNote
-                  ? t.quantization.cerFallback.replace("{cer}", cerNote)
+                  ? translate("quantization.cerFallback", { cer: cerNote })
                   : t.quantization.notAvailable;
             const cerText =
               q.cer_percent !== undefined && q.cer_percent !== null
-                ? t.quantization.cerValue.replace("{value}", q.cer_percent.toFixed(1))
+                ? translate("quantization.cerValue", { value: q.cer_percent.toFixed(1) })
                 : t.quantization.notAvailable;
             const refText =
               q.same_as_reference_percent !== null
-                ? t.quantization.sameAsRef.replace("{value}", q.same_as_reference_percent.toFixed(1))
+                ? translate("quantization.sameAsRef", { value: q.same_as_reference_percent.toFixed(1) })
                 : t.quantization.notAvailable;
             const llmScoreText =
               q.benchmark_score !== undefined && q.benchmark_score !== null
-                ? t.quantization.scoreValue.replace("{value}", q.benchmark_score.toFixed(1))
+                ? translate("quantization.scoreValue", { value: q.benchmark_score.toFixed(1) })
                 : t.quantization.notAvailable;
             const llmSecondaryText =
               q.secondary_score !== undefined && q.secondary_score !== null
-                ? t.quantization.scoreValue.replace("{value}", q.secondary_score.toFixed(1))
+                ? translate("quantization.scoreValue", { value: q.secondary_score.toFixed(1) })
                 : t.quantization.notAvailable;
 
             return (

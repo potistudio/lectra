@@ -16,28 +16,40 @@ fn entry(provider: &str) -> Result<keyring::Entry, String> {
 }
 
 pub fn set_api_key(provider: &str, key: &str) -> Result<(), String> {
+    set_api_key_localized(provider, key, "ja")
+}
+
+pub fn set_api_key_localized(provider: &str, key: &str, locale: &str) -> Result<(), String> {
     let key = key.trim();
     if key.is_empty() {
-        return Err("API キーが空です".into());
+        return Err(crate::messages::empty_key(locale).into());
     }
     if key.len() > 512 || key.chars().any(char::is_whitespace) {
-        return Err("API キーの形式が正しくありません".into());
+        return Err(crate::messages::invalid_key(locale).into());
     }
-    entry(provider)?.set_password(key).map_err(|e| format!("OS のキーストアに保存できませんでした: {e}"))
+    entry(provider)?.set_password(key).map_err(|e| crate::messages::save_key(locale, &e))
 }
 
 pub fn get_api_key(provider: &str) -> Result<Option<String>, String> {
+    get_api_key_localized(provider, "ja")
+}
+
+pub fn get_api_key_localized(provider: &str, locale: &str) -> Result<Option<String>, String> {
     match entry(provider)?.get_password() {
         Ok(k) => Ok(Some(k)),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("OS のキーストアを読めませんでした: {e}")),
+        Err(e) => Err(crate::messages::read_key(locale, &e)),
     }
 }
 
 pub fn delete_api_key(provider: &str) -> Result<(), String> {
+    delete_api_key_localized(provider, "ja")
+}
+
+pub fn delete_api_key_localized(provider: &str, locale: &str) -> Result<(), String> {
     match entry(provider)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("OS のキーストアから削除できませんでした: {e}")),
+        Err(e) => Err(crate::messages::delete_key(locale, &e)),
     }
 }
 
