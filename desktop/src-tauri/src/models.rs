@@ -400,7 +400,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             language: "ja".into(),
-            theme: "system".into(),
+            theme: "dark".into(),
             auto_record_enabled: false, // SPEC-01 §3.1 初期状態は自動録音OFF
             microphone_enabled: false,  // SPEC-01 §3.3 マイクは初期OFF
             reconnect_grace_ms: 30_000,

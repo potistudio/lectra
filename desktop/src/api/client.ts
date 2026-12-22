@@ -855,7 +855,7 @@ let demoMeterLevels = EMPTY_METER_LEVELS;
 let demoSettings: LocalSettingsState = {
   onboardingCompleted: false,
   language: "ja",
-  theme: "light",
+  theme: "dark",
   aiProfile: "local_standard",
   cloudProvider: "openai",
   cloudModelId: "gpt-5.4-mini",
@@ -1092,7 +1092,7 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
   return {
     onboardingCompleted: Boolean(raw.onboarding_completed),
     language: raw.language === "en" ? "en" : "ja",
-    theme: raw.theme === "dark" ? "dark" : "light",
+    theme: raw.theme === "light" ? "light" : "dark",
     aiProfile: (raw.ai_profile as AiProfile) ?? "local_standard",
     cloudProvider: String(raw.cloud_provider ?? "openai"),
     cloudModelId: String(raw.cloud_model_id ?? "gpt-5.4-mini"),

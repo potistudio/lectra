@@ -84,7 +84,7 @@ const moonshineOptions = [
 const DEFAULT_SETTINGS: LocalSettingsState = {
   onboardingCompleted: false,
   language: "ja",
-  theme: "light",
+  theme: "dark",
   aiProfile: "local_standard",
   cloudProvider: "openai",
   cloudModelId: "gpt-5.4-mini",
@@ -125,7 +125,7 @@ export const App: React.FC = () => {
     () => Boolean(readOnboardingResumeState()?.reopened)
   );
   const [page, setPage] = useState<PageId>("home");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
