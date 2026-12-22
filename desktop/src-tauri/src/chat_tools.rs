@@ -1,8 +1,8 @@
 //! Read-only lecture tools for the AI chat. A cloud model calls these to look things up itself
 //! instead of being handed one fixed set of passages.
 //!
-//! The lectures in scope are fixed when the question is asked. Lectures whose policy does not
-//! allow cloud AI are never part of that scope, so no tool can list, search or read them.
+//! The lectures in scope are fixed when the question is asked. The caller (`chat.rs`)
+//! leaves out lectures that may not be sent to the cloud, so no tool can list, search or read them.
 //! Every excerpt carries a `[C<n>]` ref; refs map back to the recording as citations.
 
 use crate::chat::{plan_query, rank_hits, seg_text, ChatCitation};

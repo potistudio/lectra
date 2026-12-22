@@ -4,7 +4,8 @@
 //! release asset is downloaded from GitHub, checked against its published size and SHA-256, and
 //! extracted under `<data_dir>/runtimes/llama.cpp-<build>/<variant>/`.
 //!
-//! Variants: Windows x64 Vulkan (any GPU with a Vulkan driver) or CPU, macOS Apple Silicon (Metal).
+//! Variants: Windows x64 and Linux x64 / ARM64 with Vulkan (when a Vulkan loader is present) or CPU,
+//! macOS Apple Silicon (Metal) and Intel.
 //!
 //! `ensure_server` starts `llama-server` for one GGUF model as a hidden child bound to
 //! 127.0.0.1 on a free port with a random API key, and waits until the model is loaded. The
@@ -428,7 +429,7 @@ impl LlmRuntime {
         if cancel.load(Ordering::SeqCst) {
             return Err(Failure::Cancelled);
         }
-        // Windows zips are flat; the macOS archive has one top-level `llama-<build>/` directory.
+        // Windows zips are flat; the macOS / Linux archives have one top-level `llama-<build>/` directory.
         let exe = variant.exe_name();
         let unpacked = if extract.join(exe).is_file() {
             extract

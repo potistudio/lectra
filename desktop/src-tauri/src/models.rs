@@ -338,8 +338,8 @@ pub struct AppSettings {
     /// Requests per minute the cloud API accepts. `None`: the known limit of the endpoint, if any.
     #[serde(default)]
     pub cloud_requests_per_minute: Option<u32>,
-    /// Summarizer: `builtin` (llama.cpp, default) | `cloud` (`cloud_provider`, per-session permission
-    /// required) | `extractive` (built-in, no LLM) | `none` (disabled).
+    /// Summarizer: `builtin` (llama.cpp, default) | `cloud` (`cloud_provider`; choosing it
+    /// permits sending every session) | `extractive` (built-in, no LLM) | `none` (disabled).
     pub summary_engine: String,
     /// Fill the session title from the detected Zoom meeting window title.
     pub zoom_auto_fill_title: bool,
@@ -356,7 +356,7 @@ pub struct AppSettings {
     /// Course titles excluded from timetable auto-join (empty = all online courses enabled).
     #[serde(default)]
     pub timetable_auto_join_excluded_courses: Vec<String>,
-    /// Automatically click through Zoom's pre-join / computer audio confirmation dialogs (Windows).
+    /// Automatically click through Zoom's pre-join / computer audio confirmation dialogs (Windows / macOS).
     pub zoom_join_auto_confirm: bool,
     /// Preferred microphone state when joining Zoom via Lectra (`"mute"` | `"unmute"`).
     pub zoom_join_mic: String,

@@ -5,6 +5,8 @@
 //!   `VideoPreviewWndClass` + `VideoPreviewFitPanelClass`, legacy video preview, and "Join with
 //!   Computer Audio") via native MSAA (`IAccessible` / `oleacc.dll`), scoped strictly to
 //!   `Zoom.exe` windows and bounded by a 45-second timeout. No external subprocess is spawned.
+//! - On macOS the same dialogs are automated by an `osascript` child (System Events), also bounded
+//!   by 45 seconds and only when Accessibility is already granted. Not available on Linux.
 
 use crate::models::AppSettings;
 use crate::timetable::{open_online_url, sanitize_online_url};
@@ -243,7 +245,7 @@ pub(crate) fn classify_zoom_button(name: &str) -> Option<ZoomButtonKind> {
     None
 }
 
-/// Open an online class URL and (for Zoom on Windows when enabled) watch for the pre-join preview
+/// Open an online class URL and (for Zoom on Windows / macOS when enabled) watch for the pre-join preview
 /// and computer-audio dialogs to apply the user's mic/video preferences and click Join.
 pub fn join_online_class(url: &str, prefs: ZoomJoinPrefs) -> Result<(), String> {
     let clean = sanitize_online_url(Some(url)).ok_or_else(|| {

@@ -1,4 +1,4 @@
-//! Live microphone capture (SPEC-01 §3.3).
+//! Live audio capture: microphone and Zoom-only process audio (SPEC-01 §3.3).
 //!
 //! - `CaptureSource::DefaultInput` opens the OS default input device through `cpal`
 //!   (CoreAudio on macOS, WASAPI on Windows, ALSA/Pulse on Linux) on a dedicated thread that owns

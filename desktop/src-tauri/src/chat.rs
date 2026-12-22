@@ -1,7 +1,8 @@
 //! AI chat over recorded lectures.
 //!
-//! - `cloud`: the model looks things up itself with the read-only tools in `chat_tools`. Only
-//!   lectures that allow cloud AI are visible to those tools (Default Deny). A model that cannot
+//! - `cloud`: the model looks things up itself with the read-only tools in `chat_tools`. All
+//!   lectures in scope are visible to those tools when `cloud` is the summary engine chosen in
+//!   settings, otherwise only those whose policy allows cloud AI (Default Deny). A model that cannot
 //!   call tools gets the retrieved passages described below instead.
 //! - `local`: the built-in model from settings (loopback only) always gets retrieved passages;
 //!   small models are not reliable at calling tools.
@@ -551,7 +552,7 @@ impl AppState {
                     "model_id": target.model_id,
                     "is_cloud": target.is_cloud(),
                 }));
-                // Every passage sent here is from a session that allows it (cloud) or stays local.
+                // Cloud: `sessions` was already limited to what may be sent (see above). Local: stays here.
                 let policy = SessionPolicy { cloud_ai_allowed: is_cloud, ..Default::default() };
                 self.prepare_target(target).and_then(|(target, _lease)| {
                     lock(&self.worker)

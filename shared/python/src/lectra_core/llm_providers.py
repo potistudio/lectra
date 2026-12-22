@@ -11,7 +11,7 @@ text/thinking generated so far, so the desktop can show that generation is alive
 
 Network rules (README "Default Deny"):
 - The built-in llama.cpp server is only ever contacted on a loopback address.
-- Cloud adapters refuse to run unless the session policy allows cloud AI.
+- Cloud adapters refuse to run unless the policy passed with the request allows cloud AI.
 - API keys are only placed in request headers and are scrubbed from every error message.
 """
 

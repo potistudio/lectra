@@ -31,7 +31,7 @@ lectra/                      pnpm workspace（shared/schema, desktop, server/web
 │   │   ├── permissions.rs / zoom_window.rs   OS 権限・Zoom 検出（OS 別 cfg あり）
 │   │   ├── exporter.rs / local_summary.rs / sync_outbox.rs / settings.rs / policy.rs
 │   │   └── tests_backend.rs / tests_model_manager.rs   Rust テスト
-│   ├── native/              OS 別キャプチャ足場（macOS Core Audio Tap / Windows WASAPI Loopback）
+│   ├── native/              OS 別キャプチャの参考コード（ビルド対象外。実装は src-tauri の macos_bridge.m / audio_capture.rs）
 │   └── worker/              lectra_worker: プロセス分離推論ワーカー（stdio JSON-lines）
 └── server/                  任意接続サーバー（FastAPI API, MCP, web 管理画面, docker-compose）
 ```
@@ -43,7 +43,7 @@ lectra/                      pnpm workspace（shared/schema, desktop, server/web
   必要ならブラウザデモ側の挙動も合わせる、の 4 点をセットで変更する。
 - **Rust → ワーカー**: `worker_bridge.rs` が `uv run ... python -m lectra_worker.main` を遅延起動。
   プロトコルは `worker/src/lectra_worker/main.py` 冒頭の docstring 参照
-  （methods: `health | summarize | embed`）。文字起こしは Rust から CrispASR を呼び出す。
+  （methods: `health | summarize | answer | embed | test_cloud`）。文字起こしは Rust から CrispASR を呼び出す。
   ワーカーの stdout はプロトコル専用。ログは stderr へ。ワーカーが落ちても録音は止めない設計を維持する。
 - **バンドル**: `tauri.conf.json` の `resources` でワーカーと `shared/python` の `lectra_core` を同梱。
   ワーカーや lectra-core のファイル構成を変える場合はここも更新する。

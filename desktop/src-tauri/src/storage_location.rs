@@ -1,7 +1,7 @@
 //! User-chosen save locations.
 //!
-//! - The **app folder** (resolved at start-up, see `lib.rs`) is fixed. It holds the CrispASR
-//!   runtimes, temporary files and `storage.json`, the pointer to the other locations.
+//! - The **app folder** (resolved at start-up, see `lib.rs`) is fixed. It holds the CrispASR,
+//!   llama.cpp and Python runtimes, temporary files and `storage.json`, the pointer to the other locations.
 //! - The **recordings location** holds the database, recordings and exports. Default: the app
 //!   folder (so existing installs keep working unchanged).
 //! - The **models location** is `AppSettings::models_dir_override` (default `<app>/models`).

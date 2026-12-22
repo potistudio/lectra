@@ -1,4 +1,5 @@
-//! Cloud API keys in the OS secure store (macOS Keychain / Windows Credential Manager).
+//! Cloud API keys in the OS secure store (macOS Keychain / Windows Credential Manager /
+//! Linux Secret Service).
 //!
 //! Keys never touch app settings, SQLite, logs or the UI: the UI can only set, delete, or ask
 //! whether a key is configured. The key is read only right before a cloud request is sent.

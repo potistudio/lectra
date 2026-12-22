@@ -155,6 +155,7 @@ impl RecordingController {
     }
 
     /// Handle Zoom Plugin SDK meeting notifications (deduplication, reconnect grace, no bypass).
+    /// No SDK is connected yet, so only tests call this; the app detects meetings in `zoom_window.rs`.
     pub fn handle_zoom_event(&mut self, event: &ZoomMeetingEvent) -> ZoomDetectorAction {
         if !self.sdk_available {
             return ZoomDetectorAction::FallbackToManual {

@@ -1,10 +1,10 @@
-//! Automatic local processing after a recording or an audio import is saved: CrispASR
+//! Automatic processing after a recording or an audio import is saved: CrispASR
 //! transcription first, then a summary of the new transcript (SPEC-01 ordinary flow).
 //!
 //! - Runs on its own thread, so the stop/import commands return immediately.
-//! - Local engines only (Default Deny): transcription is the native CrispASR path
-//!   (`AppState::transcribe_session`), the summary runs only when the summary engine is local
-//!   (`extractive` or `builtin`); a cloud engine is never called automatically.
+//! - Transcription is always the local CrispASR path (`AppState::transcribe_session`). The summary
+//!   uses the engine chosen in settings: with `cloud` (opt-in, never the default) the transcript is
+//!   sent to that provider automatically; no engine is ever swapped for a cloud one.
 //! - The summary starts only after the ASR job succeeded. Every outcome is visible through the
 //!   persistent jobs (`asr` / `summarize`) and the `session-processing-updated` event.
 //! - Original audio and the unedited ASR revision are never modified (only new rows are added).

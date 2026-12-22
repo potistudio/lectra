@@ -617,7 +617,7 @@ impl AppState {
         lock(&self.store).restore_revision(session_id, revision_id).map_err(err)
     }
 
-    /// Transcribe every stored chunk through the isolated worker. Worker failures mark the job
+    /// Transcribe every stored chunk with the local CrispASR server. Failures mark the job
     /// failed and keep the audio; they never affect the recorder.
     pub fn transcribe_session(
         &self,
@@ -779,8 +779,8 @@ impl AppState {
         }
     }
 
-    /// The configured cloud API. Callers MUST check the session policy first (Default Deny):
-    /// this reads the API key.
+    /// The configured cloud API. Callers MUST first check that cloud use is permitted (`cloud` chosen
+    /// in settings, or the session policy; Default Deny): this reads the API key.
     pub(crate) fn cloud_target(&self, settings: &AppSettings) -> Result<SummaryTarget, String> {
         let provider = settings
             .cloud_provider
@@ -816,7 +816,7 @@ impl AppState {
 
     /// Summarize the current revision with the engine chosen in settings. When the LLM (built-in /
     /// cloud) fails, the built-in extractive summary is saved instead and reported as a fallback,
-    /// so offline use never ends with nothing. A session without cloud permission is an error.
+    /// so offline use never ends with nothing. Choosing `cloud` in settings is the permission to send.
     pub fn create_local_summary(&self, session_id: &str, template_id: &str, use_worker: bool) -> Result<SummaryOutcome, String> {
         self.create_summary(session_id, template_id, use_worker, None, &|_| {})
     }
@@ -1182,8 +1182,9 @@ pub async fn create_course(app: AppHandle, name: String, code: Option<String>, t
 /// only receives chunks through `append_recording_chunk`.
 ///
 /// `audio_source`: `"mic"` (default) or `"zoom"`. `"zoom"` records only the audio of the running
-/// Zoom client (Windows process loopback, track `zoom`); it fails clearly if Zoom is not running
-/// or the OS is not supported yet. The microphone is never mixed in.
+/// Zoom client (process loopback on Windows, Process Tap on macOS 14.2+, PulseAudio / PipeWire on
+/// Linux; track `zoom`); it fails clearly if Zoom is not running. The microphone is never mixed into
+/// that track.
 #[tauri::command]
 pub async fn start_manual_recording(
     app: AppHandle,
@@ -1293,7 +1294,8 @@ pub async fn get_audio_level_report(app: AppHandle) -> Result<AudioLevelReport, 
 
 /// Base64 of a playable WAV for the session: recorded chunks are concatenated into one 16 kHz
 /// mono PCM WAV (gaps filled with silence so transcript timestamps line up); imported files
-/// are converted to WAV with macOS `afconvert` when needed, otherwise returned as-is.
+/// are converted to WAV with `afconvert` (macOS) or `ffmpeg` when possible, otherwise returned as-is.
+/// The UI plays through `prepare_session_audio` instead.
 #[tauri::command]
 pub async fn read_session_audio_wav(app: AppHandle, session_id: String) -> Result<String, String> {
     blocking(app, move |s| {
@@ -1737,7 +1739,7 @@ pub async fn complete_onboarding(app: AppHandle) -> Result<AppSettings, String> 
 
 // ---------------------------------------------------------------- native file dialogs (rfd)
 
-/// Native "open audio file" dialog. `None` when the user cancels.
+/// Native dialog to open an audio or video file. `None` when the user cancels.
 #[tauri::command]
 pub async fn pick_audio_file() -> Result<Option<String>, String> {
     let picked = rfd::AsyncFileDialog::new()
@@ -1842,8 +1844,8 @@ pub async fn request_accessibility_permission() -> Result<crate::permissions::Pe
         .map_err(|e| format!("background task failed: {}", e))
 }
 
-/// Open System Settings at an allowlisted privacy pane: `microphone`, `audio_capture` or
-/// `screen_recording`. Any other value is rejected (never opens caller-supplied URLs).
+/// Open System Settings at an allowlisted privacy pane: `microphone`, `audio_capture`,
+/// `screen_recording` or `accessibility`. Any other value is rejected (never opens caller-supplied URLs).
 #[tauri::command]
 pub async fn open_privacy_settings(kind: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || crate::permissions::open_privacy_settings(&kind))

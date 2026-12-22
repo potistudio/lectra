@@ -3,9 +3,9 @@
 //! - Recorded sessions: PCM WAV chunks are concatenated in timeline order into ONE WAV; gaps
 //!   between chunks (`start_ms` beyond the previous end) are filled with silence so transcript
 //!   timestamps line up with the player position.
-//! - Imported sessions (single mp3/m4a/flac chunk): converted to 16 kHz mono WAV with macOS
-//!   `/usr/bin/afconvert` when available, otherwise the original bytes are returned with their
-//!   real MIME type.
+//! - Imported sessions (single audio or video file): converted to 16 kHz mono WAV with
+//!   `/usr/bin/afconvert` on macOS or an installed `ffmpeg` elsewhere; when that is not possible the
+//!   original bytes are returned with their real MIME type.
 
 use crate::audio_capture::{encode_wav_pcm16, parse_pcm_wav};
 use crate::models::AudioChunk;
@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use thiserror::Error;
 
-/// Upper bound for the assembled payload (it travels to the WebView as base64).
+/// Upper bound for the assembled payload (it is built in memory before being cached on disk).
 pub const MAX_PLAYBACK_BYTES: u64 = 768 * 1024 * 1024;
 /// Silence inserted for a single gap is capped (corrupt metadata must not allocate GBs).
 const MAX_GAP_MS: i64 = 6 * 60 * 60 * 1000;

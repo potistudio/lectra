@@ -1,7 +1,7 @@
 //! Local, non-secret application settings stored as key/value JSON in SQLite `app_settings`.
 //!
 //! Secrets (API keys, OAuth tokens, server credentials, passwords) are NEVER stored here:
-//! they belong in the OS secure store (Keychain / Credential Manager, SPEC-01 §9, §11).
+//! they belong in the OS secure store (Keychain / Credential Manager / Secret Service, SPEC-01 §9, §11).
 //! `set_setting` rejects keys and values that look like credentials.
 
 use crate::models::AppSettings;

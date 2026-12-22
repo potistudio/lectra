@@ -1,5 +1,8 @@
 //! Windows 11 WASAPI Process Loopback capture scaffold (SPEC-01 §2, §3.3).
 //! Uses AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK targeting only the permitted Zoom PID.
+//!
+//! NOTE: reference sketch only — it is NOT compiled into the app. The shipping implementation is in
+//! `desktop/src-tauri/src/audio_capture.rs`.
 
 #[derive(Debug, Clone)]
 pub struct WasapiLoopbackConfig {

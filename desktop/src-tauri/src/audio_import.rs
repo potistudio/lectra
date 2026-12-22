@@ -1,4 +1,4 @@
-//! Offline local audio file import (SPEC-01 §3.3: WAV/FLAC/MP3/M4A ファイル取り込み).
+//! Offline local audio file import (SPEC-01 §3.3: WAV/FLAC/MP3/OGG/M4A/AAC と MP4/MOV 動画の取り込み).
 //!
 //! Validation is layered: extension allow-list -> magic-header sniffing (extension and content
 //! must agree) -> size bounds -> best-effort header parsing for sample rate / channels /
@@ -293,7 +293,7 @@ fn probe_ogg(head: &[u8]) -> Result<HeaderInfo, ImportError> {
     Ok((u32le(identification, 12), Some(u16::from(identification[11])), None))
 }
 
-/// Minimal ISO-BMFF walk: moov/mvhd for duration; moov/trak/.../stsd/mp4a for rate & channels.
+/// Minimal ISO-BMFF walk for M4A / MP4 / MOV: moov/mvhd for duration; moov/trak/.../stsd/mp4a for rate & channels.
 fn probe_m4a(file: &mut fs::File, size: u64) -> Result<HeaderInfo, ImportError> {
     fn walk(
         file: &mut fs::File,

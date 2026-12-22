@@ -9,12 +9,12 @@ calls or native-library output can never corrupt a response line.
 
 Summaries record the provider and model that actually ran. ``summarize`` params choose the
 summarizer: ``provider`` = ``local-extractive`` (default) | ``llamacpp`` (built-in server:
-``model_id``, loopback ``base_url``, ``api_key``) | ``openai`` / ``anthropic`` / ``gemini`` / ``openrouter`` / ``cerebras`` (``model_id``,
+``model_id``, loopback ``base_url``, ``api_key``) | ``openai`` / ``anthropic`` / ``gemini`` / ``openrouter`` / ``cerebras`` / ``custom`` (``model_id``,
 ``api_key``; refused unless ``policy.cloud_ai_allowed``). An LLM failure is reported as
 ``LLM_UNAVAILABLE``; the worker never silently substitutes another summarizer.
 
 Protocol (one JSON object per line):
-    request : {"id": "...", "method": "health|summarize|answer|embed", "params": {...}}
+    request : {"id": "...", "method": "health|summarize|answer|embed|test_cloud", "params": {...}}
     event   : {"id": "...", "event": "progress", "data": {"stage": "...", "text": "...", ...}}
               (zero or more, before the response; live generation progress, never the result)
     response: {"id": "...", "ok": true, "result": {...}, "meta": {...}?}
@@ -193,7 +193,7 @@ class LocalInferenceWorker:
         return SessionPolicy.model_validate(params.get("policy") or {})
 
     def _guard_cloud(self, params: dict[str, Any]) -> None:
-        # This worker only runs local inference; any request flagged as cloud must be permitted.
+        # A request flagged as cloud must be permitted by the policy the desktop sent with it.
         if bool(params.get("is_cloud_provider", False)):
             assert_policy_allowed(self._policy(params), PolicyAction.CLOUD_AI)
 
@@ -221,7 +221,7 @@ class LocalInferenceWorker:
             except LLMProviderError as exc:
                 raise RequestError("INVALID_PARAMS", str(exc)) from None
         if provider in CLOUD_PROVIDERS:
-            # Checked before the key is even used: no cloud call without session permission.
+            # Checked before the key is even used: no cloud call unless the policy sent by the desktop allows it.
             assert_policy_allowed(self._policy(params), PolicyAction.CLOUD_AI)
             try:
                 return CloudLLMAdapter(
