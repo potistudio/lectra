@@ -1,9 +1,10 @@
 //! Zoom meeting detection from window titles, plus course auto-matching.
 //!
-//! Detection is read-only and passive: it enumerates on-screen window metadata with CoreGraphics
-//! `CGWindowListCopyWindowInfo` on macOS and `EnumWindows` on Windows (no Automation/AppleScript
-//! prompt, no subprocess). On Windows the meeting window class `ZPContentViewWndClass` also
-//! counts as a meeting. Window
+//! Detection is read-only and passive: it enumerates window metadata with CoreGraphics
+//! `CGWindowListCopyWindowInfo` on macOS, `EnumWindows` on Windows, and `/proc` plus `wmctrl` (when
+//! installed) on Linux. No Automation/AppleScript prompt is involved. On Windows only the meeting
+//! window classes count as a meeting; on macOS only normal-level windows do, and titles other than
+//! "Zoom Meeting" only while Zoom's meeting helper process runs. On macOS window
 //! *titles* of other apps are only visible with Screen Recording permission; without it Zoom is
 //! still detected as running (owner name is always visible) and a `note` explains why the
 //! meeting title is unknown. Zoom merely being open (home/lobby/settings windows) never counts as
@@ -20,10 +21,11 @@ pub struct ZoomWindowStatus {
     pub suggested_title: Option<String>,
     pub matched_course_id: Option<String>,
     pub matched_course_name: Option<String>,
-    /// `"core_graphics"` on macOS, `"win32_windows"` on Windows, `"unsupported"` elsewhere.
+    /// `"core_graphics"` on macOS, `"win32_windows"` on Windows, `"x11_wmctrl"` or `"linux_proc"`
+    /// (no titles) on Linux, `"unsupported"` elsewhere.
     pub detection_method: String,
     pub note: Option<String>,
-    /// True where Lectra can record the Zoom audio itself (Windows process loopback).
+    /// True where Lectra can record the Zoom audio itself (see `audio_capture_supported_here`).
     pub audio_capture_supported: bool,
 }
 
@@ -34,7 +36,7 @@ pub struct WindowInfo {
     pub title: Option<String>,
 }
 
-/// Process / owner names used by the Zoom desktop client on macOS.
+/// Process / owner names accepted as the Zoom desktop client.
 const ZOOM_OWNERS: &[&str] = &["zoom.us", "zoom workplace", "zoom"];
 
 /// Titles of Zoom windows that exist without an active meeting (lobby, home, settings, panels).
@@ -62,6 +64,9 @@ const NON_MEETING_TITLES: &[&str] = &[
     "docs",
     "clips",
     "notes",
+    "my notes",
+    "マイノート",
+    "zoomクライアントヘルスチェック",
     "apps",
     "sign in",
     "サインイン",
@@ -151,6 +156,17 @@ pub fn classify_zoom_window_title(raw: &str) -> Option<String> {
         return None;
     }
     Some(cleaned)
+}
+
+/// Title of a macOS Zoom window as far as meeting detection may use it. Zoom keeps helper windows
+/// (toasts, share picker, notes, health check, ...) alive, even hidden: only a normal-level window
+/// (`layer` 0) can be the meeting, and a title that does not itself say "Zoom Meeting" counts only
+/// while Zoom's meeting helper process runs. Pre-join titles are kept: they suppress auto-start.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_window_title(title: String, layer: i64, meeting_host_running: bool) -> String {
+    let keep = is_prejoin_window(&title)
+        || (layer == 0 && (meeting_host_running || is_generic_meeting_title(&strip_zoom_suffixes(&title))));
+    if keep { title } else { String::new() }
 }
 
 /// True for titles such as "Zoom Meeting" that indicate a meeting but carry no lecture name.
@@ -510,7 +526,7 @@ mod win {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::WindowInfo;
+    use super::{is_zoom_owner, macos_window_title, WindowInfo};
     use std::ffi::{c_char, c_void};
 
     type CFTypeRef = *const c_void;
@@ -527,6 +543,7 @@ mod macos {
         fn CGPreflightScreenCaptureAccess() -> bool;
         static kCGWindowOwnerName: CFTypeRef;
         static kCGWindowName: CFTypeRef;
+        static kCGWindowLayer: CFTypeRef;
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -535,6 +552,8 @@ mod macos {
         fn CFArrayGetValueAtIndex(array: CFTypeRef, idx: CFIndex) -> CFTypeRef;
         fn CFDictionaryGetValue(dict: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
         fn CFGetTypeID(cf: CFTypeRef) -> usize;
+        fn CFNumberGetTypeID() -> usize;
+        fn CFNumberGetValue(number: CFTypeRef, the_type: CFIndex, value: *mut c_void) -> u8;
         fn CFStringGetTypeID() -> usize;
         fn CFStringGetLength(s: CFTypeRef) -> CFIndex;
         fn CFStringGetMaximumSizeForEncoding(length: CFIndex, encoding: u32) -> CFIndex;
@@ -544,6 +563,7 @@ mod macos {
 
     extern "C" {
         fn lectra_macos_find_zoom_pid() -> u32;
+        fn lectra_macos_zoom_meeting_host_running() -> bool;
     }
 
     pub fn find_zoom_pid() -> Option<u32> {
@@ -575,8 +595,20 @@ mod macos {
         Some(String::from_utf8_lossy(&buf[..end]).into_owned())
     }
 
+    /// SAFETY: `n` must be null or a valid CF object borrowed for the duration of the call.
+    unsafe fn cf_i64(n: CFTypeRef) -> Option<i64> {
+        const K_CF_NUMBER_SINT64_TYPE: CFIndex = 4;
+        if n.is_null() || CFGetTypeID(n) != CFNumberGetTypeID() {
+            return None;
+        }
+        let mut value = 0i64;
+        (CFNumberGetValue(n, K_CF_NUMBER_SINT64_TYPE, &mut value as *mut i64 as *mut c_void) != 0).then_some(value)
+    }
+
     pub fn list_windows() -> Vec<WindowInfo> {
         let mut out = Vec::new();
+        // SAFETY: plain C call without arguments.
+        let meeting_host = unsafe { lectra_macos_zoom_meeting_host_running() };
         // SAFETY: the array returned by a CF "Copy" function is owned by us and released once;
         // dictionary values are borrowed (Get rule) and only read while the array is alive.
         unsafe {
@@ -596,7 +628,11 @@ mod macos {
                 let Some(owner) = cf_string(CFDictionaryGetValue(dict, kCGWindowOwnerName)) else {
                     continue;
                 };
-                let title = cf_string(CFDictionaryGetValue(dict, kCGWindowName));
+                let mut title = cf_string(CFDictionaryGetValue(dict, kCGWindowName));
+                if is_zoom_owner(&owner) {
+                    let layer = cf_i64(CFDictionaryGetValue(dict, kCGWindowLayer)).unwrap_or(0);
+                    title = title.map(|t| macos_window_title(t, layer, meeting_host));
+                }
                 out.push(WindowInfo { owner, title });
             }
             CFRelease(array);
@@ -698,6 +734,37 @@ mod tests {
 
     fn w(owner: &str, title: Option<&str>) -> WindowInfo {
         WindowInfo { owner: owner.into(), title: title.map(Into::into) }
+    }
+
+    /// Window list of Zoom 7.1.9 on macOS during a meeting, and the same helpers without one.
+    #[test]
+    fn macos_helper_windows_are_not_meetings() {
+        let status = |titles: &[(&str, i64)], host: bool| {
+            let windows: Vec<_> = titles
+                .iter()
+                .map(|(t, layer)| w("Zoom", Some(&macos_window_title(t.to_string(), *layer, host))))
+                .collect();
+            summarize_zoom_windows(&windows, &[], Some(true), "core_graphics")
+        };
+        let helpers = [
+            ("Zoom Workplace", 0),
+            ("Zoomクライアントヘルスチェック", 0),
+            ("My Notes", 0),
+            ("共有するウィンドウまたはアプリケーションの選択", 3),
+            ("ZM_HUD_TOAST_WINDOW", 29),
+        ];
+        assert!(!status(&helpers, false).in_meeting);
+        assert!(!status(&helpers, true).in_meeting);
+        assert!(!status(&[("未知の補助ウィンドウ", 0)], false).in_meeting);
+
+        let mut meeting = helpers.to_vec();
+        meeting.push(("Zoom ミーティング", 0));
+        for host in [false, true] {
+            assert_eq!(status(&meeting, host).suggested_title.as_deref(), Some("Zoom ミーティング"));
+        }
+        assert_eq!(status(&[("線形代数 - Zoom", 0)], true).suggested_title.as_deref(), Some("線形代数"));
+        meeting.push(("待機室", 0));
+        assert!(!status(&meeting, true).in_meeting);
     }
 
     #[test]

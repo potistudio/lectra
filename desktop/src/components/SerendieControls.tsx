@@ -90,7 +90,7 @@ interface SymIconProps {
 }
 
 /**
- * Serendie Symbols wrapper whose dimensions come strictly from design-token CSS classes.
+ * Lucide icon wrapper whose dimensions come strictly from design-token CSS classes.
  */
 export const SymIcon: React.FC<SymIconProps> = ({ name, size = "sm", className }) => {
   const Icon = icons[name];

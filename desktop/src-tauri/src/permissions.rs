@@ -9,6 +9,8 @@
 //!   dialog so Zoom window titles can be read.
 //! - `request_accessibility_permission` triggers macOS's `AXIsProcessTrustedWithOptions` prompt
 //!   dialog so Zoom pre-join dialogs can be automated when enabled.
+//! - `audio_capture_permission_granted`, `screen_recording_permission_granted` and
+//!   `accessibility_permission_granted` only read the current state and never prompt.
 //! - `open_privacy_settings` only opens a fixed allowlist of `x-apple.systempreferences:` URLs
 //!   via `/usr/bin/open`; callers pass a *kind*, never a URL, so no arbitrary URL can be opened.
 
@@ -83,12 +85,26 @@ pub fn accessibility_permission_granted() -> bool {
     }
 }
 
-/// Passive read of macOS Screen Recording access (used for Zoom window title & system audio).
+/// Passive read of macOS Screen Recording access (used for Zoom window titles).
 /// Never shows a system prompt. Returns `true` on non-macOS platforms.
 pub fn screen_recording_permission_granted() -> bool {
     #[cfg(target_os = "macos")]
     {
         macos::screen_recording_permission_granted()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// Passive read of macOS "System Audio Recording" access (used to capture Zoom's audio). Never
+/// shows a system prompt; `false` also when macOS does not reveal the state. Returns `true` on
+/// non-macOS platforms.
+pub fn audio_capture_permission_granted() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::audio_capture_permission_granted()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -263,11 +279,11 @@ pub fn decide_screen_recording_result(already_granted: bool, requested_granted: 
 pub const AUDIO_CAPTURE_UNSUPPORTED_OS: i32 = -1;
 
 /// Pure mapping for macOS 14.2+ Core Audio Process Tap ("System Audio Recording Only")
-/// permission requests. macOS has no public API to read this permission, so a probe that ran is
-/// reported honestly as `prompted` (the dialog was shown, or the decision already exists) with
-/// the settings pane to verify it; never as `granted`.
-pub fn decide_audio_capture_result(tap_probe_rc: i32) -> PermissionActionResult {
+/// permission requests. A probe that ran does not prove access (a denied tap is just silent), so it
+/// is `granted` only when the preflight says so (`granted`), and `prompted` otherwise.
+pub fn decide_audio_capture_result(tap_probe_rc: i32, granted: bool) -> PermissionActionResult {
     match tap_probe_rc {
+        _ if granted => kind_result("audio_capture", PermissionStatus::Granted, "granted"),
         0 => kind_result("audio_capture", PermissionStatus::Prompted, "prompted"),
         AUDIO_CAPTURE_UNSUPPORTED_OS => kind_result("audio_capture", PermissionStatus::Unavailable, "unknown"),
         rc => {
@@ -324,7 +340,11 @@ pub fn request_microphone_permission() -> PermissionActionResult {
 pub fn request_audio_capture_permission() -> PermissionActionResult {
     #[cfg(target_os = "macos")]
     {
-        decide_audio_capture_result(macos::request_audio_capture_permission())
+        if macos::audio_capture_permission_granted() {
+            return decide_audio_capture_result(0, true);
+        }
+        let rc = macos::request_audio_capture_permission();
+        decide_audio_capture_result(rc, macos::audio_capture_permission_granted())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -380,6 +400,7 @@ mod macos {
         fn lectra_macos_accessibility_preflight() -> i32;
         fn lectra_macos_request_accessibility_permission() -> i32;
         fn lectra_macos_request_audio_capture_permission() -> i32;
+        fn lectra_macos_audio_capture_preflight() -> i32;
     }
 
     pub fn accessibility_permission_granted() -> bool {
@@ -400,6 +421,11 @@ mod macos {
     pub fn request_screen_recording_permission() -> bool {
         // SAFETY: CGRequestScreenCaptureAccess() triggers macOS's Screen Recording prompt.
         unsafe { lectra_macos_request_screen_capture_permission() != 0 }
+    }
+
+    pub fn audio_capture_permission_granted() -> bool {
+        // SAFETY: read-only lookup without arguments; never shows UI.
+        unsafe { lectra_macos_audio_capture_preflight() == 0 }
     }
 
     pub fn request_audio_capture_permission() -> i32 {
@@ -515,16 +541,17 @@ mod tests {
         assert_eq!((sc_prompt.kind.as_str(), sc_prompt.status), ("screen_recording", P::Prompted));
         assert_eq!(sc_prompt.settings_kind.as_deref(), Some("screen_recording"));
 
-        let ac_prompt = decide_audio_capture_result(0);
+        let ac_prompt = decide_audio_capture_result(0, false);
         assert_eq!((ac_prompt.kind.as_str(), ac_prompt.status), ("audio_capture", P::Prompted));
         assert_eq!(ac_prompt.settings_kind.as_deref(), Some("audio_capture"));
 
-        let ac_denied = decide_audio_capture_result(-50);
+        let ac_denied = decide_audio_capture_result(-50, false);
         assert_eq!((ac_denied.kind.as_str(), ac_denied.status), ("audio_capture", P::Denied));
         assert_eq!(ac_denied.settings_kind.as_deref(), Some("audio_capture"));
 
         // macOS < 14.2: no Process Tap at all; not a denial and no settings pane to fix it.
-        let ac_old = decide_audio_capture_result(AUDIO_CAPTURE_UNSUPPORTED_OS);
+        let ac_old = decide_audio_capture_result(AUDIO_CAPTURE_UNSUPPORTED_OS, false);
+        assert_eq!(decide_audio_capture_result(0, true).status, P::Granted);
         assert_eq!((ac_old.status, ac_old.reason.as_str()), (P::Unavailable, "unknown"));
         assert!(ac_old.settings_kind.is_none());
 

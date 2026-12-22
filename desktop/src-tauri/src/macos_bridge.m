@@ -23,6 +23,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 
+#include <dlfcn.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -111,6 +112,21 @@ int32_t lectra_macos_request_screen_capture_permission(void) {
     return lectra_run_on_main(^int32_t(void) {
         return CGRequestScreenCaptureAccess() ? 1 : 0;
     }, 0, 5000);
+}
+
+/// "System Audio Recording" state without showing UI: 0 = granted, 1 = denied, 2 = not decided,
+/// -1 = unreadable. No public API reports it, so this looks up TCC's private preflight at run time
+/// and degrades to -1 if a macOS release drops it.
+int32_t lectra_macos_audio_capture_preflight(void) {
+    static int (*preflight)(CFStringRef, CFDictionaryRef) = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW);
+        if (tcc != NULL) {
+            preflight = (int (*)(CFStringRef, CFDictionaryRef))dlsym(tcc, "TCCAccessPreflight");
+        }
+    });
+    return preflight != NULL ? (int32_t)preflight(CFSTR("kTCCServiceAudioCapture"), NULL) : -1;
 }
 
 int32_t lectra_macos_accessibility_preflight(void) {
@@ -357,6 +373,19 @@ uint32_t lectra_macos_find_zoom_pid(void) {
         }
         free(list);
         return best > 0 ? (uint32_t)best : 0;
+    }
+}
+
+/// Zoom's meeting helper (`CptHost`, started with a meeting) is running.
+bool lectra_macos_zoom_meeting_host_running(void) {
+    @autoreleasepool {
+        for (NSRunningApplication *app in
+             [NSRunningApplication runningApplicationsWithBundleIdentifier:@"us.zoom.CptHost"]) {
+            if (!app.terminated) {
+                return true;
+            }
+        }
+        return false;
     }
 }
 

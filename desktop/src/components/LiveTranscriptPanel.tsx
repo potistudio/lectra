@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { formatMsShort } from "@lectra/schema";
-import { Button, ProgressIndicator, TextField } from "@serendie/ui";
+import { Button, ProgressIndicator, ProgressIndicatorIndeterminate, TextField } from "@serendie/ui";
 import { LiveTranscriptSnapshot, ModelItem, desktopApi, isTauriRuntime } from "../api/client";
 import { Locale, getMessages } from "../i18n";
 import { SymIcon } from "./SerendieControls";
@@ -13,6 +13,7 @@ interface LiveTranscriptPanelProps {
   model?: ModelItem;
   startingDownload: boolean;
   onDownload: () => void;
+  onCancelDownload: () => void;
   onOpenSettings: () => void;
 }
 
@@ -227,7 +228,7 @@ function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: n
 }
 
 export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
-  locale, snapshot, error, paused, model, startingDownload, onDownload, onOpenSettings,
+  locale, snapshot, error, paused, model, startingDownload, onDownload, onCancelDownload, onOpenSettings,
 }) => {
   const t = getMessages(locale);
   const live = t.liveRecording;
@@ -261,6 +262,7 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
     observer.observe(list);
     return () => observer.disconnect();
   }, [showTranscript]);
+  const progress = Math.round((model?.progress ?? 0) * 100);
   const downloading = startingDownload || model?.state === "downloading" || model?.state === "verifying";
   const statusKey = snapshot?.status ?? "listening";
   // While transcribing normally the transcript speaks for itself; only explain other states.
@@ -300,15 +302,26 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
       )}
       {snapshot?.status === "missing_model" && (
         <div className="stack-xs">
-          <div>
+          <div className="row">
             <Button styleType="outlined" size="small" disabled={downloading}
               leftIcon={<SymIcon name="download" size="xs" />} onClick={onDownload}>
               {downloading ? t.onboarding.downloadsInProgress : live.downloadModel}
             </Button>
+            {downloading && (
+              <Button styleType="ghost" size="small" onClick={onCancelDownload}>{t.common.cancel}</Button>
+            )}
           </div>
-          {downloading && <ProgressIndicator type="linear" size="small" className="sd-progress-full"
-            value={startingDownload ? undefined : Math.round((model?.progress ?? 0) * 100)} max={100}
-            aria-label={live.downloadModel} />}
+          {/* No percentage exists while the runtime is prepared, before the model's own download. */}
+          {downloading && (progress > 0 ? (
+            <ProgressIndicator type="linear" size="small" className="sd-progress-full"
+              value={progress} max={100} aria-label={live.downloadModel} />
+          ) : (
+            <>
+              <ProgressIndicatorIndeterminate type="linear" size="small" className="sd-progress-full"
+                aria-label={live.downloadModel} />
+              <div className="muted" role="status">{live.preparing}</div>
+            </>
+          ))}
         </div>
       )}
       {showTranscript && (

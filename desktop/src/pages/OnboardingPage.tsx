@@ -393,7 +393,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   const micInteracted = Boolean(requestedPerms.microphone || micRes);
 
   const audioCapRes = permissionResults.audio_capture;
-  const audioCapGranted = audioCapRes?.status === "granted";
+  const audioCapGranted = precheck.audio_capture_permission_ok || audioCapRes?.status === "granted";
   const audioCapInteracted = Boolean(requestedPerms.audio_capture || audioCapRes);
 
   const screenRes = permissionResults.screen_recording;

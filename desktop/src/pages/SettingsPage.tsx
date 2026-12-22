@@ -33,6 +33,10 @@ interface SettingsPageProps {
   showMacPermissions: boolean;
   /** macOS Microphone permission state (true on non-macOS). */
   micPermissionOk?: boolean;
+  /** macOS System Audio Recording permission state (true on non-macOS). */
+  audioCapturePermissionOk?: boolean;
+  /** The Accessibility dialog was requested since launch (explains a grant that has no effect). */
+  accessibilityRequested?: boolean;
   /** macOS Screen Recording permission state (true on non-macOS). */
   screenRecordingPermissionOk?: boolean;
   /** macOS Accessibility trust state (true on non-macOS). */
@@ -83,6 +87,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   zoomCaptureSupported,
   showMacPermissions,
   micPermissionOk = true,
+  audioCapturePermissionOk = true,
+  accessibilityRequested = false,
   screenRecordingPermissionOk = true,
   accessibilityPermissionOk = true,
   settings,
@@ -806,14 +812,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     {isJa ? "マイクを許可" : "Allow Microphone"}
                   </Button>
                 )}
-                <Button
-                  styleType="filled"
-                  size="small"
-                  leftIcon={<SymIcon name="volume-high" size="xs" />}
-                  onClick={onRequestAudioCapturePermission}
-                >
-                  {isJa ? "システム音声を許可" : "Allow System Audio"}
-                </Button>
+                {!audioCapturePermissionOk && (
+                  <Button
+                    styleType="filled"
+                    size="small"
+                    leftIcon={<SymIcon name="volume-high" size="xs" />}
+                    onClick={onRequestAudioCapturePermission}
+                  >
+                    {isJa ? "システム音声を許可" : "Allow System Audio"}
+                  </Button>
+                )}
                 {!screenRecordingPermissionOk && (
                   <Button
                     styleType="filled"
@@ -834,7 +842,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     {isJa ? "アクセシビリティを許可" : "Allow Accessibility"}
                   </Button>
                 )}
+                {micPermissionOk && audioCapturePermissionOk && screenRecordingPermissionOk && accessibilityPermissionOk && (
+                  <span className="muted">{t.settings.permissionsAllGranted}</span>
+                )}
               </div>
+              {accessibilityRequested && !accessibilityPermissionOk && (
+                <p className="muted">{t.settings.permissionStaleHint}</p>
+              )}
               <div className="row">
                 <Button
                   styleType="outlined"

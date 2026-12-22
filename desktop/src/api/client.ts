@@ -379,7 +379,7 @@ export interface ZoomWindowStatus {
   matched_course_name: string | null;
   detection_method: string;
   note: string | null;
-  /** True where Lectra can record the Zoom audio itself (Windows process loopback). */
+  /** True where Lectra can record the Zoom audio itself (Windows, macOS 14.2+, Linux with PulseAudio tools). */
   audio_capture_supported: boolean;
 }
 
@@ -417,7 +417,7 @@ export interface TimetableSummary {
   online_courses: TimetableOnlineCourse[];
 }
 
-/** `mic`: default input device. `zoom`: only the Zoom client's audio (Windows). */
+/** `mic`: default input device. `zoom`: only the Zoom client's audio. */
 export type RecordingAudioSource = "mic" | "zoom";
 
 export type ModelInstallState =
@@ -571,6 +571,7 @@ export interface EnvironmentPrecheck {
   models_dir: string;
   disk_free_gb: number;
   audio_permission_ok: boolean;
+  audio_capture_permission_ok: boolean;
   screen_recording_permission_ok: boolean;
   accessibility_permission_ok: boolean;
   zoom_sdk_ready: boolean;
@@ -1811,12 +1812,6 @@ export const desktopApi = {
     return hits;
   },
 
-  /**
-   * Ask a question about the recorded lectures. A cloud model searches and reads the lectures
-   * itself (only those that allow cloud AI); the built-in AI is given the utterances matching
-   * the question. When no LLM can answer, the matching utterances are returned as an explicit
-   * fallback.
-   */
   async cancelSessionSummary(sessionId: string): Promise<boolean> {
     if (isTauriRuntime()) {
       return tauriInvoke<boolean>("cancel_session_summary", { sessionId });
@@ -1831,6 +1826,12 @@ export const desktopApi = {
     return false;
   },
 
+  /**
+   * Ask a question about the recorded lectures. A cloud model searches and reads the lectures
+   * itself (all of them when the cloud engine is chosen in settings); the built-in AI is given
+   * the utterances matching the question. When no LLM can answer, the matching utterances are
+   * returned as an explicit fallback.
+   */
   async askLectures(
     requestId: string,
     question: string,
@@ -2176,6 +2177,7 @@ export const desktopApi = {
         models_dir: string;
         free_disk_bytes?: number | null;
         audio_permission: string;
+        audio_capture_permission?: boolean;
         screen_recording_permission?: boolean;
         accessibility_permission?: boolean;
         zoom_sdk_available: boolean;
@@ -2190,6 +2192,7 @@ export const desktopApi = {
         models_dir: res.models_dir,
         disk_free_gb: res.free_disk_bytes ? res.free_disk_bytes / 1_000_000_000 : 0,
         audio_permission_ok: res.audio_permission === "granted",
+        audio_capture_permission_ok: Boolean(res.audio_capture_permission),
         screen_recording_permission_ok: Boolean(res.screen_recording_permission),
         accessibility_permission_ok: Boolean(res.accessibility_permission),
         zoom_sdk_ready: Boolean(res.zoom_sdk_available),
@@ -2205,6 +2208,7 @@ export const desktopApi = {
       models_dir: "(browser demo)",
       disk_free_gb: 64.5,
       audio_permission_ok: demoMicGranted,
+      audio_capture_permission_ok: false,
       screen_recording_permission_ok: demoScreenGranted,
       accessibility_permission_ok: demoAccessibilityGranted,
       zoom_sdk_ready: false,

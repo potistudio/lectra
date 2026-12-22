@@ -160,6 +160,7 @@ export const App: React.FC = () => {
     models_dir: "",
     disk_free_gb: 0,
     audio_permission_ok: false,
+    audio_capture_permission_ok: false,
     screen_recording_permission_ok: false,
     accessibility_permission_ok: false,
     zoom_sdk_ready: false,
@@ -295,6 +296,15 @@ export const App: React.FC = () => {
       showError(err);
     }
   }, [showError]);
+
+  // Permissions may have been changed in System Settings since the last check.
+  useEffect(() => {
+    if (!precheck.is_macos || page !== "settings") return;
+    const recheck = () => void refreshPrecheck();
+    recheck();
+    window.addEventListener("focus", recheck);
+    return () => window.removeEventListener("focus", recheck);
+  }, [page, precheck.is_macos, refreshPrecheck]);
 
   const stopRuntimePolling = useCallback(() => {
     if (runtimePollTimer.current !== null) {
@@ -433,7 +443,7 @@ export const App: React.FC = () => {
     try {
       setZoomStatus(await desktopApi.detectZoomMeeting());
     } catch {
-      // Non-fatal if Zoom is unavailable or automation permission not granted yet
+      // Non-fatal: the Zoom state simply stays unknown until the next check
     }
   }, []);
 
@@ -1343,6 +1353,7 @@ export const App: React.FC = () => {
                   model={models.find((model) => model.model_id === settings.liveAsrModel)}
                   startingDownload={pendingDownloads.includes(settings.liveAsrModel)}
                   onDownload={() => handleDownloadModel(settings.liveAsrModel)}
+                  onCancelDownload={() => void modelActions.onCancelDownload(settings.liveAsrModel)}
                   onOpenSettings={() => setPage("settings")}
                 />
               )}
@@ -1707,7 +1718,9 @@ export const App: React.FC = () => {
               requestedTab={settingsTabRequest}
               zoomCaptureSupported={zoomStatus?.audio_capture_supported ?? false}
               showMacPermissions={precheck.is_macos}
+              accessibilityRequested={permissionResults.accessibility !== undefined}
               micPermissionOk={precheck.audio_permission_ok}
+              audioCapturePermissionOk={precheck.audio_capture_permission_ok}
               screenRecordingPermissionOk={precheck.screen_recording_permission_ok}
               accessibilityPermissionOk={precheck.accessibility_permission_ok}
               settings={settings}

@@ -1,6 +1,6 @@
 //! In-app model management for first-run onboarding (SPEC-01 §3.1, §4, §5).
 //!
-//! - Built-in catalog of ASR / LLM / embedding candidates. Nothing is downloaded automatically.
+//! - Built-in catalog of ASR and LLM models. Nothing is downloaded automatically.
 //! - Per-model state machine: `not_installed → downloading → verifying → installed`, with
 //!   `failed` / `cancelled` as terminal error states. State is mirrored on disk in
 //!   `<models_dir>/<model_dir>/model.json`, written atomically only after verification.
@@ -49,7 +49,7 @@ pub enum ModelKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallMethod {
-    /// A single weights file (GGUF for ASR) fetched over HTTPS into `<models_dir>/<model_dir>/`.
+    /// A single GGUF weights file fetched over HTTPS into `<models_dir>/<model_dir>/`.
     DirectDownload,
 }
 
@@ -657,8 +657,8 @@ pub trait DownloadBody: Read + Send {
 /// Thread-safe "abort this transfer now" callback.
 pub type AbortHandle = Arc<dyn Fn() + Send + Sync>;
 
-/// Absolute path of a system tool on macOS (GUI apps launched from Finder get a minimal
-/// `PATH`), falling back to a `PATH` lookup elsewhere (M6).
+/// Absolute path of a system tool on macOS / Linux (GUI apps launched from Finder get a minimal
+/// `PATH`), falling back to a `PATH` lookup.
 pub fn system_tool(name: &str) -> String {
     if cfg!(unix) {
         for dir in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
@@ -1758,6 +1758,8 @@ pub struct EnvironmentPrecheck {
     pub models_dir_writable: bool,
     pub audio_permission: String,
     #[serde(default)]
+    pub audio_capture_permission: bool,
+    #[serde(default)]
     pub screen_recording_permission: bool,
     #[serde(default)]
     pub accessibility_permission: bool,
@@ -1987,6 +1989,7 @@ pub fn run_environment_precheck(inp: PrecheckInputs<'_>) -> EnvironmentPrecheck 
         free_disk_bytes: free,
         models_dir_writable: models_writable.is_ok(),
         audio_permission,
+        audio_capture_permission: crate::permissions::audio_capture_permission_granted(),
         screen_recording_permission: crate::permissions::screen_recording_permission_granted(),
         accessibility_permission: crate::permissions::accessibility_permission_granted(),
         zoom_sdk_available: inp.zoom_sdk_available,
