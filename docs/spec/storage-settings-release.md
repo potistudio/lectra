@@ -57,7 +57,7 @@ Lectra デスクトップのローカル永続化、保存先移動、設定・�
 
 ## 5. UI シェル・i18n・デモモード・自動更新
 
-- **UI シェル（`App.tsx`）**: 初回設定未完了時はフルスクリーンの `OnboardingPage`、完了後は 7 画面（`home`, `library`, `detail`, `export`, `chat`, `jobs`, `settings`）を状態ルーティングで切り替える。テーマ固定（`SerendieProvider colorTheme="tsutsuji"`）。録音中はホーム以外の画面上部にミニ録音バーを表示する。
+- **UI シェル（`App.tsx`）**: 初回設定未完了時はフルスクリーンの `OnboardingPage`、完了後は 7 画面（`home`, `library`, `detail`, `export`, `chat`, `jobs`, `settings`）を状態ルーティングで切り替える。テーマ固定（`SerendieProvider colorTheme="konjo"`）。録音中はホーム以外の画面上部にミニ録音バーを表示する。
 - **i18n（`i18n.ts`, `messages.rs`）**: `ja`（既定）と `en` に対応。フロントエンド（`i18next`）と Rust バックエンド（`messages.rs`）の双方が UI ロケールに応じてメッセージを切り替える（`en` 以外は `ja` に解決）。
 - **ブラウザデモモード（`client.ts`）**: `window.__TAURI_INTERNALS__` が無い環境ではメモリ内フィクスチャと `localStorage`（チャット履歴）で UI 単体動作する。
 - **自動更新（`useAppUpdater.ts`, `AppUpdateCard.tsx`, `tauri.conf.json`）**:

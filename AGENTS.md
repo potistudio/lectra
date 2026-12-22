@@ -26,7 +26,7 @@ Lectra のエージェント向け入口ドキュメント。製品概要は [RE
 - **i18n**: UI 文字列は `desktop/src/i18n.ts` / `server/web/src/i18n.ts` の日英両方、Rust メッセージは `desktop/src-tauri/src/messages.rs` の日英両方に追加する。
 - **OS 差分**: macOS 14.2+ (Apple Silicon) / Windows 11 (x64) / Linux 対応。`#[cfg(target_os = ...)]` の分岐時は他 OS でもビルドが通ること。
 - **UI / デザインシステム（Serendie Design System）**:
-  - `desktop/`・`server/web/` とも `<SerendieProvider colorTheme="tsutsuji" ...>` と `@serendie/ui` コンポーネントを使用する（使う前に Serendie MCP や型定義で独自 Prop 名を確認）。
+  - `desktop/`・`server/web/` とも `<SerendieProvider colorTheme="konjo" ...>` と `@serendie/ui` コンポーネントを使用する（使う前に Serendie MCP や型定義で独自 Prop 名を確認）。
   - フォントは同梱の M PLUS 3、アイコンは `desktop/` が Lucide（`SymIcon`）、`server/web/` が `@serendie/symbols`。
   - `app.css` の `@layer` 順序と `@import "@serendie/ui/styles.css";` を変えず、色・余白・文字サイズ・角丸等はすべて Serendie トークン経由（hex / px 直書き禁止）。
   - 形状は **Squircle**（`corner-shape: squircle;`）に統一（`50%` 正円・`9999px` ピル・`IconButton shape="circle"` 禁止）。数字列には `.tabular-nums` / `.mono` を適用する。

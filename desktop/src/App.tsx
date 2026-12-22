@@ -1160,7 +1160,7 @@ export const App: React.FC = () => {
 
   if (!settingsReady) {
     return (
-      <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
+      <SerendieProvider lang={locale} colorTheme="konjo" colorMode={theme}>
         <div className="boot-splash">
           <div className="boot-splash-inner">
             <BrandMark size="lg" />
@@ -1174,7 +1174,7 @@ export const App: React.FC = () => {
   // 2. Dedicated full-screen onboarding BEFORE main UI
   if (!settings.onboardingCompleted || reopenedOnboarding) {
     return (
-      <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
+      <SerendieProvider lang={locale} colorTheme="konjo" colorMode={theme}>
         <div className="onboarding-shell">
           <header className="onboarding-header">
             <div className="topbar-title">{t.onboarding.title}</div>
@@ -1285,7 +1285,7 @@ export const App: React.FC = () => {
         : navItems.find((n) => n.id === page)?.label;
 
   return (
-    <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
+    <SerendieProvider lang={locale} colorTheme="konjo" colorMode={theme}>
       <div className="app-shell">
         <aside className="sidebar" aria-label="Primary navigation">
           <nav className="nav-list">

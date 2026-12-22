@@ -186,7 +186,7 @@ export const App: React.FC = () => {
   );
 
   return (
-    <SerendieProvider lang={locale} colorTheme="tsutsuji" colorMode={theme}>
+    <SerendieProvider lang={locale} colorTheme="konjo" colorMode={theme}>
       <div className="shell">
         <aside className="sidebar">
           <div className="brand">

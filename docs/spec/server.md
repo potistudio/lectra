@@ -59,6 +59,6 @@ Lectra の任意接続バックエンド（FastAPI API、バックグラウン�
 
 ## 6. Web 管理画面（`server/web/src/**`）
 
-- React 19 + TypeScript + Vite + `@serendie/ui`（`colorTheme="tsutsuji"`, Squircle 統一）+ `@serendie/symbols` + `i18next`（日英対応）。
+- React 19 + TypeScript + Vite + `@serendie/ui`（`colorTheme="konjo"`, Squircle 統一）+ `@serendie/symbols` + `i18next`（日英対応）。
 - Bearer トークンを `sessionStorage` に保持。未認証・未接続時はデモデータ（`live: false`）で読み取り専用表示する。
 - 6 画面：`dashboard`（KPI・ワーカー・機能フラグ）、`library`（横断検索・同期済み一覧）、`detail`（メタデータとポリシーバッジのみ）、`jobs`（ジョブ進捗）、`privacy`（セッション単位の MCP 公開切替と監査ログ）、`settings`（ペアリングコード発行と端末失効）。
