@@ -1,12 +1,15 @@
 //! Provision isolated Python environments only on explicit setup / model download.
-use crate::asr_runtime::{hidden_command, run_with_timeout};
+use crate::asr_runtime::{hidden_command, run_cancellable};
 use crate::commands::{blocking, lock};
-use crate::model_manager::{sha256_file, system_tool, HttpDownloader, ModelDownloader};
+use crate::model_manager::{sha256_file, system_tool, DownloadBody, HttpDownloader, ModelDownloader};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, TryLockError,
+    },
     time::Duration,
 };
 
@@ -52,8 +55,8 @@ pub fn python(app: &Path, moon: bool) -> PathBuf {
     })
 }
 
-fn run(cmd: &mut Command) -> Result<(), String> {
-    let out = run_with_timeout(cmd, Duration::from_secs(600))?;
+fn run(cmd: &mut Command, cancel: &AtomicBool) -> Result<(), String> {
+    let out = run_cancellable(cmd, Duration::from_secs(600), cancel)?;
     if out.success {
         Ok(())
     } else {
@@ -61,19 +64,45 @@ fn run(cmd: &mut Command) -> Result<(), String> {
     }
 }
 
-fn install(app: &Path, moon: bool, progress: impl Fn(u8)) -> Result<(), String> {
+/// Save `body` to `path`. Setting `cancel` interrupts even a stalled read by killing the transfer.
+fn save_body(mut body: Box<dyn DownloadBody>, path: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    let done = AtomicBool::new(false);
+    let abort = body.abort_handle();
+    let copied = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) {
+                    if let Some(abort) = &abort {
+                        abort();
+                    }
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let copied = fs::File::create(path).and_then(|mut file| std::io::copy(&mut body, &mut file));
+        done.store(true, Ordering::Relaxed);
+        copied
+    });
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".into());
+    }
+    copied.map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn install(app: &Path, moon: bool, cancel: &AtomicBool, progress: impl Fn(u8)) -> Result<(), String> {
     let dir = root(app, moon);
     let io = |e: std::io::Error| e.to_string();
     fs::create_dir_all(&dir).map_err(io)?;
     let tmp = tempfile::tempdir_in(&dir).map_err(io)?;
     let archive = tmp.path().join("uv.whl");
     progress(0);
-    let mut body = HttpDownloader {
+    let body = HttpDownloader {
         max_filesize_bytes: 40_000_000,
         ..Default::default()
     }
     .open(UV.0)?;
-    std::io::copy(&mut body, &mut fs::File::create(&archive).map_err(io)?).map_err(io)?;
+    save_body(body, &archive, cancel)?;
     if sha256_file(&archive).map_err(io)?.0 != UV.1 {
         return Err("uv SHA-256 mismatch".into());
     }
@@ -84,7 +113,7 @@ fn install(app: &Path, moon: bool, progress: impl Fn(u8)) -> Result<(), String> 
         .arg("-C")
         .arg(tmp.path())
         .args(["--strip-components", "2"])
-        .arg(format!("uv-0.9.18.data/scripts/{exe}")))?;
+        .arg(format!("uv-0.9.18.data/scripts/{exe}")), cancel)?;
     let uv = || {
         let mut cmd = hidden_command(tmp.path().join(exe));
         cmd.current_dir(tmp.path())
@@ -93,6 +122,11 @@ fn install(app: &Path, moon: bool, progress: impl Fn(u8)) -> Result<(), String> 
         cmd
     };
     progress(1);
+    // From here on the environment is modified: an interrupted install must not look complete.
+    match fs::remove_file(dir.join("ready")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+        _ => {}
+    }
     if dir.join("python").exists() {
         run(uv().args([
             "python",
@@ -101,7 +135,7 @@ fn install(app: &Path, moon: bool, progress: impl Fn(u8)) -> Result<(), String> 
             "--no-bin",
             "--no-registry",
             "--reinstall",
-        ]))?;
+        ]), cancel)?;
     }
     run(uv()
         .args([
@@ -111,7 +145,7 @@ fn install(app: &Path, moon: bool, progress: impl Fn(u8)) -> Result<(), String> 
             "3.12.12",
             "--allow-existing",
         ])
-        .arg(dir.join("env")))?;
+        .arg(dir.join("env")), cancel)?;
     progress(2);
     let requirements = if moon {
         include_str!("moonshine-requirements.txt")
@@ -131,7 +165,7 @@ fn install(app: &Path, moon: bool, progress: impl Fn(u8)) -> Result<(), String> 
             "--reinstall",
             "-r",
         ])
-        .arg(file))?;
+        .arg(file), cancel)?;
     progress(3);
     run(hidden_command(interpreter).args([
         "-I",
@@ -141,19 +175,29 @@ fn install(app: &Path, moon: bool, progress: impl Fn(u8)) -> Result<(), String> 
         } else {
             "import pydantic"
         },
-    ]))?;
+    ]), cancel)?;
     if moon {
         fs::write(dir.join("ready"), requirements).map_err(io)?;
     }
     Ok(())
 }
 
+/// Pinned packages (`name==version ; marker`) of a requirements file, without the wheel hashes.
+fn pinned_packages(requirements: &str) -> Vec<&str> {
+    requirements
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with([' ', '\t', '#']))
+        .map(|line| line.trim_end_matches('\\').trim())
+        .collect()
+}
+
+/// The installed runtime has the packages this version needs. Hashes were checked on install and
+/// are not compared: listing wheels for another OS must not invalidate a working runtime.
 pub fn moonshine_installed(app: &Path) -> bool {
     python(app, true).is_file()
-        && fs::read_to_string(root(app, true).join("ready"))
-            .as_deref()
-            .ok()
-            == Some(include_str!("moonshine-requirements.txt"))
+        && fs::read_to_string(root(app, true).join("ready")).is_ok_and(|ready| {
+            pinned_packages(&ready) == pinned_packages(include_str!("moonshine-requirements.txt"))
+        })
 }
 
 /// Why the pinned Moonshine wheels cannot run on `os`/`arch` (with the macOS version), if so.
@@ -178,7 +222,8 @@ pub fn moonshine_platform_issue(os: &str, arch: &str, macos_version: Option<&str
     }
 }
 
-pub fn ensure_moonshine(app: &Path) -> Result<(), String> {
+/// Install the Moonshine runtime unless it works already. Setting `cancel` stops it at any step.
+pub fn ensure_moonshine(app: &Path, cancel: &AtomicBool) -> Result<(), String> {
     let macos_version = if cfg!(target_os = "macos") { crate::model_manager::os_version() } else { None };
     if let Some(issue) =
         moonshine_platform_issue(std::env::consts::OS, std::env::consts::ARCH, macos_version.as_deref())
@@ -186,14 +231,22 @@ pub fn ensure_moonshine(app: &Path) -> Result<(), String> {
         return Err(issue);
     }
     static INSTALL: Mutex<()> = Mutex::new(());
-    let _guard = lock(&INSTALL);
+    let _guard = loop {
+        match INSTALL.try_lock() {
+            Ok(guard) => break guard,
+            Err(TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(TryLockError::WouldBlock) if cancel.load(Ordering::Relaxed) => return Err("cancelled".into()),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
     if moonshine_installed(app)
-        && run(hidden_command(python(app, true)).args(["-I", "-c", "import moonshine_voice"]))
-            .is_ok()
     {
-        return Ok(());
+        let check = run(hidden_command(python(app, true)).args(["-I", "-c", "import moonshine_voice"]), cancel);
+        if check.is_ok() || cancel.load(Ordering::Relaxed) {
+            return check;
+        }
     }
-    install(app, true, |_| {})
+    install(app, true, cancel, |_| {})
 }
 
 #[tauri::command]
@@ -204,7 +257,7 @@ pub async fn install_python_runtime(
     blocking(app, move |s| {
         let mut worker = lock(&s.worker);
         worker.reset();
-        install(&s.app_dir, false, |stage| {
+        install(&s.app_dir, false, &AtomicBool::new(false), |stage| {
             let _ = progress.send(stage);
         })?;
         worker.health().map(|_| ()).map_err(|e| e.to_string())
@@ -215,6 +268,75 @@ pub async fn install_python_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_interrupts_a_stalled_download() {
+        struct Stalled(std::sync::mpsc::Receiver<()>, crate::model_manager::AbortHandle);
+        impl std::io::Read for Stalled {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                let _ = self.0.recv_timeout(Duration::from_secs(30));
+                Ok(0)
+            }
+        }
+        impl DownloadBody for Stalled {
+            fn abort_handle(&self) -> Option<crate::model_manager::AbortHandle> {
+                Some(self.1.clone())
+            }
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let body = Stalled(rx, std::sync::Arc::new(move || { let _ = lock(&tx).send(()); }));
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            save_body(Box::new(body), &dir.path().join("f"), &cancel)
+        });
+        assert_eq!(result.unwrap_err(), "cancelled");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_kills_a_running_step() {
+        let cancel = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            run(Command::new("sleep").arg("30"), &cancel)
+        });
+        assert_eq!(result.unwrap_err(), "cancelled");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn moonshine_runtime_survives_hash_only_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let interpreter = python(app, true);
+        fs::create_dir_all(interpreter.parent().unwrap()).unwrap();
+        fs::write(&interpreter, b"").unwrap();
+        let current = include_str!("moonshine-requirements.txt");
+        assert!(pinned_packages(current).contains(&"moonshine-voice==0.1.6"));
+        let ready = root(app, true).join("ready");
+
+        // Recorded by a version that listed fewer hashes.
+        let fewer: String = pinned_packages(current).iter().map(|p| format!("{p} \\\n    --hash=sha256:00\n")).collect();
+        fs::write(&ready, &fewer).unwrap();
+        assert!(moonshine_installed(app));
+
+        fs::write(&ready, fewer.replace("moonshine-voice==0.1.6", "moonshine-voice==0.1.5")).unwrap();
+        assert!(!moonshine_installed(app));
+        fs::write(&ready, "").unwrap();
+        assert!(!moonshine_installed(app));
+    }
 
     #[test]
     fn moonshine_platform_gate_matches_published_wheels() {
@@ -254,7 +376,7 @@ mod tests {
     fn provision_and_repair() {
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path();
-        install(app, false, |_| {}).unwrap();
+        install(app, false, &AtomicBool::new(false), |_| {}).unwrap();
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
         let mut config = crate::worker_bridge::WorkerConfig::bundled(&src, app);
         config
@@ -269,9 +391,9 @@ mod tests {
         let mut bridge = crate::worker_bridge::WorkerBridge::new(config);
         bridge.health().unwrap();
         bridge.reset();
-        install(app, false, |_| {}).unwrap();
+        install(app, false, &AtomicBool::new(false), |_| {}).unwrap();
         bridge.health().unwrap();
-        ensure_moonshine(app).unwrap();
+        ensure_moonshine(app, &AtomicBool::new(false)).unwrap();
         assert!(moonshine_installed(app));
     }
 }

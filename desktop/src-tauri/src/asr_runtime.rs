@@ -1,4 +1,4 @@
-//! CrispASR runtime (executable) management — DESIGN-crispasr.md §2.
+//! CrispASR runtime (executable) management — docs/DESIGN-crispasr.md §2.
 //!
 //! The CrispASR binary is NOT bundled with the app. During onboarding the user installs one
 //! build variant, downloaded from the pinned GitHub release and verified against a pinned
@@ -20,7 +20,7 @@
 //! re-install keeps the previous installation. A failed self-test never switches variants
 //! automatically; the result is reported and the user decides.
 //!
-//! # Public API consumed by Phase 3 (`crispasr_engine.rs`)
+//! # Public API consumed by `crispasr_engine.rs`
 //!
 //! ```ignore
 //! pub struct InstalledRuntime { pub variant: RuntimeVariant, pub version: String, pub exe_path: PathBuf, pub threads: u32 }
@@ -294,7 +294,7 @@ pub fn parse_nvidia_smi(output: &str) -> Vec<GpuInfo> {
         .collect()
 }
 
-/// Outcome of the pure Windows decision.
+/// Outcome of the pure variant decision (Windows x64, also used for Linux x64).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowsDecision {
     pub variant: RuntimeVariant,
@@ -381,9 +381,10 @@ pub struct RuntimeDetection {
     /// Human-readable why, e.g. "NVIDIA GeForce RTX 4070 Ti / driver 621.40 / sm_89 → CUDA".
     pub reason: String,
     pub gpus: Vec<GpuInfo>,
-    /// Why nvidia-smi could not be used (Windows only; `None` when it ran).
+    /// Why nvidia-smi could not be used (Windows / Linux x64; `None` when it ran or is not checked).
     pub nvidia_smi_error: Option<String>,
-    /// `vulkan-1.dll` present in System32 (Windows only).
+    /// Vulkan loader present: `vulkan-1.dll` in System32 on Windows, `libvulkan` on Linux x64.
+    /// `None` where it is not checked.
     pub vulkan_loader_present: Option<bool>,
     /// Performance-core count used as CrispASR `-t` (§2.3).
     pub performance_cores: Option<u32>,
@@ -448,6 +449,15 @@ pub(crate) struct ProcessOutput {
 
 /// Run to completion with a timeout (killed on timeout). stdin is closed.
 pub(crate) fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<ProcessOutput, String> {
+    run_cancellable(cmd, timeout, &AtomicBool::new(false))
+}
+
+/// Like `run_with_timeout`, but kills the process and returns `"cancelled"` once `cancel` is set.
+pub(crate) fn run_cancellable(
+    cmd: &mut Command,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<ProcessOutput, String> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -470,6 +480,11 @@ pub(crate) fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<P
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
+            Ok(None) if cancel.load(Ordering::Relaxed) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("cancelled".into());
+            }
             Ok(None) if started.elapsed() >= timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -1466,7 +1481,8 @@ impl AsrRuntimeManager {
 }
 
 /// Extract `.zip` / `.tar.gz` with the OS `tar` (bsdtar on Windows 10+ and macOS handles both;
-/// it refuses absolute paths and `..` entries by default).
+/// Linux releases are `.tar.gz` only, for GNU tar). Absolute paths and `..` entries are not extracted
+/// outside `dest` by default.
 pub(crate) fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
     #[cfg(windows)]
     let tar = system32().join("tar.exe");

@@ -304,10 +304,10 @@ const LLM_SUMMARY_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 /// it has no `Debug` impl so it cannot end up in a log line.
 #[derive(Clone)]
 pub struct SummaryTarget {
-    /// `local-extractive` | `llamacpp` (built-in) | `openai` | `anthropic` | `gemini` | `openrouter` | `cerebras`.
+    /// `local-extractive` | `llamacpp` (built-in) | `openai` | `anthropic` | `gemini` | `openrouter` | `cerebras` | `custom`.
     pub provider: String,
     pub model_id: Option<String>,
-    /// Loopback URL of the local server (`llamacpp`).
+    /// Loopback URL of the local server (`llamacpp`) or the user's endpoint (`custom`).
     pub base_url: Option<String>,
     pub api_key: Option<String>,
     /// Requests per minute the provider accepts (`None`: no known limit).
@@ -551,6 +551,18 @@ impl WorkerBridge {
         on_event: &mut dyn FnMut(&Value),
     ) -> Result<Value, WorkerError> {
         self.call_cancellable(method, params, timeout, on_event, None, None)
+    }
+
+    /// `call_with_events` that kills the worker as soon as `cancel` is set.
+    pub(crate) fn call_until_cancelled(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        on_event: &mut dyn FnMut(&Value),
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Value, WorkerError> {
+        self.call_cancellable(method, params, timeout, on_event, Some(cancel), None)
     }
 
     /// Provider fields of a request, with what is needed to respect its rate limit.

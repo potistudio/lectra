@@ -3,7 +3,7 @@ import base64
 import hashlib
 import json
 import sys
-import tempfile
+import time
 from array import array
 from pathlib import Path
 
@@ -40,17 +40,23 @@ def verify(folder, size):
             raise ValueError(f"Moonshine checksum mismatch: {name}")
 
 
-def install(folder, size, progress):
-    folder.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
-        arch = getattr(moon.ModelArch, size.upper() + "_STREAMING")
-        path, _ = moon.get_model_for_language("ja", arch, cache_root=Path(temp), on_progress=progress)
-        stage = Path(path)
-        verify(stage, size)
-        folder.mkdir(exist_ok=True)
-        for name in HASHES[size]:
-            (stage / name).replace(folder / name)
-        (folder / "ready").touch()
+def install(folder, size, temp, progress):
+    # The caller owns `temp` (same volume as `folder`) and removes it, also after killing us.
+    arch = getattr(moon.ModelArch, size.upper() + "_STREAMING")
+    for attempt in range(5):
+        try:
+            path, _ = moon.get_model_for_language("ja", arch, cache_root=temp, on_progress=progress)
+            break
+        except OSError:  # includes every requests error; the next try resumes the partial file
+            if attempt == 4:
+                raise
+            time.sleep(2)
+    stage = Path(path)
+    verify(stage, size)
+    folder.mkdir(exist_ok=True)
+    for name in HASHES[size]:
+        (stage / name).replace(folder / name)
+    (folder / "ready").touch()
 
 
 def serve():
@@ -69,14 +75,12 @@ def serve():
 
                 def progress(fraction, _name):
                     nonlocal last_percent
-                    if (folder / "cancel").exists():
-                        raise InterruptedError("cancelled")
                     if int(fraction * 100) == last_percent:
                         return
                     last_percent = int(fraction * 100)
                     print(json.dumps({"id": req["id"], "event": "progress", "data": fraction}), flush=True)
 
-                install(folder, size, progress)
+                install(folder, size, Path(p["temp"]), progress)
             elif req["method"] == "verify":
                 verify(folder, size)
             else:

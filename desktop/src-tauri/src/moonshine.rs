@@ -1,10 +1,16 @@
-use crate::commands::{blocking, AppState};
+use crate::commands::{blocking, lock, AppState};
 use crate::worker_bridge::{WorkerBridge, WorkerConfig};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use crate::audio_capture::TARGET_SAMPLE_RATE;
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use tauri::AppHandle;
+
+/// Cancel flags of the running downloads, by model id.
+static ACTIVE: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
 
 pub fn size(id: &str) -> Option<&'static str> {
     match id {
@@ -87,34 +93,47 @@ pub(crate) async fn download_moonshine(
     progress: tauri::ipc::Channel<f64>,
 ) -> Result<(), String> {
     let size = size(&id).ok_or("unknown Moonshine model")?;
-    blocking(app, move |s| {
-        let folder = s.models.model_dir(&id);
-        let cancel = folder.join("cancel");
-        if cancel.exists() {
-            std::fs::remove_file(&cancel).map_err(|e| e.to_string())?;
+    let cancel = {
+        let mut active = lock(&ACTIVE);
+        if active.contains_key(&id) {
+            return Err("This model is already being downloaded".into());
         }
-        crate::python_runtime::ensure_moonshine(&s.app_dir)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        active.insert(id.clone(), cancel.clone());
+        cancel
+    };
+    let model = id.clone();
+    let result = blocking(app, move |s| {
+        let folder = s.models.model_dir(&model);
+        crate::python_runtime::ensure_moonshine(&s.app_dir, &cancel)?;
         let mut bridge = worker(&s.app_dir, true);
         let timeout = std::time::Duration::from_millis(bridge.config().request_timeout_ms);
-        let result = bridge.call_with_events(
-            "install",
-            json!({"folder":folder, "size":size}),
-            timeout,
-            &mut |v| {
+        let mut call = |method: &str, params: serde_json::Value| {
+            bridge.call_until_cancelled(method, params, timeout, &mut |v| {
                 if let Some(value) = v.as_f64() {
                     let _ = progress.send(value);
                 }
-            },
-        );
-        if cancel.exists() {
-            std::fs::remove_file(cancel).map_err(|e| e.to_string())?;
-            if result.is_err() {
-                return Err("cancelled".into());
-            }
+            }, &cancel)
+        };
+        // Only the runtime was missing: keep model files that are complete and intact.
+        if FILES.iter().all(|name| folder.join(name).is_file())
+            && call("verify", json!({"folder":folder, "size":size})).is_ok()
+        {
+            return Ok(());
+        }
+        let parent = folder.parent().ok_or("invalid model folder")?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        // Owned here so that it is removed even when cancelling kills the worker.
+        let temp = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
+        let result = call("install", json!({"folder":folder, "size":size, "temp":temp.path()}));
+        if result.is_err() && cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
         }
         result.map(|_| ()).map_err(|e| e.to_string())
     })
-    .await
+    .await;
+    lock(&ACTIVE).remove(&id);
+    result
 }
 
 #[tauri::command]
@@ -128,8 +147,9 @@ pub(crate) async fn manage_moonshine(
         let folder = s.models.model_dir(&id);
         match action.as_str() {
             "cancel" => {
-                std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-                std::fs::write(folder.join("cancel"), []).map_err(|e| e.to_string())?;
+                if let Some(cancel) = lock(&ACTIVE).get(&id) {
+                    cancel.store(true, Ordering::Relaxed);
+                }
             }
             "delete" => delete_files(&folder).map_err(|e| e.to_string())?,
             "verify" | "test" => {
