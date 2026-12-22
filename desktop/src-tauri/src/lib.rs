@@ -12,6 +12,8 @@ pub mod llm_runtime;
 pub mod local_summary;
 mod live_recording;
 mod moonshine;
+mod opus_chunk;
+mod playback_timeline;
 mod python_runtime;
 pub mod model_manager;
 pub mod models;
@@ -95,8 +97,13 @@ fn open_store(candidates: &[PathBuf]) -> Result<(LocalStore, PathBuf), String> {
     let mut errors = Vec::new();
     for dir in candidates {
         let recordings = storage_location::recordings_dir(dir);
+        let chosen = storage_location::read_pointer(dir).recordings_dir.is_some();
+        if chosen && !recordings.is_dir() {
+            return Err(unavailable_storage(&recordings));
+        }
         match LocalStore::open(&recordings) {
             Ok(store) => return Ok((store, dir.clone())),
+            Err(e) if chosen => return Err(format!("{}\n{e}", unavailable_storage(&recordings))),
             Err(e) => errors.push(format!("{}: {}", recordings.display(), e)),
         }
     }
@@ -104,6 +111,13 @@ fn open_store(candidates: &[PathBuf]) -> Result<(LocalStore, PathBuf), String> {
         errors.push("no user data directory could be determined".into());
     }
     Err(errors.join("\n"))
+}
+
+fn unavailable_storage(path: &Path) -> String {
+    format!(
+        "保存先のフォルダが見つかりません。外付けドライブやネットワーク接続を確認し、Lectraを再起動してください。\nThe storage folder is unavailable. Reconnect the drive or network, then start Lectra again.\n{}",
+        path.display()
+    )
 }
 
 /// Fatal start-up error: tell the user with a native dialog instead of panicking.
@@ -160,7 +174,9 @@ pub fn run() {
             app.manage(state);
             let cleanup = app.handle().clone();
             std::thread::Builder::new().name("lectra-retention".into()).spawn(move || {
-                if let Err(e) = cleanup.state::<AppState>().cleanup_audio() { eprintln!("Audio retention: {e}"); }
+                let state = cleanup.state::<AppState>();
+                if let Err(e) = state.cleanup_audio() { eprintln!("Audio retention: {e}"); }
+                state.drop_redundant_playback_caches();
             })?;
             let handle = app.handle().clone();
             std::thread::Builder::new()
@@ -282,6 +298,8 @@ pub fn run() {
             commands::import_timetable_json,
             commands::clear_timetable,
             commands::open_timetable_url,
+            commands::vc_runtime_missing,
+            commands::open_vc_runtime_download,
             commands::test_zoom_auto_join,
         ])
         .build(tauri::generate_context!());

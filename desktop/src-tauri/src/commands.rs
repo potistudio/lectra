@@ -87,6 +87,8 @@ pub struct AppState {
     /// Playback files the `lectra-audio` URI scheme may serve, by session id. Only files
     /// prepared through `prepare_session_audio` are reachable from the WebView.
     pub(crate) playback: Mutex<HashMap<String, session_audio::PreparedAudio>>,
+    /// Held from preparing a session until it is registered, and while cached files are removed.
+    playback_cache: Mutex<()>,
 }
 
 /// Removes the session from the in-progress set when the transcription ends (any path).
@@ -213,7 +215,7 @@ fn single_chunk_wav_slices(
     let path = session_audio::chunk_file(session_dir, chunk).ok()?;
     let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase();
     let wav_bytes = match extension.as_str() {
-        "wav" | "wave" => std::fs::read(&path).ok()?,
+        "wav" | "wave" | "opus" => crate::opus_chunk::read_chunk(&path).ok()?,
         "mp3" | "flac" | "ogg" | "m4a" | "mp4" | "mov" | "aac" => {
             session_audio::convert_to_wav(&path, scratch_dir)?
         }
@@ -235,9 +237,13 @@ fn asr_audio_input(
         "mp3" => "mp3",
         "flac" => "flac",
         "ogg" => "ogg",
-        "m4a" | "mp4" | "mov" | "aac" => {
-            let wav = session_audio::convert_to_wav(&path, scratch_dir)
-                .ok_or_else(|| format!("cannot convert .{extension} audio to WAV (afconvert / ffmpeg unavailable)"))?;
+        "opus" | "m4a" | "mp4" | "mov" | "aac" => {
+            let wav = if extension == "opus" {
+                crate::opus_chunk::read_chunk(&path).map_err(err)?
+            } else {
+                session_audio::convert_to_wav(&path, scratch_dir)
+                    .ok_or_else(|| format!("cannot convert .{extension} audio to WAV (afconvert / ffmpeg unavailable)"))?
+            };
             return Ok(AudioInput { extension: "wav", bytes: wav.len() as u64, reader: Box::new(Cursor::new(wav)), duration_ms });
         }
         _ => return Err(format!("CrispASR cannot transcribe .{extension} audio on {}; use WAV, MP3, FLAC, or OGG", std::env::consts::OS)),
@@ -292,6 +298,7 @@ impl AppState {
             mic_capture_error: Mutex::new(None),
             transcribing: Mutex::new(HashSet::new()),
             playback: Mutex::new(HashMap::new()),
+            playback_cache: Mutex::default(),
         }
     }
 
@@ -371,6 +378,14 @@ impl AppState {
     fn chunk_sink(&self, session_id: String, track_id: &'static str) -> ChunkSink {
         let store = Arc::clone(&self.store);
         Arc::new(move |c: PcmChunk| {
+            // Compressed outside the store lock. If encoding ever fails the WAV is kept instead.
+            let (mime, ext, bytes) = match crate::opus_chunk::encode(&c.wav_bytes) {
+                Ok(opus) => ("audio/ogg", "opus", opus),
+                Err(e) => {
+                    eprintln!("{}", crate::policy::redact_log_message(&format!("keeping WAV chunk: {e}")));
+                    ("audio/wav", "wav", c.wav_bytes)
+                }
+            };
             lock(&store)
                 .persist_audio_chunk(
                     &session_id,
@@ -380,9 +395,9 @@ impl AppState {
                     c.sample_rate as i32,
                     c.channels as i32,
                     c.gap_before_ms,
-                    "audio/wav",
-                    "wav",
-                    &c.wav_bytes,
+                    mime,
+                    ext,
+                    &bytes,
                 )
                 .map(|_| ())
                 .map_err(err)
@@ -629,7 +644,7 @@ impl AppState {
         session_audio::assemble(&chunks, &session_dir, &tmp_dir).map_err(err)
     }
 
-    /// Assemble (once, cached on disk) the playable audio of a session and register it for the
+    /// Prepare the playable audio of a session and register it for the
     /// `lectra-audio` URI scheme. Returns metadata + waveform peaks only; the audio bytes are
     /// streamed by range requests, so long lectures no longer travel through IPC as base64.
     pub fn prepare_session_audio(&self, session_id: &str) -> Result<session_audio::PreparedAudio, String> {
@@ -642,11 +657,34 @@ impl AppState {
                 store.data_dir().join("tmp"),
             )
         };
+        let _cache = lock(&self.playback_cache);
         let prepared =
             session_audio::prepare_playback(&chunks, &session_dir, &self.playback_cache_dir(session_id), &tmp_dir)
                 .map_err(err)?;
         lock(&self.playback).insert(session_id.to_string(), prepared.clone());
         Ok(prepared)
+    }
+
+    /// Free the disk space of the whole-recording WAVs cached by older versions.
+    pub(crate) fn drop_redundant_playback_caches(&self) {
+        let entries = std::fs::read_dir(self.app_dir.join("cache").join("playback"));
+        for entry in entries.into_iter().flatten().flatten() {
+            let Ok(session_id) = entry.file_name().into_string() else { continue };
+            let (chunks, session_dir) = {
+                let store = lock(&self.store);
+                let Ok(chunks) = store.list_audio_chunks(&session_id) else { continue };
+                (chunks, store.session_dir(&session_id))
+            };
+            // Checking the originals takes a while, so playback is not blocked until the removal.
+            let Some(files) = session_audio::redundant_cache(&chunks, &session_dir, &entry.path()) else { continue };
+            let _cache = lock(&self.playback_cache);
+            // Not once this run has prepared the session: the old file may be playing.
+            if !lock(&self.playback).contains_key(&session_id) {
+                for file in files {
+                    let _ = std::fs::remove_file(file);
+                }
+            }
+        }
     }
 
     pub(crate) fn playback_cache_dir(&self, session_id: &str) -> PathBuf {
@@ -704,9 +742,9 @@ impl AppState {
         let _ = std::fs::remove_file(path);
     }
 
-    /// The prepared playback file for the URI scheme (None = not prepared / unknown session).
-    pub(crate) fn playback_file(&self, session_id: &str) -> Option<(PathBuf, String)> {
-        lock(&self.playback).get(session_id).map(|p| (p.path.clone(), p.mime_type.clone()))
+    /// The prepared playback audio for the URI scheme (None = not prepared / unknown session).
+    pub(crate) fn playback_audio(&self, session_id: &str) -> Option<session_audio::PreparedAudio> {
+        lock(&self.playback).get(session_id).map(|p| session_audio::PreparedAudio { waveform_peaks: None, ..p.clone() })
     }
 
     pub fn delete_session(&self, session_id: &str, mode: DeleteMode) -> Result<DeletionReport, String> {
@@ -1635,11 +1673,20 @@ pub fn serve_playback(state: &AppState, request: &tauri::http::Request<Vec<u8>>)
     let respond = |status: StatusCode| Response::builder().status(status).header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*").body(Vec::new()).unwrap_or_default();
     let raw = request.uri().path().trim_start_matches('/');
     let session_id = percent_decode(raw);
-    let Some((path, mime)) = state.playback_file(&session_id) else {
+    let Some(audio) = state.playback_audio(&session_id) else {
         return respond(StatusCode::NOT_FOUND);
     };
-    let Ok(len) = std::fs::metadata(&path).map(|m| m.len()) else {
-        return respond(StatusCode::NOT_FOUND);
+    let (path, mime) = (audio.path, audio.mime_type);
+    let len = match &audio.timeline {
+        Some(timeline) => timeline.len(),
+        None => match std::fs::metadata(&path) {
+            Ok(m) => m.len(),
+            Err(_) => return respond(StatusCode::NOT_FOUND),
+        },
+    };
+    let read = |start: u64, end: u64| match &audio.timeline {
+        Some(timeline) => Ok(timeline.read(start, end)),
+        None => session_audio::read_range(&path, start, end),
     };
     let builder = Response::builder()
         .header(header::CONTENT_TYPE, mime)
@@ -1649,7 +1696,7 @@ pub fn serve_playback(state: &AppState, request: &tauri::http::Request<Vec<u8>>)
     let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
     let result = match range {
         Some(r) => match session_audio::parse_range(r, len) {
-            Some((start, end)) => session_audio::read_range(&path, start, end).map(|body| {
+            Some((start, end)) => read(start, end).map(|body| {
                 builder
                     .status(StatusCode::PARTIAL_CONTENT)
                     .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
@@ -1664,7 +1711,7 @@ pub fn serve_playback(state: &AppState, request: &tauri::http::Request<Vec<u8>>)
                     .unwrap_or_default()
             }
         },
-        None => std::fs::read(&path).map(|body| builder.status(StatusCode::OK).header(header::CONTENT_LENGTH, body.len()).body(body)),
+        None => read(0, len.saturating_sub(1)).map(|body| builder.status(StatusCode::OK).header(header::CONTENT_LENGTH, body.len()).body(body)),
     };
     match result {
         Ok(Ok(resp)) => resp,
@@ -2388,6 +2435,21 @@ pub async fn pick_and_import_timetable(
 #[tauri::command]
 pub async fn clear_timetable(app: AppHandle) -> Result<(), String> {
     blocking(app, |s| s.clear_timetable()).await
+}
+
+#[tauri::command]
+pub fn vc_runtime_missing() -> bool {
+    crate::asr_runtime::require_vc_runtime(true).is_err()
+}
+
+/// Download the Visual C++ installer in the default browser (fixed Microsoft URL only).
+#[tauri::command]
+pub async fn open_vc_runtime_download(app: AppHandle) -> Result<(), String> {
+    blocking(app, |s| {
+        let locale = s.get_app_settings()?.language;
+        crate::timetable::open_online_url(crate::asr_runtime::VC_REDIST_URL, &locale)
+    })
+    .await
 }
 
 /// Open an online class URL from the currently imported timetable in the OS handler (browser / Zoom).
