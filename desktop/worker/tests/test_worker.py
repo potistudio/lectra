@@ -350,3 +350,43 @@ def test_answer_history_and_cloud_test_policy(models_dir: Path, monkeypatch: pyt
     assert worker.handle_request({"id": "i", "method": "answer", "params": params})["error"]["code"] == "INVALID_PARAMS"
     denied = worker.handle_request({"id": "p", "method": "test_cloud", "params": {"provider": "openai"}})
     assert denied["error"]["code"] == "POLICY_DENIED"
+
+
+def test_answer_tools_round_trip_over_stdio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The desktop runs the tool while the request is open; the next request still works."""
+    turns = []
+
+    def stream(url, headers, body, timeout, on_json):
+        turns.append(body)
+        if len(turns) == 1:
+            call = {"index": 0, "id": "a", "function": {"name": "search_lectures", "arguments": '{"query": "試験"}'}}
+            on_json({"choices": [{"delta": {"tool_calls": [call]}}]})
+        else:
+            on_json({"choices": [{"delta": {"content": "第5回まで [C1]"}}]})
+        on_json({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10}})
+
+    class Cloud(worker_module.CloudLLMAdapter):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, stream_transport=stream, **kwargs)
+
+    monkeypatch.setattr(worker_module, "CloudLLMAdapter", Cloud)
+    tools = [{"name": "search_lectures", "description": "d", "parameters": {"type": "object", "properties": {}}}]
+    params = {"question": "試験範囲は？", "tools": tools, "provider": "openai", "model_id": "m", "api_key": "k",
+              "is_cloud_provider": True, "policy": {"cloud_ai_allowed": True}}
+    lines = [
+        {"id": "r1", "method": "answer", "params": params},
+        {"id": "r1", "tool_result": {"content": "[C1] 範囲は第5回まで", "refs": ["C1"]}},
+        {"id": "r2", "method": "answer", "params": {**params, "policy": {}}},
+        {"id": "r3", "method": "health"},
+    ]
+    out = io.StringIO()
+    serve_stdio(stdin=io.StringIO("".join(json.dumps(line) + "\n" for line in lines)), stdout=out)
+    sent = [json.loads(line) for line in out.getvalue().splitlines()]
+    call = next(m for m in sent if m.get("event") == "tool_call")
+    assert call == {"id": "r1", "event": "tool_call",
+                    "data": {"name": "search_lectures", "arguments": {"query": "試験"}}}
+    responses = {m["id"]: m for m in sent if "ok" in m}
+    assert responses["r1"]["result"]["answer"] == "第5回まで" and responses["r1"]["result"]["cited"] == ["C1"]
+    assert responses["r1"]["result"]["usage"] == {"input_tokens": 200, "output_tokens": 20}
+    assert responses["r2"]["error"]["code"] == "POLICY_DENIED"
+    assert responses["r3"]["ok"] and len(turns) == 2

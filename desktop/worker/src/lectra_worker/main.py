@@ -22,7 +22,19 @@ Protocol (one JSON object per line):
 
 ``answer`` (RAG chat): params ``question``, ``passages`` (``[{"ref": "C1", "label": "...",
 "text": "..."}]``) and the same provider fields as ``summarize``; result ``{"answer": "...",
-"cited": ["C1", ...], "provider": "...", "model_id": "..."}``.
+"cited": ["C1", ...], "provider": "...", "model_id": "...", "usage": {"input_tokens": 1,
+"output_tokens": 1} | null}`` (tokens as reported by the provider, summed over all its requests).
+
+With ``tools`` (``[{"name", "description", "parameters"}]``, cloud providers only) the model looks
+things up itself instead of being given passages. The desktop runs each tool while the request is
+open, one at a time:
+    worker  : {"id": "...", "event": "tool_call", "data": {"name": "...", "arguments": {...}}}
+    desktop : {"id": "...", "tool_result": {"content": "...", "refs": ["C1", ...]}}
+Cloud requests may carry ``rate_limit`` (``{"per_minute": 6 | null, "recent": [epoch seconds]}``): the
+worker waits instead of exceeding it (progress stage ``rate_wait`` with ``wait_seconds``). Every cloud
+request sent is reported, so the desktop still knows about it after a worker restart:
+    worker  : {"id": "...", "event": "request_sent", "data": {"provider": "...", "at": 1.0}}
+``TOOLS_UNSUPPORTED`` means the chosen model cannot call tools (ask again with ``passages``).
 """
 
 from __future__ import annotations
@@ -46,8 +58,10 @@ from lectra_core import (
     PolicyAction,
     LlamaCppLLMAdapter,
     PolicyViolationError,
+    RateLimiter,
     SessionPolicy,
     SummaryRequest,
+    ToolsUnsupportedError,
     TranscriptRevision,
     assert_policy_allowed,
     validate_citations,
@@ -80,12 +94,19 @@ def default_models_dir() -> Path:
 
 
 class LocalInferenceWorker:
-    def __init__(self, models_dir: Path | None = None, emit: Callable[[dict[str, Any]], None] | None = None) -> None:
+    def __init__(
+        self,
+        models_dir: Path | None = None,
+        emit: Callable[[dict[str, Any]], None] | None = None,
+        read_line: Callable[[], str] | None = None,
+    ) -> None:
         self.models_dir = models_dir or default_models_dir()
         self.llm = LocalExtractiveLLMAdapter()
         self.embedder = LocalHashEmbeddingAdapter()
         # Writes one protocol line (progress events). None: progress is dropped.
         self.emit = emit
+        # Reads the next protocol line ("" at EOF): tool results of the open request.
+        self.read_line = read_line
 
     def _progress_sink(self, req_id: Any) -> Callable[[dict], None] | None:
         """Progress events for ``req_id``, throttled (stage changes always go out)."""
@@ -106,6 +127,41 @@ class LocalInferenceWorker:
                 pass  # progress is best effort; the response still goes out
 
         return sink
+
+    def _run_tool(self, req_id: Any, name: str, arguments: dict) -> dict:
+        """Have the desktop run a tool and wait for its result."""
+        if self.emit is None or self.read_line is None:
+            raise RequestError("INVALID_PARAMS", "tools need the stdio protocol")
+        self.emit({"id": req_id, "event": "tool_call", "data": {"name": name, "arguments": arguments}})
+        line = self.read_line()
+        try:
+            reply = json.loads(line) if line else None
+        except ValueError:
+            reply = None
+        result = reply.get("tool_result") if isinstance(reply, dict) and reply.get("id") == req_id else None
+        if not isinstance(result, dict):
+            raise RequestError("PROTOCOL_ERROR", "expected a tool_result for the open request")
+        return result
+
+    def _limit_rate(self, adapter: LLMAdapter, params: dict[str, Any], req_id: Any) -> None:
+        if not isinstance(adapter, CloudLLMAdapter):
+            return
+        limit = params.get("rate_limit") or {}
+        progress = self._progress_sink(req_id)
+        meta = {"provider": adapter.provider_name, "model_id": adapter.model_id, "is_cloud": True}
+
+        def on_sent(at: float) -> None:
+            if self.emit is not None:
+                data = {"provider": adapter.provider_name, "at": at}
+                self.emit({"id": req_id, "event": "request_sent", "data": data})
+
+        def on_wait(seconds: int) -> None:
+            if progress is not None:
+                progress({**meta, "stage": "rate_wait", "wait_seconds": seconds})
+
+        adapter.limiter = RateLimiter(
+            limit.get("per_minute"), limit.get("recent") or [], on_sent=on_sent, on_wait=on_wait
+        )
 
     def installed_models(self) -> list[dict[str, Any]]:
         """Models recorded by the desktop model manager (``<models_dir>/<dir>/model.json``)."""
@@ -185,6 +241,7 @@ class LocalInferenceWorker:
             adapter = self._summary_adapter(params)
         except LLMProviderError as exc:
             raise RequestError("LLM_UNAVAILABLE", str(exc)) from None
+        self._limit_rate(adapter, params, req_id)
         sum_req = SummaryRequest(
             session_id=UUID(params["session_id"]),
             revision=revision,
@@ -226,10 +283,17 @@ class LocalInferenceWorker:
             isinstance(p, dict) and isinstance(p.get("ref"), str) and isinstance(p.get("text"), str) for p in passages
         ):
             raise RequestError("INVALID_PARAMS", "passages must be a list of {ref, text}")
+        tools = params.get("tools") or []
+        if not isinstance(tools, list) or not all(
+            isinstance(t, dict) and isinstance(t.get("name"), str) and isinstance(t.get("parameters"), dict)
+            for t in tools
+        ):
+            raise RequestError("INVALID_PARAMS", "tools must be a list of {name, description, parameters}")
         try:
             adapter = self._summary_adapter(params)
         except LLMProviderError as exc:
             raise RequestError("LLM_UNAVAILABLE", str(exc)) from None
+        self._limit_rate(adapter, params, req_id)
         if not hasattr(adapter, "answer"):
             raise RequestError("LLM_UNAVAILABLE", "answering questions requires an instruction-following model")
         try:
@@ -240,7 +304,17 @@ class LocalInferenceWorker:
             ):
                 raise RequestError("INVALID_PARAMS", "invalid history")
             kwargs = {"history": [{"role": m["role"], "content": m["content"]} for m in history]} if history else {}
-            answer, cited = adapter.answer(question, passages, self._progress_sink(req_id), **kwargs)
+            if tools:
+                if not isinstance(adapter, CloudLLMAdapter):
+                    raise RequestError("INVALID_PARAMS", "tools are only available with cloud providers")
+                answer, cited = adapter.answer_with_tools(
+                    question, tools, lambda name, args: self._run_tool(req_id, name, args),
+                    self._progress_sink(req_id), **kwargs,
+                )
+            else:
+                answer, cited = adapter.answer(question, passages, self._progress_sink(req_id), **kwargs)
+        except ToolsUnsupportedError as exc:
+            raise RequestError("TOOLS_UNSUPPORTED", str(exc)) from None
         except LLMProviderError as exc:
             raise RequestError("LLM_UNAVAILABLE", str(exc)) from None
         thinking = str(getattr(adapter, "last_thinking", "") or "").strip() or None
@@ -250,6 +324,7 @@ class LocalInferenceWorker:
             "provider": adapter.provider_name,
             "model_id": getattr(adapter, "model_id", adapter.provider_name),
             "thinking": thinking,
+            "usage": adapter.usage.total(),
         }
 
     def _embed(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -280,6 +355,8 @@ class LocalInferenceWorker:
                 adapter = self._summary_adapter(params)
                 if not isinstance(adapter, CloudLLMAdapter):
                     raise RequestError("INVALID_PARAMS", "cloud provider required")
+                self._limit_rate(adapter, params, req_id)
+                adapter.limiter.acquire()
                 adapter.test_connection()
                 return {"id": req_id, "ok": True, "result": {"ok": True}}
             if method == "answer":
@@ -330,8 +407,9 @@ def serve_stdio(stdin: Any = None, stdout: Any = None) -> None:
         stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
         stdout.flush()
 
-    worker = LocalInferenceWorker(emit=emit)
-    for line in stdin:
+    lines = iter(stdin)
+    worker = LocalInferenceWorker(emit=emit, read_line=lambda: next(lines, ""))
+    for line in lines:
         stripped = line.strip()
         if not stripped:
             continue

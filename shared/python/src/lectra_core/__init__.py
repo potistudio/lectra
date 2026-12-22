@@ -18,10 +18,12 @@ from .llm_providers import (
     CLOUD_PROVIDERS,
     CloudLLMAdapter,
     LLMProviderError,
+    ToolsUnsupportedError,
     LlamaCppLLMAdapter,
     resolve_citations,
 )
 from .exporter import BUILTIN_PRESETS, ExportOptions, ExportResult, render_export
+from .llm_rate import RateLimiter
 from .policy import (
     PolicyAction,
     PolicyViolationError,
@@ -114,6 +116,8 @@ __all__ = [
     "CLOUD_PROVIDERS",
     "CloudLLMAdapter",
     "LLMProviderError",
+    "RateLimiter",
+    "ToolsUnsupportedError",
     "LlamaCppLLMAdapter",
     "resolve_citations",
 ]

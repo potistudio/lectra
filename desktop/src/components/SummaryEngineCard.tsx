@@ -35,12 +35,14 @@ const CLOUD_MODEL_PRESETS: Record<CloudProvider, string[]> = {
   custom: ["text-basic", "text-standard", "text-premium"],
 };
 
-const CUSTOM_ENDPOINT_PRESETS: { id: string; label: string; baseUrl: string; modelId: string }[] = [
+const CUSTOM_ENDPOINT_PRESETS: { id: string; label: string; baseUrl: string; modelId: string; requestsPerMinute: number }[] = [
   {
     id: "dhu",
     label: "DHU Campus Portal",
     baseUrl: "https://api.reality-science.com/v1",
     modelId: "text-standard",
+    // Applied by default in settings.rs (KNOWN_RATE_LIMITS).
+    requestsPerMinute: 6,
   },
 ];
 
@@ -194,6 +196,11 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
     setLocalLlmQuantByModel((prev) => ({ ...prev, [modelId]: quantId }));
     onChangeLlmQuantization?.(modelId, quantId);
   };
+  const knownRateLimit =
+    provider === "custom"
+      ? CUSTOM_ENDPOINT_PRESETS.find((p) => p.baseUrl === settings.cloudBaseUrl.trim().replace(/\/+$/, ""))
+          ?.requestsPerMinute
+      : undefined;
   const keyConfigured = keys.find((k) => k.provider === provider)?.configured ?? false;
 
   const options: {
@@ -385,6 +392,29 @@ export const SummaryEngineCard: React.FC<SummaryEngineCardProps> = ({
                 </button>
               );
             })}
+          </div>
+
+          <div className="stack-xs">
+            <TextField
+              id="summary-cloud-rate-limit"
+              fullWidth
+              type="number"
+              min={1}
+              max={10000}
+              label={t.rateLimit}
+              className="mono tabular-nums"
+              value={settings.cloudRequestsPerMinute ?? ""}
+              onChange={(e) => {
+                const n = Math.floor(Number(e.target.value));
+                onUpdateSettings({ cloudRequestsPerMinute: n >= 1 ? Math.min(n, 10000) : null });
+              }}
+              placeholder={knownRateLimit ? String(knownRateLimit) : t.rateLimitNone}
+            />
+            <div className="muted">
+              {knownRateLimit
+                ? t.rateLimitKnownHint.replace("{count}", String(knownRateLimit))
+                : t.rateLimitHint}
+            </div>
           </div>
 
           <div className="stack-xs">

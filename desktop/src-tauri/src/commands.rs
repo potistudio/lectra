@@ -749,6 +749,7 @@ impl AppState {
             model_id: Some(settings.llm_model_id.clone()),
             base_url: None,
             api_key: None,
+            requests_per_minute: None,
         }
     }
 
@@ -804,7 +805,13 @@ impl AppState {
         };
         let key = crate::secrets::get_api_key(&provider)?
             .ok_or_else(|| format!("{provider} の API キーが登録されていません（設定 → 要約）"))?;
-        Ok(SummaryTarget { provider, model_id: Some(model), base_url, api_key: Some(key) })
+        Ok(SummaryTarget {
+            provider,
+            model_id: Some(model),
+            base_url,
+            api_key: Some(key),
+            requests_per_minute: crate::settings::cloud_requests_per_minute(settings),
+        })
     }
 
     /// Summarize the current revision with the engine chosen in settings. When the LLM (built-in /

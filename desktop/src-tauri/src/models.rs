@@ -335,6 +335,9 @@ pub struct AppSettings {
     pub cloud_model_id: Option<String>,
     /// OpenAI-compatible Base URL used when `cloud_provider` is `"custom"` (e.g. `https://api.reality-science.com/v1`).
     pub cloud_base_url: Option<String>,
+    /// Requests per minute the cloud API accepts. `None`: the known limit of the endpoint, if any.
+    #[serde(default)]
+    pub cloud_requests_per_minute: Option<u32>,
     /// Summarizer: `builtin` (llama.cpp, default) | `cloud` (`cloud_provider`, per-session permission
     /// required) | `extractive` (built-in, no LLM) | `none` (disabled).
     pub summary_engine: String,
@@ -386,6 +389,7 @@ impl Default for AppSettings {
             cloud_provider: None,
             cloud_model_id: None,
             cloud_base_url: None,
+            cloud_requests_per_minute: None,
             summary_engine: "builtin".into(),
             zoom_auto_fill_title: true,
             zoom_auto_start: false, // SPEC-01 §3.1 自動録音は既定OFF

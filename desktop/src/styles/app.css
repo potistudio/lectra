@@ -1254,6 +1254,20 @@
     gap: var(--spacing-sd-system-dimension-spacing-three-extra-small);
   }
 
+  /* The CSS reset removes list markers. */
+  ul.summary-md-list {
+    list-style: disc;
+  }
+
+  ol.summary-md-list {
+    list-style: decimal;
+  }
+
+  .summary-md-list > li::marker {
+    color: var(--colors-sd-system-color-component-on-surface-variant);
+    font-variant-numeric: tabular-nums;
+  }
+
   .summary-md-quote {
     margin: 0;
     padding: var(--spacing-sd-system-dimension-spacing-two-extra-small) var(--spacing-sd-system-dimension-spacing-small);
@@ -1425,6 +1439,13 @@
     border-radius: var(--radii-sd-system-dimension-radius-large);
     border: var(--border-widths-sd-system-dimension-border-medium) solid var(--colors-sd-system-color-component-outline-bright);
     background-color: var(--colors-sd-system-color-component-surface-container);
+  }
+
+  .chat-model-label {
+    margin-left: auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: right;
   }
 
   .chat-bubble-user {
@@ -1686,9 +1707,23 @@
   }
 
   .live-transcript-frame {
+    padding: 0;
+  }
+
+  /* Text scrolling out at the top dissolves: a wide light blur under a narrow strong one. */
+  .progressive-blur-frame {
+    --lectra-blur-surface: var(--colors-sd-system-color-component-surface-container);
     position: relative;
     overflow: hidden;
-    padding: 0;
+  }
+
+  .chat-scroll-frame {
+    --lectra-blur-surface: var(--lectra-panel);
+  }
+
+  .generation-stream-frame {
+    --lectra-blur-surface: var(--colors-sd-system-color-component-surface);
+    border-radius: var(--radii-sd-system-dimension-radius-medium);
   }
 
   .live-transcript-viewport {
@@ -1701,8 +1736,8 @@
     padding: var(--spacing-sd-system-dimension-spacing-medium);
   }
 
-  .live-transcript-frame:has(.has-scrolled)::before,
-  .live-transcript-frame:has(.has-scrolled)::after {
+  .progressive-blur-frame:has(> .has-scrolled)::before,
+  .progressive-blur-frame:has(> .has-scrolled)::after {
     content: "";
     position: absolute;
     inset: 0 0 auto;
@@ -1712,9 +1747,9 @@
     mask-image: linear-gradient(black, transparent);
   }
 
-  .live-transcript-frame:has(.has-scrolled)::after {
+  .progressive-blur-frame:has(> .has-scrolled)::after {
     height: 1lh;
-    background: var(--colors-sd-system-color-component-surface-container);
+    background: var(--lectra-blur-surface);
     backdrop-filter: blur(var(--spacing-sd-system-dimension-spacing-small));
   }
 
@@ -2248,6 +2283,40 @@
     animation: lectra-generation-pulse 1.6s ease-in-out infinite;
   }
 
+  .generation-stage-enter,
+  .generation-step {
+    animation: lectra-generation-enter var(--lectra-motion-slow) var(--lectra-ease-out) both;
+  }
+
+  @keyframes lectra-generation-enter {
+    from { opacity: 0; transform: translateY(var(--spacing-sd-system-dimension-spacing-two-extra-small)); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .generation-stage-enter {
+    display: inline-block;
+  }
+
+  /* A band of light sweeps across the current status. */
+  .generation-shimmer {
+    color: transparent;
+    background-image: linear-gradient(
+      90deg,
+      var(--colors-sd-system-color-component-on-surface) 40%,
+      var(--colors-sd-system-color-impression-primary) 50%,
+      var(--colors-sd-system-color-component-on-surface) 60%
+    );
+    background-size: 250% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    animation: lectra-generation-shimmer 1.8s linear infinite;
+  }
+
+  @keyframes lectra-generation-shimmer {
+    from { background-position: 100% 0; }
+    to { background-position: 0% 0; }
+  }
+
   @keyframes lectra-generation-pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.35; }
@@ -2322,8 +2391,16 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .generation-pulse {
+    .generation-pulse,
+    .generation-stage-enter,
+    .generation-step {
       animation: none;
+    }
+
+    .generation-shimmer {
+      animation: none;
+      color: inherit;
+      background-image: none;
     }
   }
 

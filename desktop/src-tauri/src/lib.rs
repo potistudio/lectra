@@ -4,6 +4,7 @@ pub mod audio_capture;
 pub mod audio_import;
 pub mod auto_process;
 pub mod chat;
+mod chat_tools;
 pub mod commands;
 pub mod exporter;
 pub mod llm_runtime;

@@ -1,9 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Button, ProgressIndicator } from "@serendie/ui";
-import { CLOUD_PROVIDERS, type GenerationProgress } from "../api/client";
+import { CLOUD_PROVIDERS, type GenerationProgress, type TokenUsage } from "../api/client";
+import { useFollowBottom } from "../hooks/useFollowBottom";
 import { Locale, getMessages } from "../i18n";
 import { SymIcon } from "./SerendieControls";
-import { SummaryMarkdown } from "./SummaryMarkdown";
+import { StreamedMarkdown } from "./StreamedMarkdown";
 
 interface GenerationProgressCardProps {
   locale: Locale;
@@ -12,8 +13,12 @@ interface GenerationProgressCardProps {
   isCloud?: boolean;
   providerName?: string;
   modelId?: string;
+  /** The surrounding view already names the model. */
+  hideModel?: boolean;
   onCancel?: () => void;
   cancelLabel?: string;
+  /** Receives how much of the text is on screen, so the finished answer can continue from there. */
+  revealed?: React.RefObject<number>;
 }
 
 const PROVIDER_DISPLAY: Record<string, string> = {
@@ -31,37 +36,60 @@ function formatProviderLabel(provider?: string, isCloud?: boolean, locale?: Loca
   return locale === "ja" ? "ローカル AI" : "Local AI";
 }
 
+/** "入力 1,234 / 出力 567 トークン", or null when the provider reported nothing. */
+export function formatTokenUsage(usage: TokenUsage | null | undefined, locale: Locale): string | null {
+  if (!usage) return null;
+  return getMessages(locale)
+    .generation.tokens.replace("{input}", usage.input_tokens.toLocaleString(locale))
+    .replace("{output}", usage.output_tokens.toLocaleString(locale));
+}
+
+/** Counts up to `target` so growing token numbers are visible as motion. */
+function useCountUp(target: number): number {
+  const [shown, setShown] = useState(target);
+  const current = useRef(target);
+  useEffect(() => {
+    const from = current.current;
+    if (from === target) return;
+    const show = (value: number) => {
+      current.current = value;
+      setShown(value);
+    };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      show(target);
+      return;
+    }
+    const started = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const p = Math.min(1, Math.max(0, (now - started) / 500));
+      show(Math.round(from + (target - from) * (1 - (1 - p) ** 3)));
+      if (p < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
+  return shown;
+}
+
 interface ProcessStep {
   key: string;
   label: string;
   detail?: string;
 }
 
-/** Scrollable container that stays pinned to the newest streamed text unless the user scrolls up. */
+/** Scrollable container that glides along with streamed text unless the user scrolls up. */
 const FollowingStreamBox: React.FC<{
   className: string;
   label: string;
-  watch: string;
   children: React.ReactNode;
-}> = ({ className, label, watch, children }) => {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const pinned = useRef(true);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [watch]);
+}> = ({ className, label, children }) => {
+  const { viewportRef, contentRef, onScroll } = useFollowBottom<HTMLDivElement, HTMLDivElement>();
   return (
-    <div
-      ref={ref}
-      className={className}
-      aria-label={label}
-      aria-live="off"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-      }}
-    >
-      {children}
+    <div className="progressive-blur-frame generation-stream-frame">
+      <div ref={viewportRef} className={className} aria-label={label} aria-live="off" onScroll={onScroll}>
+        <div ref={contentRef}>{children}</div>
+      </div>
     </div>
   );
 };
@@ -76,8 +104,10 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
   isCloud: defaultIsCloud = false,
   providerName: defaultProvider,
   modelId: defaultModelId,
+  hideModel = false,
   onCancel,
   cancelLabel,
+  revealed,
 }) => {
   const t = getMessages(locale).generation;
   const [elapsed, setElapsed] = useState(0);
@@ -96,6 +126,10 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
     (resolvedProvider ? (CLOUD_PROVIDERS as string[]).includes(resolvedProvider) : defaultIsCloud);
   const resolvedModelId = progress?.model_id || defaultModelId;
   const providerLabel = formatProviderLabel(resolvedProvider, isCloud, locale);
+
+  const inputTokens = useCountUp(progress?.usage?.input_tokens ?? 0);
+  const outputTokens = useCountUp(progress?.usage?.output_tokens ?? 0);
+  const shownUsage = progress?.usage ? { input_tokens: inputTokens, output_tokens: outputTokens } : null;
 
   const stage = progress?.stage ?? "starting";
   const text = progress?.text ?? "";
@@ -138,8 +172,23 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
     });
   }, [progress, t]);
 
+  // A lookup itself takes milliseconds: keep naming it for a moment so it can be read.
+  const toolCount = progress?.tool_steps?.length ?? 0;
+  const [showTool, setShowTool] = useState(false);
+  useEffect(() => {
+    if (toolCount === 0) return;
+    setShowTool(true);
+    const timer = window.setTimeout(() => setShowTool(false), 1200);
+    return () => window.clearTimeout(timer);
+  }, [toolCount]);
+  const currentTool = progress?.tool_steps?.[toolCount - 1]?.tool;
+
   const stageLabel = (() => {
-    if (isThinkingNow) return t.stages.thinking;
+    if (stage === "rate_wait") return t.stages.rate_wait;
+    if (currentTool && !text && (showTool || stage === "tool")) {
+      return (t.toolsRunning as Record<string, string>)[currentTool] ?? t.stages.tool;
+    }
+    if (isThinkingNow || (stage === "answer" && !text)) return t.stages.thinking;
     if (stage === "starting") {
       return isCloud
         ? t.stages.startingCloud.replace("{provider}", providerLabel)
@@ -156,7 +205,13 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
     return (t.stages as Record<string, string>)[stage] ?? t.stages.generate;
   })();
 
-  const visibleSteps = steps.filter((s) => s.label !== stageLabel);
+  const toolLabel = (tool: string) => (t.tools as Record<string, string>)[tool] ?? tool;
+  const toolSteps: ProcessStep[] = (progress?.tool_steps ?? []).map((s, i) => ({
+    key: `tool-${i}`,
+    label: toolLabel(s.tool),
+    detail: s.detail ?? undefined,
+  }));
+  const visibleSteps = [...toolSteps, ...steps].filter((s) => s.label !== stageLabel);
   const showLocalWaitingHint = !isCloud && !text && !thinking;
   const determinate =
     stage === "part" && progress?.total
@@ -168,11 +223,20 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
       <div className="row-between">
         <span className="row generation-stage">
           <SymIcon name="sparkles" size="xs" className="sd-icon-primary generation-pulse" />
-          <span className="text-strong">{stageLabel}</span>
-          {resolvedModelId && <span className="muted mono">{resolvedModelId}</span>}
+          {/* Keyed so each new status slides in. */}
+          <span key={stageLabel} className="generation-stage-enter">
+            <span className="text-strong generation-shimmer">{stageLabel}</span>
+          </span>
+          {resolvedModelId && !hideModel && <span className="muted mono">{resolvedModelId}</span>}
         </span>
         <div className="row">
-          <span className="muted mono tabular-nums">{t.elapsed.replace("{s}", String(elapsed))}</span>
+          <span className="muted mono tabular-nums" aria-live="off">
+            {[
+              stage === "rate_wait" && t.waitRemaining.replace("{s}", String(progress?.wait_seconds ?? 0)),
+              t.elapsed.replace("{s}", String(elapsed)), formatTokenUsage(shownUsage, locale)]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
           {onCancel && (
             <Button
               type="button"
@@ -225,7 +289,6 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
             <FollowingStreamBox
               className="generation-preview generation-thinking"
               label={t.thinking}
-              watch={thinking}
             >
               <pre className="generation-thinking-pre">{thinking}</pre>
             </FollowingStreamBox>
@@ -237,10 +300,8 @@ export const GenerationProgressCard: React.FC<GenerationProgressCardProps> = ({
         <FollowingStreamBox
           className="generation-stream-markdown"
           label={t.output}
-          watch={text}
         >
-          <SummaryMarkdown markdown={text} headerTitle="" templateId="" />
-          <span className="generation-stream-cursor" aria-hidden="true" />
+          <StreamedMarkdown markdown={text} revealed={revealed} cursor />
         </FollowingStreamBox>
       )}
     </div>

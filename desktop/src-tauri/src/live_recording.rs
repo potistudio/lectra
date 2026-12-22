@@ -592,6 +592,7 @@ impl AppState {
             model_id: Some(model_id.to_owned()),
             base_url: None,
             api_key: None,
+            requests_per_minute: None,
         };
         let (target, _lease) = self.prepare_target(target)?;
         let base = target.base_url.clone().unwrap_or_default();

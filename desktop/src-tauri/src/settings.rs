@@ -159,12 +159,30 @@ fn validate(settings: &AppSettings) -> StorageResult<()> {
     if let Some(url) = &settings.cloud_base_url {
         validate_cloud_base_url(url, true)?;
     }
+    if settings.cloud_requests_per_minute.is_some_and(|n| !(1..=10_000).contains(&n)) {
+        return Err(StorageError::Invalid("cloud_requests_per_minute must be 1-10000".into()));
+    }
     Ok(())
 }
 
 pub const AI_PROFILES: &[&str] = &["local_standard", "local_light", "cloud_api", "recording_only", "custom"];
 pub const CLOUD_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "openrouter", "cerebras", "custom"];
 pub const SUMMARY_ENGINES: &[&str] = &["builtin", "cloud", "extractive", "none"];
+
+/// Custom endpoints with a published limit (shown as the default in `SummaryEngineCard.tsx`).
+const KNOWN_RATE_LIMITS: &[(&str, u32)] = &[("api.reality-science.com", 6)];
+
+/// Requests per minute allowed by the configured cloud API; `None` when unlimited or unknown.
+pub(crate) fn cloud_requests_per_minute(settings: &AppSettings) -> Option<u32> {
+    settings.cloud_requests_per_minute.or_else(|| {
+        if settings.cloud_provider.as_deref() != Some("custom") {
+            return None;
+        }
+        let url = settings.cloud_base_url.as_deref()?.trim().to_ascii_lowercase();
+        let host = url.split("://").nth(1)?.split(['/', ':']).next()?.to_string();
+        KNOWN_RATE_LIMITS.iter().find(|(h, _)| *h == host).map(|(_, n)| *n)
+    })
+}
 
 /// Validate a custom OpenAI-compatible Base URL (non-secret http(s) URL without credentials).
 pub(crate) fn validate_cloud_base_url(url: &str, optional: bool) -> StorageResult<()> {
@@ -418,6 +436,12 @@ mod tests {
         };
         save_app_settings(&store, &custom_ok).unwrap();
         assert_eq!(load_app_settings(&store).unwrap(), custom_ok);
+        assert_eq!(cloud_requests_per_minute(&custom_ok), Some(6));
+        let own = AppSettings { cloud_requests_per_minute: Some(20), ..custom_ok.clone() };
+        assert_eq!(cloud_requests_per_minute(&own), Some(20));
+        let other = AppSettings { cloud_provider: Some("openai".into()), ..custom_ok.clone() };
+        assert_eq!(cloud_requests_per_minute(&other), None);
+        assert!(bad(&|x| x.cloud_requests_per_minute = Some(0)));
         assert!(!bad(&|x| x.cloud_base_url = Some("".into())));
         assert!(bad(&|x| x.cloud_base_url = Some("ftp://example.com/v1".into())));
         assert!(bad(&|x| x.cloud_base_url = Some("https://user:pass@api.example.com/v1".into())));

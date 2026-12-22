@@ -216,6 +216,15 @@ pub enum WorkerError {
     Remote { code: String, message: String },
 }
 
+impl WorkerError {
+    pub(crate) fn is_tools_unsupported(&self) -> bool {
+        matches!(self, Self::Remote { code, .. } if code == "TOOLS_UNSUPPORTED")
+    }
+}
+
+/// Runs a tool the model asked for: (name, arguments) -> `{"content", "refs"}`.
+pub(crate) type ToolHandler<'a> = dyn FnMut(&str, &Value) -> Value + 'a;
+
 struct RunningWorker {
     child: Child,
     stdin: ChildStdin,
@@ -263,6 +272,9 @@ pub struct WorkerBridge {
     last_error: Option<String>,
     last_stderr: Arc<Mutex<Option<String>>>,
     next_id: u64,
+    /// (provider, epoch seconds) of recent cloud requests. Kept here because the worker is
+    /// restarted whenever an answer is stopped.
+    cloud_requests: Vec<(String, f64)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -298,6 +310,8 @@ pub struct SummaryTarget {
     /// Loopback URL of the local server (`llamacpp`).
     pub base_url: Option<String>,
     pub api_key: Option<String>,
+    /// Requests per minute the provider accepts (`None`: no known limit).
+    pub requests_per_minute: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -318,6 +332,15 @@ pub struct AnswerOutput {
     pub model_id: String,
     #[serde(default)]
     pub thinking: Option<String>,
+    #[serde(default)]
+    pub usage: Option<TokenUsage>,
+}
+
+/// Tokens reported by the provider, over all requests made for one answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
 }
 
 const LLM_ANSWER_TIMEOUT_MS: u64 = 10 * 60 * 1000;
@@ -342,7 +365,7 @@ impl SummaryTarget {
     }
 
     pub fn extractive() -> Self {
-        Self { provider: Self::EXTRACTIVE.into(), model_id: None, base_url: None, api_key: None }
+        Self { provider: Self::EXTRACTIVE.into(), model_id: None, base_url: None, api_key: None, requests_per_minute: None }
     }
 
     pub fn is_cloud(&self) -> bool {
@@ -360,6 +383,7 @@ impl WorkerBridge {
             last_error: None,
             last_stderr: Arc::new(Mutex::new(None)),
             next_id: 1,
+            cloud_requests: vec![],
         }
     }
 
@@ -526,7 +550,33 @@ impl WorkerBridge {
         timeout: Duration,
         on_event: &mut dyn FnMut(&Value),
     ) -> Result<Value, WorkerError> {
-        self.call_cancellable(method, params, timeout, on_event, None)
+        self.call_cancellable(method, params, timeout, on_event, None, None)
+    }
+
+    /// Provider fields of a request, with what is needed to respect its rate limit.
+    fn add_target(&self, params: &mut Value, target: &SummaryTarget) {
+        target.add_to(params);
+        if target.is_cloud() {
+            let recent: Vec<f64> =
+                self.cloud_requests.iter().filter(|(p, _)| *p == target.provider).map(|(_, t)| *t).collect();
+            params["rate_limit"] = json!({"per_minute": target.requests_per_minute, "recent": recent});
+        }
+    }
+
+    fn write_line(&mut self, message: &Value) -> Result<(), WorkerError> {
+        let line = serde_json::to_string(message).map_err(|e| WorkerError::Protocol(e.to_string()))?;
+        let write_res = {
+            let p = self.proc.as_mut().expect("worker running");
+            p.stdin
+                .write_all(line.as_bytes())
+                .and_then(|_| p.stdin.write_all(b"\n"))
+                .and_then(|_| p.stdin.flush())
+        };
+        write_res.map_err(|e| {
+            let reason = format!("write to worker failed: {}", e);
+            self.mark_crashed(reason.clone());
+            WorkerError::Crashed(reason)
+        })
     }
 
     fn call_cancellable(
@@ -536,6 +586,7 @@ impl WorkerBridge {
         timeout: Duration,
         on_event: &mut dyn FnMut(&Value),
         cancel: Option<&std::sync::atomic::AtomicBool>,
+        mut on_tool: Option<&mut ToolHandler<'_>>,
     ) -> Result<Value, WorkerError> {
         let cancelled = || cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
         if cancelled() {
@@ -544,21 +595,7 @@ impl WorkerBridge {
         self.ensure_started()?;
         let id = format!("req-{}", self.next_id);
         self.next_id += 1;
-        let line = serde_json::to_string(&json!({"id": id, "method": method, "params": params}))
-            .map_err(|e| WorkerError::Protocol(e.to_string()))?;
-
-        let write_res = {
-            let p = self.proc.as_mut().expect("worker running after ensure_started");
-            p.stdin
-                .write_all(line.as_bytes())
-                .and_then(|_| p.stdin.write_all(b"\n"))
-                .and_then(|_| p.stdin.flush())
-        };
-        if let Err(e) = write_res {
-            let reason = format!("write to worker failed: {}", e);
-            self.mark_crashed(reason.clone());
-            return Err(WorkerError::Crashed(reason));
-        }
+        self.write_line(&json!({"id": id, "method": method, "params": params}))?;
 
         let deadline = Instant::now() + timeout;
         loop {
@@ -581,6 +618,27 @@ impl WorkerBridge {
                     };
                     if resp.get("id").and_then(Value::as_str) != Some(id.as_str()) {
                         continue; // stale response from a previously timed-out request
+                    }
+                    if resp.get("event").and_then(Value::as_str) == Some("request_sent") {
+                        if let (Some(provider), Some(at)) = (
+                            resp.pointer("/data/provider").and_then(Value::as_str),
+                            resp.pointer("/data/at").and_then(Value::as_f64),
+                        ) {
+                            self.cloud_requests.retain(|(_, t)| at - t < 120.0);
+                            self.cloud_requests.push((provider.to_string(), at));
+                        }
+                        continue;
+                    }
+                    if resp.get("event").and_then(Value::as_str) == Some("tool_call") {
+                        let result = match on_tool.as_mut() {
+                            Some(run) => run(
+                                resp.pointer("/data/name").and_then(Value::as_str).unwrap_or_default(),
+                                resp.pointer("/data/arguments").unwrap_or(&Value::Null),
+                            ),
+                            None => json!({"content": "このツールは使えません。", "refs": []}),
+                        };
+                        self.write_line(&json!({"id": id, "tool_result": result}))?;
+                        continue;
                     }
                     if resp.get("event").is_some() {
                         if let Some(data) = resp.get("data") {
@@ -679,14 +737,14 @@ impl WorkerBridge {
             "provider": target.provider,
             "is_cloud_provider": target.is_cloud(),
         });
-        target.add_to(&mut params);
+        self.add_target(&mut params, target);
         // A local LLM on a long lecture takes minutes (several parts plus a merge pass).
         let timeout = if target.provider == SummaryTarget::EXTRACTIVE {
             Duration::from_millis(self.config.request_timeout_ms)
         } else {
             Duration::from_millis(self.config.request_timeout_ms.max(LLM_SUMMARY_TIMEOUT_MS))
         };
-        let mut v = self.call_cancellable("summarize", params, timeout, on_progress, cancel)?;
+        let mut v = self.call_cancellable("summarize", params, timeout, on_progress, cancel, None)?;
         if let Some(o) = v.as_object_mut() {
             o.remove("__meta");
         }
@@ -705,16 +763,44 @@ impl WorkerBridge {
         cancel: Option<&std::sync::atomic::AtomicBool>,
         on_progress: &mut dyn FnMut(&Value),
     ) -> Result<AnswerOutput, WorkerError> {
-        let mut params = json!({
-            "question": question, "history":history,
-            "passages": passages,
-            "policy": policy,
-            "provider": target.provider,
-            "is_cloud_provider": target.is_cloud(),
-        });
-        target.add_to(&mut params);
+        let params = json!({"question": question, "history": history, "passages": passages});
+        self.call_answer(params, policy, target, cancel, on_progress, None)
+    }
+
+    /// Answer a question with a cloud model that looks things up through `tools`; each call is
+    /// run by `on_tool` while the request is open. Fails with `TOOLS_UNSUPPORTED` (see
+    /// `WorkerError::is_tools_unsupported`) when the model cannot call tools.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn answer_with_tools(
+        &mut self,
+        question: &str,
+        tools: &Value,
+        policy: &SessionPolicy,
+        target: &SummaryTarget,
+        history: &[Value],
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+        on_progress: &mut dyn FnMut(&Value),
+        on_tool: &mut ToolHandler<'_>,
+    ) -> Result<AnswerOutput, WorkerError> {
+        let params = json!({"question": question, "history": history, "tools": tools});
+        self.call_answer(params, policy, target, cancel, on_progress, Some(on_tool))
+    }
+
+    fn call_answer(
+        &mut self,
+        mut params: Value,
+        policy: &SessionPolicy,
+        target: &SummaryTarget,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+        on_progress: &mut dyn FnMut(&Value),
+        on_tool: Option<&mut ToolHandler<'_>>,
+    ) -> Result<AnswerOutput, WorkerError> {
+        params["policy"] = json!(policy);
+        params["provider"] = json!(target.provider);
+        params["is_cloud_provider"] = json!(target.is_cloud());
+        self.add_target(&mut params, target);
         let timeout = Duration::from_millis(self.config.request_timeout_ms.max(LLM_ANSWER_TIMEOUT_MS));
-        let mut v = self.call_cancellable("answer", params, timeout, on_progress, cancel)?;
+        let mut v = self.call_cancellable("answer", params, timeout, on_progress, cancel, on_tool)?;
         if let Some(o) = v.as_object_mut() {
             o.remove("__meta");
         }

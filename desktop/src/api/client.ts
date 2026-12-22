@@ -80,9 +80,14 @@ export async function onSessionProcessingUpdated(cb: (sessionId: string) => void
   return listen<{ session_id: string }>("session-processing-updated", (event) => cb(event.payload.session_id));
 }
 
+export interface TokenUsage {
+  input_tokens: number;
+  output_tokens: number;
+}
+
 /** Live generation progress of a summary / chat answer (stage, streamed text, thinking). */
 export interface GenerationProgress {
-  stage: "starting" | "searching" | "retrieved" | "generate" | "part" | "merge" | "answer" | "done" | string;
+  stage: "starting" | "searching" | "tool" | "retrieved" | "generate" | "part" | "merge" | "answer" | "done" | string;
   part?: number;
   total?: number;
   provider?: string;
@@ -90,8 +95,14 @@ export interface GenerationProgress {
   is_cloud?: boolean;
   passage_count?: number;
   sources?: string[];
+  /** Everything the model looked up so far (cloud chat), in order. */
+  tool_steps?: { tool: string; detail: string | null }[];
+  /** Tokens used so far, as reported by the provider. */
+  usage?: TokenUsage | null;
   text?: string;
   thinking?: string;
+  /** Stage `rate_wait`: seconds until the next request may be sent. */
+  wait_seconds?: number;
 }
 
 export async function onSummaryProgress(
@@ -126,6 +137,12 @@ export interface ChatNote {
   text: string;
 }
 
+/** Time an answer took and its tokens (no `usage`: the provider reported none). */
+export interface ChatStats {
+  elapsed_ms: number;
+  usage?: TokenUsage | null;
+}
+
 export interface StoredChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -134,6 +151,7 @@ export interface StoredChatMessage {
   citations?: ChatCitation[];
   note?: ChatNote | null;
   model_label?: string | null;
+  stats?: ChatStats | null;
   created_at?: string;
 }
 
@@ -155,6 +173,7 @@ export interface ChatSessionDetail {
 export interface ChatAnswer {
   answer: string;
   thinking?: string | null;
+  usage?: TokenUsage | null;
   citations: ChatCitation[];
   provider: string;
   model_id: string | null;
@@ -250,6 +269,8 @@ export interface LocalSettingsState {
   cloudProvider: string;
   cloudModelId: string;
   cloudBaseUrl: string;
+  /** null: the known limit of the endpoint, if any. */
+  cloudRequestsPerMinute: number | null;
   /** Summarizer: built-in AI (llama.cpp), a cloud API, or the built-in extractive summary. */
   summaryEngine: SummaryEngine;
   autoRecordZoom: boolean;
@@ -786,6 +807,7 @@ let demoSettings: LocalSettingsState = {
   cloudProvider: "openai",
   cloudModelId: "gpt-5.4-mini",
   cloudBaseUrl: "",
+  cloudRequestsPerMinute: null,
   summaryEngine: "builtin",
   autoRecordZoom: false,
   zoomAutoFillTitle: true,
@@ -959,6 +981,7 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     cloudProvider: String(raw.cloud_provider ?? "openai"),
     cloudModelId: String(raw.cloud_model_id ?? "gpt-5.4-mini"),
     cloudBaseUrl: String(raw.cloud_base_url ?? ""),
+    cloudRequestsPerMinute: raw.cloud_requests_per_minute ?? null,
     summaryEngine:
       raw.summary_engine === "none" ||
       raw.summary_engine === "cloud" ||
@@ -1007,6 +1030,7 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     cloud_provider: s.cloudProvider || null,
     cloud_model_id: s.cloudModelId || null,
     cloud_base_url: s.cloudBaseUrl.trim() || null,
+    cloud_requests_per_minute: s.cloudRequestsPerMinute,
     summary_engine: s.summaryEngine,
     auto_record_enabled: s.autoRecordZoom,
     zoom_auto_fill_title: s.zoomAutoFillTitle,
@@ -1768,10 +1792,10 @@ export const desktopApi = {
   },
 
   /**
-   * Ask a question about the recorded lectures (RAG). The question is split into search terms,
-   * relevant utterances are collected and answered by the configured LLM (built-in AI, or the
-   * cloud API only for sessions that allow it). Without an LLM the passages are returned as an
-   * explicit fallback.
+   * Ask a question about the recorded lectures. A cloud model searches and reads the lectures
+   * itself (only those that allow cloud AI); the built-in AI is given the utterances matching
+   * the question. When no LLM can answer, the matching utterances are returned as an explicit
+   * fallback.
    */
   async cancelSessionSummary(sessionId: string): Promise<boolean> {
     if (isTauriRuntime()) {

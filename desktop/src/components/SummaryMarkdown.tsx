@@ -224,13 +224,15 @@ export const SummaryMarkdown: React.FC<SummaryMarkdownProps> = React.memo(({
     }
 
     if (/^\d+\.\s+/.test(trimmed)) {
+      // Lists interrupted by other lines (e.g. an answer under each question) keep counting.
+      const start = Number.parseInt(trimmed, 10);
       const items: React.ReactNode[] = [];
       while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
         items.push(<li key={items.length}>{renderInline(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>);
         i++;
       }
       blocks.push(
-        <ol key={key++} className="summary-md-list">
+        <ol key={key++} start={start} className="summary-md-list">
           {items}
         </ol>
       );

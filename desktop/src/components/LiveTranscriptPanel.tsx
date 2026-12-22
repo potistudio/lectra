@@ -312,7 +312,7 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
         </div>
       )}
       {showTranscript && (
-        <div className="card-subtle live-transcript-frame">
+        <div className="card-subtle progressive-blur-frame live-transcript-frame">
           <div className="live-transcript-viewport" onScroll={({ currentTarget }) =>
             currentTarget.classList.toggle("has-scrolled", currentTarget.scrollTop > 0)}>
             <ol ref={lines} className="stack-xs live-transcript-lines">

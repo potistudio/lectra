@@ -1,23 +1,29 @@
-//! AI chat over recorded lectures (RAG).
+//! AI chat over recorded lectures.
 //!
-//! A natural-language question ("試験範囲や重要ポイントを教えて") is never sent to full-text search
+//! - `cloud`: the model looks things up itself with the read-only tools in `chat_tools`. Only
+//!   lectures that allow cloud AI are visible to those tools (Default Deny). A model that cannot
+//!   call tools gets the retrieved passages described below instead.
+//! - `local`: the built-in model from settings (loopback only) always gets retrieved passages;
+//!   small models are not reliable at calling tools.
+//!
+//! Retrieval: a natural-language question ("試験範囲や重要ポイントを教えて") is never sent to full-text search
 //! as one string: it is split into content terms (kanji / katakana / latin runs; hiragana particles
 //! and question words dropped), widened by intent (coursework, key points, review of the last
 //! lecture), and every term is searched separately. Hits are ranked by how many terms they match,
-//! given one utterance of context, and passed as numbered passages to the configured LLM:
-//!
-//! - `local`: the built-in model from settings (loopback only).
-//! - `cloud`: only passages from sessions that allow cloud AI are sent (Default Deny); nothing is
-//!   sent when none do.
+//! given one utterance of context, and passed as numbered passages to the LLM. Without any
+//! passages the model is still asked, and told that no lecture matched.
 //!
 //! When no LLM can answer, the relevant passages are returned as an honest fallback
 //! (`fallback: true` + reason) instead of pretending to be a model answer.
 
 use crate::commands::{blocking, lock, AppState};
-use crate::models::{SessionMetadata, SessionPolicy, TranscriptRevision};
-use crate::worker_bridge::AnswerPassage;
+use crate::chat_tools::LectureTools;
+use crate::models::{SearchHit, SessionMetadata, SessionPolicy, TranscriptRevision};
+use crate::storage::LocalStore;
+use crate::worker_bridge::{AnswerPassage, SummaryTarget, TokenUsage};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use tauri::{AppHandle, Emitter};
 
@@ -137,6 +143,14 @@ pub struct ChatNote {
     pub text: String,
 }
 
+/// How long an answer took and the tokens it used (absent when the provider reported none).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatStats {
+    pub elapsed_ms: u64,
+    #[serde(default)]
+    pub usage: Option<TokenUsage>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StoredChatMessage {
     pub id: String,
@@ -150,6 +164,8 @@ pub struct StoredChatMessage {
     pub note: Option<ChatNote>,
     #[serde(default)]
     pub model_label: Option<String>,
+    #[serde(default)]
+    pub stats: Option<ChatStats>,
     #[serde(default)]
     pub created_at: String,
 }
@@ -176,13 +192,15 @@ pub struct ChatAnswer {
     pub answer: String,
     #[serde(default)]
     pub thinking: Option<String>,
+    #[serde(default)]
+    pub usage: Option<TokenUsage>,
     pub citations: Vec<ChatCitation>,
     pub provider: String,
     pub model_id: Option<String>,
     /// True when no LLM answered: `answer` lists the relevant passages verbatim.
     pub fallback: bool,
     pub fallback_reason: Option<String>,
-    /// Passages withheld because their session does not allow cloud AI.
+    /// Transcribed lectures withheld because they do not allow cloud AI.
     pub withheld_sessions: usize,
 }
 
@@ -193,7 +211,6 @@ struct Passage {
     segment_id: Option<String>,
     start_ms: i64,
     text: String,
-    policy: SessionPolicy,
 }
 
 fn fmt_ts(ms: i64) -> String {
@@ -207,53 +224,72 @@ fn clip(text: &str, max: usize) -> String {
     if text.chars().count() > max { format!("{t}…") } else { t }
 }
 
-fn seg_text(rev: &TranscriptRevision, i: usize) -> &str {
+pub(crate) fn seg_text(rev: &TranscriptRevision, i: usize) -> &str {
     let s = &rev.segments[i];
     s.edited.as_deref().unwrap_or(&s.verbatim).trim()
+}
+
+/// Search every term and rank the hits by how many terms they match, then by weight.
+pub(crate) fn rank_hits(
+    store: &LocalStore,
+    terms: &[(String, f64)],
+    limit_per_term: usize,
+    in_scope: impl Fn(&str) -> bool,
+) -> Result<Vec<SearchHit>, String> {
+    // segment_id -> (score, matched terms, hit)
+    let mut scored: HashMap<String, (f64, usize, SearchHit)> = HashMap::new();
+    for (term, weight) in terms {
+        for hit in store.search_fulltext(term, limit_per_term).map_err(|e| e.to_string())? {
+            if !in_scope(&hit.session_id) {
+                continue;
+            }
+            let entry = scored.entry(hit.segment_id.clone()).or_insert_with(|| (0.0, 0, hit.clone()));
+            entry.0 += weight * (1.0 + hit.score);
+            entry.1 += 1;
+        }
+    }
+    let mut ranked: Vec<_> = scored.into_values().collect();
+    ranked.sort_by(|a, b| (b.1, b.0).partial_cmp(&(a.1, a.0)).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(ranked.into_iter().map(|(_, _, hit)| hit).collect())
+}
+
+/// Why the tool-calling answer did not happen.
+enum ToolAnswerError {
+    /// The model cannot call tools: ask it again with retrieved passages.
+    Unsupported,
+    Failed(String),
 }
 
 impl AppState {
     /// Relevant passages for a question within the sessions in scope.
     #[cfg(test)]
     fn retrieve_passages(&self, question: &str, course_id: Option<&str>) -> Result<Vec<Passage>, String> {
-        self.retrieve_with_history(question, course_id, &[])
+        let sessions = self.sessions_in_scope(course_id)?;
+        self.retrieve_with_history(question, &sessions, &[])
     }
+
+    /// Lectures of the course (or all of them), newest first.
+    fn sessions_in_scope(&self, course_id: Option<&str>) -> Result<Vec<SessionMetadata>, String> {
+        let mut sessions = lock(&self.store).list_sessions().map_err(|e| e.to_string())?;
+        sessions.retain(|s| course_id.is_none_or(|c| s.course_id.as_deref() == Some(c)));
+        Ok(sessions)
+    }
+
     fn retrieve_with_history(
         &self,
         question: &str,
-        course_id: Option<&str>,
+        sessions: &[SessionMetadata],
         history: &[serde_json::Value],
     ) -> Result<Vec<Passage>, String> {
         let plan = history_plan(question, history);
         let store = lock(&self.store);
-        let sessions: Vec<SessionMetadata> = store
-            .list_sessions()
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .filter(|s| course_id.is_none_or(|c| s.course_id.as_deref() == Some(c)))
-            .collect();
         let by_id: HashMap<&str, &SessionMetadata> = sessions.iter().map(|s| (s.session_id.as_str(), s)).collect();
 
-        // segment_id -> (score, matched terms, hit)
-        let mut scored: HashMap<String, (f64, usize, crate::models::SearchHit)> = HashMap::new();
-        for (term, weight) in &plan.terms {
-            for hit in store.search_fulltext(term, SEARCH_LIMIT_PER_TERM).map_err(|e| e.to_string())? {
-                if !by_id.contains_key(hit.session_id.as_str()) {
-                    continue;
-                }
-                let entry = scored.entry(hit.segment_id.clone()).or_insert((0.0, 0, hit.clone()));
-                entry.0 += weight * (1.0 + hit.score);
-                entry.1 += 1;
-            }
-        }
-        let mut ranked: Vec<_> = scored.into_values().collect();
-        ranked.sort_by(|a, b| {
-            (b.1, b.0).partial_cmp(&(a.1, a.0)).unwrap_or(std::cmp::Ordering::Equal)
-        });
+        let ranked = rank_hits(&store, &plan.terms, SEARCH_LIMIT_PER_TERM, |sid| by_id.contains_key(sid))?;
 
         let mut revisions: HashMap<String, Option<TranscriptRevision>> = HashMap::new();
         let mut passages: Vec<Passage> = Vec::new();
-        for (_, _, hit) in ranked.into_iter().take(MAX_PASSAGES) {
+        for hit in ranked.into_iter().take(MAX_PASSAGES) {
             let Some(meta) = by_id.get(hit.session_id.as_str()) else { continue };
             let rev = revisions
                 .entry(hit.revision_id.clone())
@@ -273,7 +309,6 @@ impl AppState {
                 segment_id: Some(hit.segment_id.clone()),
                 start_ms: hit.start_ms,
                 text: clip(&text, MAX_PASSAGE_CHARS),
-                policy: meta.policy.clone(),
             });
         }
 
@@ -308,11 +343,90 @@ impl AppState {
                     segment_id,
                     start_ms,
                     text,
-                    policy: meta.policy.clone(),
                 });
             }
         }
         Ok(passages)
+    }
+
+    /// Let a cloud model answer by looking things up in `sessions`, which must only hold lectures
+    /// that may be sent to it.
+    #[allow(clippy::too_many_arguments)]
+    fn answer_with_lecture_tools(
+        &self,
+        question: &str,
+        sessions: &[SessionMetadata],
+        target: &SummaryTarget,
+        history: &[serde_json::Value],
+        progress: &dyn Fn(&serde_json::Value),
+        cancel: Option<&crate::commands::CancelGuard>,
+        withheld: usize,
+    ) -> Result<ChatAnswer, ToolAnswerError> {
+        let mut tools = LectureTools::new(&self.store, sessions.to_vec()).map_err(ToolAnswerError::Failed)?;
+        // Every progress event carries all steps and the tokens so far, so nothing is lost when the
+        // UI skips events.
+        let steps: RefCell<Vec<serde_json::Value>> = RefCell::new(vec![]);
+        let usage = RefCell::new(serde_json::Value::Null);
+        let emit = |data: &serde_json::Value| {
+            let mut data = data.clone();
+            data["tool_steps"] = json!(*steps.borrow());
+            if data["usage"].is_object() {
+                *usage.borrow_mut() = data["usage"].clone();
+            } else {
+                data["usage"] = usage.borrow().clone();
+            }
+            progress(&data);
+        };
+        let base = json!({"provider": target.provider, "model_id": target.model_id, "is_cloud": true});
+        let stage = |name: &str| {
+            let mut data = base.clone();
+            data["stage"] = json!(name);
+            data
+        };
+        emit(&stage("starting"));
+        let policy = SessionPolicy { cloud_ai_allowed: true, ..Default::default() };
+        let out = lock(&self.worker)
+            .answer_with_tools(
+                question,
+                &crate::chat_tools::definitions(),
+                &policy,
+                target,
+                history,
+                cancel.map(|c| c.0.as_ref()),
+                &mut |d| emit(d),
+                &mut |name, args| {
+                    steps.borrow_mut().push(json!({"tool": name, "detail": tools.describe(args)}));
+                    emit(&stage("tool"));
+                    tools.run(name, args)
+                },
+            )
+            .map_err(|e| {
+                if e.is_tools_unsupported() {
+                    ToolAnswerError::Unsupported
+                } else {
+                    ToolAnswerError::Failed(e.to_string())
+                }
+            })?;
+        let mut citations: Vec<ChatCitation> = Vec::new();
+        for c in out.cited.iter().filter_map(|r| tools.citation(r)) {
+            // The same place can be read by several calls.
+            if !citations.contains(&c) {
+                citations.push(c);
+            }
+        }
+        let looked_up = !steps.borrow().is_empty();
+        Ok(ChatAnswer {
+            answer: out.answer,
+            thinking: out.thinking,
+            usage: out.usage,
+            citations,
+            provider: out.provider,
+            model_id: target.model_id.clone().or(Some(out.model_id)),
+            fallback: false,
+            fallback_reason: None,
+            // Irrelevant when the question needed no lecture at all.
+            withheld_sessions: if looked_up { withheld } else { 0 },
+        })
     }
 
     /// Answer a question about the recorded lectures (see module docs for the policy rules).
@@ -345,55 +459,56 @@ impl AppState {
             .into());
         }
         let is_cloud = provider == "cloud";
-        progress(&json!({"stage": "searching", "is_cloud": is_cloud}));
-        let mut passages = self.retrieve_with_history(question, course_id, history)?;
         let settings = self.get_app_settings()?;
+        let mut sessions = self.sessions_in_scope(course_id)?;
 
-        // Prior local replies can quote passages that lack cloud consent.
+        // Prior local replies can quote lectures that lack cloud consent.
         let history = if is_cloud && settings.summary_engine != "cloud" {
             &[][..]
         } else {
             history
         };
         let mut withheld = 0usize;
-        let target = if is_cloud {
-            // When the user has explicitly selected "cloud" in settings, allow using all sessions
-            // rather than blocking on a per-session flag that has no UI toggle.
-            if settings.summary_engine != "cloud" {
-                let before = passages.len();
-                passages.retain(|p| crate::policy::assert_allowed(&p.policy, crate::policy::PolicyAction::CloudAi).is_ok());
-                withheld = before - passages.len();
-                if passages.is_empty() {
-                    // Default Deny: nothing leaves the device, and nothing is substituted silently.
-                    return Ok(ChatAnswer {
-                        answer: String::new(),
-                        thinking: None,
-                        citations: vec![],
-                        provider: "none".into(),
-                        model_id: None,
-                        fallback: true,
-                        fallback_reason: Some("cloud_not_allowed".into()),
-                        withheld_sessions: withheld,
-                    });
+        // When the user has explicitly selected "cloud" in settings, allow using all sessions
+        // rather than blocking on a per-session flag that has no UI toggle.
+        if is_cloud && settings.summary_engine != "cloud" {
+            sessions.retain(|s| {
+                let allowed = crate::policy::assert_allowed(&s.policy, crate::policy::PolicyAction::CloudAi).is_ok();
+                withheld += usize::from(!allowed && s.current_revision_id.is_some());
+                allowed
+            });
+            if sessions.is_empty() && withheld > 0 {
+                // Default Deny: nothing leaves the device, and nothing is substituted silently.
+                return Ok(ChatAnswer {
+                    answer: String::new(),
+                    thinking: None,
+                    usage: None,
+                    citations: vec![],
+                    provider: "none".into(),
+                    model_id: None,
+                    fallback: true,
+                    fallback_reason: Some("cloud_not_allowed".into()),
+                    withheld_sessions: withheld,
+                });
+            }
+        }
+        let mut target = if is_cloud { self.cloud_target(&settings) } else { Ok(self.builtin_target(&settings)) };
+
+        if is_cloud {
+            if let Ok(cloud) = &target {
+                match self.answer_with_lecture_tools(question, &sessions, cloud, history, progress, cancel, withheld) {
+                    Ok(answer) => return Ok(answer),
+                    Err(ToolAnswerError::Unsupported) => {}
+                    Err(ToolAnswerError::Failed(reason)) => target = Err(reason),
+                }
+                if let Some(c) = cancel {
+                    c.check()?;
                 }
             }
-            self.cloud_target(&settings)
-        } else {
-            Ok(self.builtin_target(&settings))
-        };
-
-        if passages.is_empty() {
-            return Ok(ChatAnswer {
-                answer: String::new(),
-                thinking: None,
-                citations: vec![],
-                provider: "none".into(),
-                model_id: None,
-                fallback: true,
-                fallback_reason: Some("no_passages".into()),
-                withheld_sessions: withheld,
-            });
         }
+
+        progress(&json!({"stage": "searching", "is_cloud": is_cloud}));
+        let passages = self.retrieve_with_history(question, &sessions, history)?;
 
         let mut unique_sources: Vec<String> = Vec::new();
         for p in &passages {
@@ -471,6 +586,7 @@ impl AppState {
                 Ok(ChatAnswer {
                     answer: out.answer,
                     thinking: out.thinking,
+                    usage: out.usage,
                     citations: cited,
                     provider: out.provider,
                     model_id: target.model_id.clone().or(Some(out.model_id)),
@@ -479,6 +595,8 @@ impl AppState {
                     withheld_sessions: withheld,
                 })
             }
+            // Nothing to show instead of an answer: report why there is none.
+            Err(reason) if passages.is_empty() => Err(crate::policy::redact_log_message(&reason)),
             Err(reason) => {
                 // Honest fallback: the relevant passages themselves, clearly marked as such.
                 let answer = passages
@@ -490,6 +608,7 @@ impl AppState {
                 Ok(ChatAnswer {
                     answer,
                     thinking: None,
+                    usage: None,
                     citations: passages.iter().take(6).map(citation_of).collect(),
                     provider: "local-search".into(),
                     model_id: None,
@@ -735,6 +854,134 @@ mod tests {
         assert_eq!(out.citations[0].session_id, sid);
     }
 
+    fn numbered_lines(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("発言{i}番 {}", "あ".repeat(90))).collect()
+    }
+
+    #[test]
+    fn lecture_tools_search_and_read_with_citable_refs() {
+        let mut lines = numbered_lines(200);
+        lines[150] = "期末試験の範囲は第1回から第5回までです".into();
+        let texts: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (_d, state, sid) = state_with_lecture(&texts, false);
+        let mut tools = LectureTools::new(&state.store, state.sessions_in_scope(None).unwrap()).unwrap();
+
+        let list = tools.run("list_lectures", &json!({}));
+        let list = list["content"].as_str().unwrap();
+        assert!(list.contains("L1 |") && list.contains("第5回 植物生理学") && list.contains("要約なし"), "{list}");
+
+        let hit = tools.run("search_lectures", &json!({"query": "期末試験 範囲", "lecture_id": "L1"}));
+        assert!(hit["content"].as_str().unwrap().contains("第5回まで"));
+        let c = tools.citation(hit["refs"][0].as_str().unwrap()).unwrap();
+        assert_eq!((c.session_id.as_str(), c.start_ms), (sid.as_str(), 150 * 60_000));
+
+        // Following the cursor reads every utterance exactly once.
+        let mut all = String::new();
+        let mut args = json!({"lecture_id": "L1"});
+        for _ in 0..10 {
+            let page = tools.run("read_transcript", &args)["content"].as_str().unwrap().to_string();
+            let next = page.split("cursor=").nth(1).map(|r| r.chars().take_while(char::is_ascii_digit).collect::<String>());
+            all.push_str(&page);
+            match next {
+                Some(n) => args["cursor"] = json!(n),
+                None => break,
+            }
+        }
+        assert!(all.contains("文字起こしはここまで"));
+        for i in (0..200).filter(|i| *i != 150) {
+            assert_eq!(all.matches(&format!("発言{i}番")).count(), 1, "utterance {i}");
+        }
+        let at = tools.run("read_transcript", &json!({"lecture_id": "L1", "start_seconds": 150 * 60}));
+        assert!(at["content"].as_str().unwrap().lines().nth(1).unwrap().contains("期末試験"));
+
+        // Mistakes come back as text the model can act on.
+        for (name, args) in [
+            ("read_transcript", json!({"lecture_id": "L9"})),
+            ("search_lectures", json!({})),
+            ("delete_lecture", json!({})),
+        ] {
+            let out = tools.run(name, &args);
+            assert!(!out["content"].as_str().unwrap().is_empty() && out["refs"].as_array().unwrap().is_empty());
+        }
+    }
+
+    /// The model's tool calls reach the store, and lectures without cloud permission stay hidden.
+    #[test]
+    fn cloud_model_looks_things_up_only_in_permitted_lectures() {
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        if std::process::Command::new(python).arg("--version").output().is_err() {
+            return;
+        }
+        // Calls each tool, then answers with everything it was shown.
+        let script = r###"
+import json, sys
+req = json.loads(sys.stdin.readline())
+assert req["params"]["tools"] and "passages" not in req["params"]
+seen = []
+for name, args in [("list_lectures", {}), ("search_lectures", {"query": "試験"}), ("read_transcript", {"lecture_id": "L2"})]:
+    print(json.dumps({"id": req["id"], "event": "tool_call", "data": {"name": name, "arguments": args}}), flush=True)
+    seen.append(json.loads(sys.stdin.readline())["tool_result"]["content"])
+print(json.dumps({"id": req["id"], "ok": True, "result": {"answer": "\n".join(seen), "cited": ["C1", "C99"], "provider": "openai", "model_id": "m"}}), flush=True)
+sys.stdin.readline()
+"###;
+        let (_d, state, sid) = state_with_lecture(&["期末試験の範囲は第5回までです"], true);
+        {
+            use crate::models::*;
+            let store = lock(&state.store);
+            let secret = store
+                .create_session("非公開ゼミ", SessionSource::Manual, None, vec![], RecordingState::Finalized)
+                .unwrap();
+            let mut rev = store
+                .get_transcript_revision(store.get_session(&sid).unwrap().current_revision_id.as_deref().unwrap())
+                .unwrap();
+            rev.revision_id = uuid::Uuid::new_v4().to_string();
+            rev.session_id = secret.session_id;
+            rev.segments[0].segment_id = uuid::Uuid::new_v4().to_string();
+            rev.segments[0].verbatim = "試験の秘密の話".into();
+            store.save_transcript_revision(&rev, true).unwrap();
+        }
+        *lock(&state.worker) = crate::worker_bridge::WorkerBridge::new(crate::worker_bridge::WorkerConfig {
+            program: python.into(),
+            args: vec!["-c".into(), script.into()],
+            cwd: None,
+            env: vec![("PYTHONIOENCODING".into(), "utf-8".into())],
+            request_timeout_ms: 10_000,
+            max_restarts: 0,
+        });
+        let mut sessions = state.sessions_in_scope(None).unwrap();
+        assert_eq!(sessions.len(), 2);
+        sessions.retain(|s| s.policy.cloud_ai_allowed);
+        let target = SummaryTarget {
+            provider: "openai".into(),
+            model_id: Some("m".into()),
+            base_url: None,
+            api_key: Some("k".into()),
+            requests_per_minute: Some(6),
+        };
+        let events = RefCell::new(vec![]);
+        let progress = |d: &serde_json::Value| events.borrow_mut().push(d.clone());
+        let Ok(out) = state.answer_with_lecture_tools("試験は？", &sessions, &target, &[], &progress, None, 1) else {
+            panic!("no answer");
+        };
+        assert!(out.answer.contains("第5回まで"));
+        assert!(!out.answer.contains("秘密") && !out.answer.contains("非公開ゼミ"));
+        assert!(out.answer.contains("講義 L2 はありません"));
+        assert_eq!(out.citations.len(), 1);
+        assert_eq!(out.citations[0].session_id, sid);
+        assert_eq!(out.withheld_sessions, 1);
+        let last = events.borrow().last().cloned().unwrap();
+        assert_eq!(last["tool_steps"].as_array().unwrap().len(), 3);
+        assert_eq!(last["tool_steps"][1], json!({"tool": "search_lectures", "detail": "試験"}));
+    }
+
+    #[test]
+    fn question_without_any_lecture_reports_the_real_problem() {
+        let (_d, state, _sid) = state_with_lecture(&["光合成"], false);
+        // No lecture in this course: the model is still tried, and its failure is what is reported.
+        let err = state.ask_lectures("あなたは何ができる？", Some("empty-course"), "local", &|_| {}).unwrap_err();
+        assert!(!err.is_empty() && !err.contains("no_passages"));
+    }
+
     #[test]
     fn recent_questions_and_english_are_handled() {
         assert!(plan_query("前回の復習内容は？").wants_recent);
@@ -762,6 +1009,7 @@ mod tests {
             citations: vec![],
             note: None,
             model_label: None,
+            stats: None,
             created_at: String::new(),
         };
         store.append_chat_message(&created.chat_id, &user_msg).unwrap();
@@ -779,6 +1027,10 @@ mod tests {
             }],
             note: None,
             model_label: Some("gemini · gemini-2.5-flash".into()),
+            stats: Some(ChatStats {
+                elapsed_ms: 4200,
+                usage: Some(TokenUsage { input_tokens: 1234, output_tokens: 56 }),
+            }),
             created_at: String::new(),
         };
         let updated = store
@@ -797,6 +1049,8 @@ mod tests {
             Some("第5回の発言を確認しました。")
         );
         assert_eq!(resumed.messages[1].citations.len(), 1);
+        assert_eq!(resumed.messages[1].stats, assistant_msg.stats);
+        assert_eq!(resumed.messages[0].stats, None);
 
         assert!(store.delete_chat_session(&created.chat_id).unwrap());
         assert!(store.list_chat_sessions().unwrap().is_empty());

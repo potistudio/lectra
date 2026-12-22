@@ -242,8 +242,13 @@ def test_answer_cites_only_known_passages():
     assert used == ["C1", "C2"]
     assert "[C" not in text and "12:00" not in text
     assert "引用データ" in t.calls[0][2]["messages"][1]["content"]
-    with pytest.raises(LLMProviderError):
-        _local(transport=t).answer("q", [])
+
+
+def test_answer_without_passages_still_asks_the_model():
+    t = ScriptedTransport(lambda user: "講義の要点整理などができます [C1]")
+    text, used = _local(transport=t).answer("何ができる？", [])
+    assert text == "講義の要点整理などができます" and used == []
+    assert "該当する講義の記録はありません" in t.calls[0][2]["messages"][1]["content"]
 
 
 def test_llamacpp_summary_uses_openai_api_with_key_and_no_thinking():
@@ -649,3 +654,9 @@ def test_custom_provider_rejects_invalid_or_disallowed_base_url():
         CloudLLMAdapter("custom", "text-standard", "sk-test", base_url="https://user:pass@example.com/v1")
     with pytest.raises(LLMProviderError):
         CloudLLMAdapter("openai", "gpt-4.1-mini", "sk-test", base_url="https://example.com/v1")
+
+
+def test_spaces_of_the_text_survive_marker_removal():
+    t = ScriptedTransport(lambda user: "「植物生理学 第5回 光合成」の範囲 [C1] です。\n- 定義 [C1] と例 [C1] 。\n- uses light [C1] and water [C1]")
+    text, _ = _local(transport=t).answer("q", [{"ref": "C1", "label": "x", "text": "y"}])
+    assert text == "「植物生理学 第5回 光合成」の範囲です。\n- 定義と例。\n- uses light and water"

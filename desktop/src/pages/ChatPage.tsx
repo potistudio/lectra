@@ -4,14 +4,18 @@ import { Banner, Button, Divider, IconButton } from "@serendie/ui";
 import {
   ChatCitation,
   ChatSessionSummary,
+  ChatStats,
   GenerationProgress,
   StoredChatMessage,
+  TokenUsage,
   desktopApi,
   onChatProgress,
 } from "../api/client";
-import { GenerationProgressCard } from "../components/GenerationProgressCard";
+import { GenerationProgressCard, formatTokenUsage } from "../components/GenerationProgressCard";
 import { Locale, getMessages } from "../i18n";
 import { SerendieSelect, SymIcon } from "../components/SerendieControls";
+import { useFollowBottom } from "../hooks/useFollowBottom";
+import { StreamedMarkdown } from "../components/StreamedMarkdown";
 import { SummaryMarkdown } from "../components/SummaryMarkdown";
 
 const LAST_CHAT_STORAGE_KEY = "lectra.lastChatSessionId";
@@ -25,6 +29,7 @@ interface ChatMessage {
   /** Shown above the answer (fallback / policy explanation). */
   note?: { type: "warning" | "information"; text: string };
   modelLabel?: string;
+  stats?: ChatStats;
 }
 
 function fromStoredMessage(m: StoredChatMessage): ChatMessage {
@@ -36,6 +41,7 @@ function fromStoredMessage(m: StoredChatMessage): ChatMessage {
     citations: m.citations && m.citations.length > 0 ? m.citations : undefined,
     note: m.note ?? undefined,
     modelLabel: m.model_label ?? undefined,
+    stats: m.stats ?? undefined,
   };
 }
 
@@ -48,6 +54,7 @@ function toStoredMessage(m: ChatMessage): StoredChatMessage {
     citations: m.citations ?? [],
     note: m.note ?? null,
     model_label: m.modelLabel ?? null,
+    stats: m.stats ?? null,
     created_at: new Date().toISOString(),
   };
 }
@@ -107,7 +114,12 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   const [progress, setProgress] = useState<GenerationProgress | null>(null);
   const pendingRequest = useRef<string | null>(null);
-  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  // Tokens of the running request: still known when it is stopped or fails.
+  const latestUsage = useRef<TokenUsage | null>(null);
+  // How much of the streamed answer is on screen; the finished message continues from there.
+  const revealed = useRef(0);
+  const [fresh, setFresh] = useState<{ id: string; from: number } | null>(null);
+  const { viewportRef, contentRef, onScroll, follow } = useFollowBottom<HTMLDivElement, HTMLDivElement>();
 
   const loadSessionDetail = useCallback(async (chatId: string) => {
     try {
@@ -150,14 +162,18 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   }, [loadSessionDetail]);
 
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, sending]);
+    follow();
+  }, [follow, messages.length, sending]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let disposed = false;
     void onChatProgress((requestId, data) => {
-      if (pendingRequest.current === requestId) setProgress(data);
+      if (pendingRequest.current !== requestId) return;
+      if (data.usage) latestUsage.current = data.usage;
+      // These events carry no text: keep what is on screen until the next one.
+      setProgress((prev) => (data.stage === "done" || data.stage === "rate_wait" ? { ...prev, ...data } : data));
+      if (data.stage !== "done" && !data.text) revealed.current = 0;
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
@@ -277,6 +293,13 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     const requestId = crypto.randomUUID();
     pendingRequest.current = requestId;
     setProgress(null);
+    latestUsage.current = null;
+    revealed.current = 0;
+    const startedAt = performance.now();
+    const stats = (usage?: TokenUsage | null): ChatStats => ({
+      elapsed_ms: Math.round(performance.now() - startedAt),
+      usage: usage ?? latestUsage.current,
+    });
     let assistantMsg: ChatMessage;
     try {
       const out = await desktopApi.askLectures(
@@ -317,6 +340,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         modelLabel: out.fallback
           ? t.chat.searchOnlyLabel
           : [out.provider, out.model_id].filter(Boolean).join(" · "),
+        stats: stats(out.usage),
       };
     } catch (err) {
       const errStr = String(err);
@@ -329,12 +353,14 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           type: isCancelled ? "information" : "warning",
           text: isCancelled ? t.chat.cancelled : t.chat.failed.replace("{reason}", errStr),
         },
+        stats: stats(),
       };
     } finally {
       pendingRequest.current = null;
       setSending(false);
     }
 
+    setFresh({ id: assistantMsg.id, from: revealed.current });
     setMessages((prev) => [...prev, assistantMsg]);
     if (sessionId) {
       try {
@@ -345,6 +371,14 @@ export const ChatPage: React.FC<ChatPageProps> = ({
       }
     }
   }, [activeChatId, courseFilter, locale, provider, refreshSessions, sending, t.chat]);
+
+  // Same form as the label of a finished answer.
+  const runningModel = [
+    progress?.provider ?? (provider === "cloud" ? cloudProvider : "llamacpp"),
+    progress?.model_id ?? (provider === "cloud" ? cloudModelId : localModelId),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const handleCancelGeneration = useCallback(() => {
     const reqId = pendingRequest.current;
@@ -461,7 +495,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
             </div>
           </div>
 
-          <div className="stack-sm chat-scroll chat-scroll-flex">
+          <div className="progressive-blur-frame chat-scroll-frame">
+          <div ref={viewportRef} className="chat-scroll chat-scroll-flex" onScroll={onScroll}>
+          <div ref={contentRef} className="stack-sm">
             {messages.length === 0 ? (
               <div className="chat-welcome-box stack-sm">
                 <div className="chat-bubble chat-bubble-assistant stack-xs">
@@ -498,7 +534,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                       <SymIcon name="sparkles" size="xs" className="sd-icon-primary" />
                     )}
                     <span>{m.role === "user" ? t.chat.you : t.chat.assistantName}</span>
-                    {m.modelLabel && <span className="muted mono">{m.modelLabel}</span>}
+                    {m.modelLabel && <span className="muted mono chat-model-label">{m.modelLabel}</span>}
                   </div>
                   {m.note && <Banner type={m.note.type} title={t.chat.noteTitle} description={m.note.text} />}
                   {m.role === "assistant" && m.thinking && (
@@ -526,7 +562,12 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                     </div>
                   )}
                   {m.role === "assistant" ? (
-                    m.content && <SummaryMarkdown markdown={m.content} headerTitle="" templateId="" />
+                    m.content &&
+                    (fresh?.id === m.id ? (
+                      <StreamedMarkdown markdown={m.content} from={fresh.from} />
+                    ) : (
+                      <SummaryMarkdown markdown={m.content} headerTitle="" templateId="" />
+                    ))
                   ) : (
                     <div className="chat-body">{m.content}</div>
                   )}
@@ -546,6 +587,16 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                       ))}
                     </div>
                   )}
+                  {m.stats && (
+                    <div className="muted mono tabular-nums">
+                      {[
+                        t.generation.took.replace("{s}", (m.stats.elapsed_ms / 1000).toFixed(1)),
+                        formatTokenUsage(m.stats.usage, locale),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  )}
                 </div>
               ))
             )}
@@ -554,8 +605,10 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                 <div className="row section-label">
                   <SymIcon name="sparkles" size="xs" className="sd-icon-primary" />
                   <span>{t.chat.assistantName}</span>
+                  {runningModel && <span className="muted mono chat-model-label">{runningModel}</span>}
                 </div>
                 <GenerationProgressCard
+                  hideModel
                   locale={locale}
                   progress={progress}
                   isCloud={provider === "cloud"}
@@ -563,10 +616,12 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                   modelId={provider === "cloud" ? cloudModelId : localModelId}
                   onCancel={handleCancelGeneration}
                   cancelLabel={t.chat.stopGeneration}
+                  revealed={revealed}
                 />
               </div>
             )}
-            <div ref={scrollEndRef} />
+          </div>
+          </div>
           </div>
         </div>
 

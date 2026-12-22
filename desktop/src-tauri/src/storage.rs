@@ -283,6 +283,7 @@ impl LocalStore {
                 ON chat_messages(chat_id, created_at);
             "#,
         )?;
+        Self::ensure_column(conn, "chat_messages", "stats_json", "TEXT")?;
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (3, ?1)",
             params![Utc::now().to_rfc3339()],
@@ -1857,7 +1858,7 @@ impl LocalStore {
         let session = self.get_chat_session_summary(chat_id)?;
         let mut stmt = self.conn.prepare(
             r#"
-            SELECT message_id, role, content, thinking, citations_json, note_json, model_label, created_at
+            SELECT message_id, role, content, thinking, citations_json, note_json, model_label, created_at, stats_json
             FROM chat_messages
             WHERE chat_id = ?1
             ORDER BY created_at ASC, rowid ASC
@@ -1880,6 +1881,7 @@ impl LocalStore {
                     note,
                     model_label: r.get(6)?,
                     created_at: r.get(7)?,
+                    stats: r.get::<_, Option<String>>(8)?.and_then(|s| serde_json::from_str(&s).ok()),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1976,8 +1978,8 @@ impl LocalStore {
         self.conn.execute(
             r#"
             INSERT OR REPLACE INTO chat_messages
-                (message_id, chat_id, role, content, thinking, citations_json, note_json, model_label, created_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                (message_id, chat_id, role, content, thinking, citations_json, note_json, model_label, created_at, stats_json)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
             "#,
             params![
                 message_id,
@@ -1988,7 +1990,8 @@ impl LocalStore {
                 citations_json,
                 note_json,
                 msg.model_label,
-                created_at
+                created_at,
+                msg.stats.as_ref().and_then(|s| serde_json::to_string(s).ok())
             ],
         )?;
         let now = Utc::now().to_rfc3339();

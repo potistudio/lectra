@@ -847,7 +847,7 @@ fn real_python_worker_schema_compatibility() {
             "lecture_summary",
             None,
             &SessionPolicy::default(),
-            &SummaryTarget { provider: "openai".into(), model_id: Some("m".into()), base_url: None, api_key: Some("k".into()) },
+            &SummaryTarget { provider: "openai".into(), model_id: Some("m".into()), base_url: None, api_key: Some("k".into()), requests_per_minute: None },
         ),
         Err(crate::worker_bridge::WorkerError::PolicyDenied(_))
     ));
@@ -1164,6 +1164,7 @@ for line in sys.stdin:
         model_id: Some("m".into()),
         base_url: Some("http://127.0.0.1:11434".into()),
         api_key: None,
+        requests_per_minute: None,
     };
     let passages = vec![crate::worker_bridge::AnswerPassage { reference: "C1".into(), label: "x".into(), text: "y".into() }];
     let out = w
@@ -1174,6 +1175,45 @@ for line in sys.stdin:
     assert_eq!(seen, vec!["## 概", "## 概要"]);
     assert_eq!(out.cited, vec!["C1"]);
     w.shutdown();
+}
+
+/// Requests sent before a worker restart still count towards the provider's limit.
+#[test]
+fn worker_bridge_remembers_cloud_requests_across_restarts() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    if std::process::Command::new(python).arg("--version").output().is_err() {
+        return;
+    }
+    let script = r###"
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    rid = req["id"]
+    print(json.dumps({"id": rid, "event": "request_sent", "data": {"provider": "openai", "at": 1000.5}}), flush=True)
+    print(json.dumps({"id": rid, "ok": True, "result": {"answer": json.dumps(req["params"]["rate_limit"]), "provider": "openai", "model_id": "m"}}), flush=True)
+"###;
+    let mut w = crate::worker_bridge::WorkerBridge::new(WorkerConfig {
+        program: python.into(),
+        args: vec!["-c".into(), script.into()],
+        cwd: None,
+        env: vec![],
+        request_timeout_ms: 10_000,
+        max_restarts: 0,
+    });
+    let target = crate::worker_bridge::SummaryTarget {
+        provider: "openai".into(),
+        model_id: Some("m".into()),
+        base_url: None,
+        api_key: Some("k".into()),
+        requests_per_minute: Some(6),
+    };
+    let mut ask = || {
+        let out = w.answer("q", &[], &SessionPolicy::default(), &target, &[], None, &mut |_| {}).unwrap();
+        w.reset();
+        serde_json::from_str::<serde_json::Value>(&out.answer).unwrap()
+    };
+    assert_eq!(ask(), serde_json::json!({"per_minute": 6, "recent": []}));
+    assert_eq!(ask(), serde_json::json!({"per_minute": 6, "recent": [1000.5]}));
 }
 
 // ---------------------------------------------------------------- built-in LLM (live)
