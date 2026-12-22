@@ -94,7 +94,7 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: "Lectra ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}"
           releaseBody: |
-            ## v2.7.0 の変更点
+            ## v2.6.1 の変更点
 
             ### 日本語・英語の表示を改善
             - 録音、ファイルの取り込み、文字起こし、要約、チャットなどで、設定した言語に合わせて進捗やエラーメッセージを表示する範囲を広げました。
