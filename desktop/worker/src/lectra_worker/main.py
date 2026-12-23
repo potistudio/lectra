@@ -307,6 +307,8 @@ class LocalInferenceWorker:
             if tools:
                 if not isinstance(adapter, CloudLLMAdapter):
                     raise RequestError("INVALID_PARAMS", "tools are only available with cloud providers")
+                if params.get("live"):
+                    kwargs["live_passages"] = passages
                 answer, cited = adapter.answer_with_tools(
                     question, tools, lambda name, args: self._run_tool(req_id, name, args),
                     self._progress_sink(req_id), **kwargs,

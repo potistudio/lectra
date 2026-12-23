@@ -390,6 +390,7 @@ impl AppState {
             .answer_with_tools(
                 question,
                 &crate::chat_tools::definitions(),
+                None,
                 &policy,
                 target,
                 history,
@@ -1063,20 +1064,26 @@ fn prior_messages(mut messages: Vec<StoredChatMessage>, q: &str) -> Vec<serde_js
     {
         messages.pop();
     }
+    trim_history(messages.into_iter().map(|m| (m.role, m.content)))
+}
+
+/// The last 8 turns, newest first up to 6,000 characters.
+pub(crate) fn trim_history(
+    turns: impl DoubleEndedIterator<Item = (String, String)>,
+) -> Vec<serde_json::Value> {
     let mut remaining = 6000;
     let mut result = vec![];
-    for m in messages
-        .into_iter()
+    for (role, content) in turns
         .rev()
-        .filter(|m| matches!(m.role.as_str(), "user" | "assistant"))
+        .filter(|(role, _)| matches!(role.as_str(), "user" | "assistant"))
         .take(8)
     {
         if remaining == 0 {
             break;
         }
-        let content: String = m.content.chars().take(remaining).collect();
+        let content: String = content.chars().take(remaining).collect();
         remaining -= content.chars().count();
-        result.push(json!({"role":m.role,"content":content}));
+        result.push(json!({"role":role,"content":content}));
     }
     result.reverse();
     result

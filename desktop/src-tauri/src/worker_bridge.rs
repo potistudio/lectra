@@ -787,6 +787,7 @@ impl WorkerBridge {
         &mut self,
         question: &str,
         tools: &Value,
+        live_passages: Option<&[AnswerPassage]>,
         policy: &SessionPolicy,
         target: &SummaryTarget,
         history: &[Value],
@@ -794,7 +795,12 @@ impl WorkerBridge {
         on_progress: &mut dyn FnMut(&Value),
         on_tool: &mut ToolHandler<'_>,
     ) -> Result<AnswerOutput, WorkerError> {
-        let params = json!({"question": question, "history": history, "tools": tools});
+        let mut params = json!({"question": question, "history": history, "tools": tools});
+        // A question about the recording in progress: the model starts from its newest text.
+        if let Some(passages) = live_passages {
+            params["live"] = json!(true);
+            params["passages"] = json!(passages);
+        }
         self.call_answer(params, policy, target, cancel, on_progress, Some(on_tool))
     }
 

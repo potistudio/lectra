@@ -61,6 +61,7 @@ import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SettingsPage, SettingsTab } from "./pages/SettingsPage";
 import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useLiveTranscript } from "./hooks/useLiveTranscript";
+import { useLiveAsk } from "./hooks/useLiveAsk";
 
 type PageId = "home" | "library" | "detail" | "export" | "chat" | "jobs" | "settings";
 
@@ -217,6 +218,7 @@ export const App: React.FC = () => {
   const jobsReqIdRef = useRef(0);
   const { t: translate, i18n } = useTranslation();
   const locale = resolveLocale(i18n.resolvedLanguage ?? i18n.language);
+  const liveAsk = useLiveAsk(liveTranscript.snapshot?.session_id ?? null, locale);
   const t = useMessages();
   const waitingForZoom =
     zoomReconnectPending && settings.zoomAutoStart && settings.zoomAutoStop && recordingState === "paused";
@@ -1447,6 +1449,7 @@ export const App: React.FC = () => {
               recordingStartedAtMs={recordingStartedAtMs}
               livePanel={showLiveTranscript && (
                 <LiveTranscriptPanel
+                  chat={liveAsk}
                   key={liveTranscript.snapshot?.session_id ?? "pending"}
                   locale={locale}
                   snapshot={liveTranscript.snapshot}

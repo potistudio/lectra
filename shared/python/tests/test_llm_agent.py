@@ -163,3 +163,21 @@ def test_openrouter_reasoning_details_are_sent_back():
         {"type": "reasoning.text", "index": 0, "text": "ab", "signature": "S"}
     ]
     assert adapter.last_thinking == "ab"
+
+
+def test_live_question_starts_from_the_latest_passages_and_cites_them() -> None:
+    bodies: list[dict] = []
+
+    def stream(url, headers, body, timeout, on_json):  # type: ignore[no-untyped-def]
+        bodies.append(body)
+        on_json({"choices": [{"delta": {"content": "締切は明日です。[C1-C2]"}, "finish_reason": "stop"}]})
+
+    adapter = CloudLLMAdapter("openai", "m", "k", stream_transport=stream)
+    text, cited = adapter.answer_with_tools(
+        "締切は？", TOOLS, lambda *_: pytest.fail("no tool needed"),
+        live_passages=[{"ref": "C1", "label": "01:00", "text": "締切は明日"}],
+    )
+    assert (text, cited) == ("締切は明日です。", ["C1"])
+    messages = bodies[0]["messages"]
+    assert "録音中" in messages[0]["content"]
+    assert "[C1] 01:00: 締切は明日" in messages[-1]["content"]

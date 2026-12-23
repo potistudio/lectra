@@ -4,8 +4,12 @@ import { Button, ProgressIndicator, ProgressIndicatorIndeterminate, TextField } 
 import { LiveTranscriptSnapshot, ModelItem, desktopApi, isTauriRuntime } from "../api/client";
 import { Locale, useMessages } from "../i18n";
 import { SymIcon } from "./SerendieControls";
+import type { useLiveAsk } from "../hooks/useLiveAsk";
+import { formatTokenUsage, GenerationProgressCard } from "./GenerationProgressCard";
+import { SummaryMarkdown } from "./SummaryMarkdown";
 
 interface LiveTranscriptPanelProps {
+  chat: ReturnType<typeof useLiveAsk>;
   locale: Locale;
   snapshot: LiveTranscriptSnapshot | null;
   error: string | null;
@@ -228,15 +232,12 @@ function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: n
 }
 
 export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
-  locale, snapshot, error, paused, model, startingDownload, onDownload, onCancelDownload, onOpenSettings,
+  locale, snapshot, error, paused, model, startingDownload, onDownload, onCancelDownload, onOpenSettings, chat,
 }) => {
   const t = useMessages();
   const live = t.liveRecording;
+  const { turns, progress: answerProgress, asking, ask, cancel } = chat;
   const [question, setQuestion] = useState("");
-  const [asked, setAsked] = useState("");
-  const [answer, setAnswer] = useState<string | null>(null);
-  const [answerError, setAnswerError] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
   const segments = snapshot?.segments ?? [];
   const active = snapshot?.active ?? null;
   const hasAnyText = segments.length > 0 || active !== null;
@@ -272,22 +273,19 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
       ? (paused ? live.paused : null)
       : live[statusKey];
 
-  const ask = async (event: React.FormEvent) => {
+  const submit = (event: React.FormEvent) => {
     event.preventDefault();
     const text = question.trim();
-    if (!snapshot || !hasAnyText || !text || asking) return;
-    setAsking(true);
-    setAnswerError(null);
-    setAnswer(null);
-    setAsked(text);
-    try {
-      setAnswer(await desktopApi.askLiveRecording(snapshot.session_id, text, locale));
-    } catch (err) {
-      setAnswerError(String(err));
-    } finally {
-      setAsking(false);
-    }
+    if (!hasAnyText || !text || asking) return;
+    setQuestion("");
+    void ask(text);
   };
+
+  const answers = React.useRef<HTMLDivElement>(null);
+  // A new question is brought into view; the answer then reads from its start.
+  React.useEffect(() => {
+    answers.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
+  }, [turns.length]);
 
   return (
     <section className="card stack panel-transition" aria-labelledby="live-transcript-title">
@@ -358,7 +356,39 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
       )}
       {isTauriRuntime() && (
         <div className="stack-sm">
-          <form className="live-question-form" onSubmit={(event) => void ask(event)}>
+          {turns.length > 0 && (
+            <div className="stack-sm live-answers" ref={answers}>
+              {turns.map((turn) => (
+                <div className="card-subtle stack-xs" key={turn.id}>
+                  <strong className="live-question">{turn.question}</strong>
+                  {turn.result ? (
+                    <>
+                      {turn.result.search_only && <p className="muted">{live.searchOnly}</p>}
+                      <SummaryMarkdown markdown={turn.result.answer} headerTitle="" templateId="" />
+                      {turn.result.citations.length > 0 && (
+                        <div className="row">
+                          <span className="muted">{t.chat.citationsLabel}:</span>
+                          {turn.result.citations.map((ms) => (
+                            <span key={ms} className="ts-chip ts-chip-compact ts-chip-static mono tabular-nums">
+                              {formatMsShort(ms)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="muted mono tabular-nums">{formatTokenUsage(turn.result.usage, locale)}</div>
+                    </>
+                  ) : turn.cancelled ? (
+                    <p className="muted">{t.chat.cancelled}</p>
+                  ) : turn.error ? (
+                    <p className="muted" role="alert">{live.answerError} {turn.error}</p>
+                  ) : (
+                    <GenerationProgressCard locale={locale} progress={answerProgress} onCancel={cancel} />
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          <form className="live-question-form" onSubmit={submit}>
             <TextField fullWidth value={question} onChange={(event) => setQuestion(event.target.value)}
               maxLength={1000} placeholder={live.questionPlaceholder} aria-label={live.questionPlaceholder} />
             <Button styleType="filled" size="medium" type="submit" disabled={!hasAnyText || !question.trim() || asking}
@@ -366,13 +396,6 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
               {asking ? live.asking : live.ask}
             </Button>
           </form>
-          {answerError && <p className="muted" role="alert">{live.answerError} {answerError}</p>}
-          {answer && (
-            <div className="card-subtle stack-xs" role="status">
-              <strong>{asked}</strong>
-              <p className="live-answer">{answer}</p>
-            </div>
-          )}
         </div>
       )}
     </section>

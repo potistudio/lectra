@@ -167,6 +167,25 @@ export async function onChatProgress(
   );
 }
 
+export interface LiveAnswer {
+  answer: string;
+  /** Start times of the places a cloud answer is based on. */
+  citations: number[];
+  usage: TokenUsage | null;
+  /** The cloud model cannot call tools: it only saw the search results. */
+  search_only: boolean;
+}
+
+export async function onLiveAnswerProgress(
+  cb: (requestId: string, progress: GenerationProgress) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ request_id: string; data: GenerationProgress }>("live-answer-progress", (event) =>
+    cb(event.payload.request_id, event.payload.data)
+  );
+}
+
 export interface ChatCitation {
   session_id: string;
   title: string;
@@ -1536,9 +1555,15 @@ export const desktopApi = {
     return tauriInvoke("poll_live_transcript");
   },
 
-  async askLiveRecording(sessionId: string, question: string, locale: string): Promise<string> {
+  async askLiveRecording(
+    requestId: string,
+    sessionId: string,
+    question: string,
+    history: { role: string; content: string }[],
+    locale: string
+  ): Promise<LiveAnswer> {
     if (!isTauriRuntime()) throw new Error("Live recording questions require the desktop app");
-    return tauriInvoke("ask_live_recording", { sessionId, question, locale });
+    return tauriInvoke("ask_live_recording", { requestId, sessionId, question, history, locale });
   },
 
   async getAudioLevels(): Promise<number[]> {

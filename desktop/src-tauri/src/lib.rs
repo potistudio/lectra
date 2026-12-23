@@ -10,6 +10,7 @@ pub mod commands;
 pub mod exporter;
 pub mod llm_runtime;
 pub mod local_summary;
+mod live_ask;
 mod live_recording;
 mod moonshine;
 mod opus_chunk;
@@ -209,7 +210,7 @@ pub fn run() {
             moonshine::download_moonshine,
             moonshine::manage_moonshine,
             live_recording::poll_live_transcript,
-            live_recording::ask_live_recording,
+            live_ask::ask_live_recording,
             commands::read_session_audio_wav,
             commands::read_session_audio,
             commands::prepare_session_audio,

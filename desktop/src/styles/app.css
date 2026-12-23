@@ -1817,11 +1817,13 @@
   }
 
   .live-transcript-line > span:last-child,
-  .live-answer {
+  .live-answers {
+    max-height: 40vh;
+    overflow-y: auto;
     overflow-wrap: anywhere;
   }
 
-  .live-answer {
+  .live-question {
     white-space: pre-wrap;
   }
 
