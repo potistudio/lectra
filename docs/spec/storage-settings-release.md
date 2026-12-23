@@ -62,11 +62,13 @@ Lectra デスクトップのローカル永続化、保存先移動、設定・�
 - **ブラウザデモモード（`client.ts`）**: `window.__TAURI_INTERNALS__` が無い環境ではメモリ内フィクスチャと `localStorage`（チャット履歴）で UI 単体動作する。
 - **自動更新（`useAppUpdater.ts`, `AppUpdateCard.tsx`, `tauri.conf.json`）**:
   - `tauri-plugin-updater` により `https://github.com/tomakura/lectra/releases/latest/download/latest.json` を照会（minisign 公開鍵で署名検証）。
+  - 「開発版を受け取る」（既定 OFF）を ON にすると、代わりに `channel-dev` リリースの `latest.json` を照会する。JS の更新 API は照会先を指定できないため、確認だけ Rust（`app_update.rs`）で行う。OFF に戻しても、より新しい正式版が出るまでは開発版のまま（ダウングレードしない）。
   - 更新確認は初期 ON（設定で OFF 可、間隔既定 24 時間、起動 2.5 秒後に初回チェック）。利用者のデータは送信しない。
 
 ## 6. CI とリリース（`.github/workflows/{ci.yml, release.yml}`）
 
 - **CI（`ci.yml`）**: PR ごとに macOS / Windows / Ubuntu x64 / Ubuntu ARM64 で `pnpm typecheck`、`pnpm tauri build`（アップデータ成果物なし）、`cargo test` を実行する。
 - **リリース（`release.yml`）**: `v*` タグまたは手動実行で macOS Apple Silicon（`aarch64-apple-darwin`）・Windows x64・Ubuntu x64/ARM64 をビルドし、アップデータ署名（`TAURI_SIGNING_PRIVATE_KEY`）と `latest.json` を含めて GitHub Release を公開する。
+- **開発版**: `v2.8.0-1` のように数字の識別子を付けたタグ（MSI は数字しか許さない）は prerelease として公開し、通常の利用者には届かない。通常版・開発版とも、全ビルド成功後に `latest.json` を固定の `channel-dev` リリースへ上書きする（開発版の利用者に常に一番新しい版を届けるため）。開発版は未マージのブランチから出してよい。
 - **macOS 署名**: 固定の自己署名証明書（`import-macos-certificate.sh`）を使用し、Apple 公証は行っていない（`tauri.conf.json` の `minimumSystemVersion: "14.2"`、`Entitlements.plist`）。
 - **バンドル同梱リソース（`tauri.conf.json`）**: `desktop/worker/src/lectra_worker/*.py`、`desktop/worker/pyproject.toml`、`shared/python/src/lectra_core/*.py`（`worker/vendor/lectra_core/` として同梱）。

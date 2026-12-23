@@ -1,7 +1,7 @@
 {
   "name": "lectra-monorepo",
   "private": true,
-  "version": "2.6.3",
+  "version": "2.7.0",
   "description": "Lectra — Local-first lecture recording, ASR transcription, summarization, search, and optional home-server archive.",
   "scripts": {
     "build:schema": "pnpm --filter @lectra/schema build",

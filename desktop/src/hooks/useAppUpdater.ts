@@ -11,6 +11,8 @@ export interface UpdateCheckPrefs {
   intervalHours: UpdateCheckIntervalHours;
   lastCheckedAt: string | null;
   dismissedVersion: string | null;
+  /** Also offer development (prerelease) versions. Off by default. */
+  devChannel: boolean;
 }
 
 export type AppUpdateState =
@@ -49,6 +51,7 @@ export interface AppUpdaterController {
   checkForUpdates: (options?: { silent?: boolean }) => Promise<void>;
   installUpdate: () => Promise<void>;
   setAutoCheck: (enabled: boolean) => void;
+  setDevChannel: (enabled: boolean) => void;
   setIntervalHours: (hours: UpdateCheckIntervalHours) => void;
   dismissHomeNotice: () => void;
 }
@@ -63,6 +66,7 @@ const DEFAULT_PREFS: UpdateCheckPrefs = {
   intervalHours: 24,
   lastCheckedAt: null,
   dismissedVersion: null,
+  devChannel: false,
 };
 
 function loadPrefs(): UpdateCheckPrefs {
@@ -79,6 +83,7 @@ function loadPrefs(): UpdateCheckPrefs {
       intervalHours: interval,
       lastCheckedAt: typeof parsed.lastCheckedAt === "string" ? parsed.lastCheckedAt : null,
       dismissedVersion: typeof parsed.dismissedVersion === "string" ? parsed.dismissedVersion : null,
+      devChannel: Boolean(parsed.devChannel),
     };
   } catch {
     return DEFAULT_PREFS;
@@ -161,8 +166,12 @@ export function useAppUpdater(): AppUpdaterController {
         setState({ kind: "checking" });
       }
       try {
-        const { check } = await import("@tauri-apps/plugin-updater");
-        const update = await check();
+        const { invoke } = await import("@tauri-apps/api/core");
+        const { Update } = await import("@tauri-apps/plugin-updater");
+        const metadata = await invoke<ConstructorParameters<typeof Update>[0] | null>("check_app_update", {
+          dev: prefsRef.current.devChannel,
+        });
+        const update = metadata ? new Update(metadata) : null;
         const checkedAt = new Date().toISOString();
         updatePrefs((prev) => ({ ...prev, lastCheckedAt: checkedAt }));
 
@@ -265,6 +274,20 @@ export function useAppUpdater(): AppUpdaterController {
     [updatePrefs]
   );
 
+  const setDevChannel = useCallback(
+    (enabled: boolean) => {
+      // The check below must already see the new channel.
+      prefsRef.current = { ...prefsRef.current, devChannel: enabled };
+      updatePrefs((prev) => ({ ...prev, devChannel: enabled }));
+      // What was found belongs to the other channel.
+      pendingRef.current = null;
+      stateRef.current = { kind: "idle" };
+      setState({ kind: "idle" });
+      void checkForUpdates();
+    },
+    [updatePrefs, checkForUpdates]
+  );
+
   const setIntervalHours = useCallback(
     (hours: UpdateCheckIntervalHours) => {
       updatePrefs((prev) => ({ ...prev, intervalHours: hours }));
@@ -287,6 +310,7 @@ export function useAppUpdater(): AppUpdaterController {
     checkForUpdates,
     installUpdate,
     setAutoCheck,
+    setDevChannel,
     setIntervalHours,
     dismissHomeNotice,
   };
