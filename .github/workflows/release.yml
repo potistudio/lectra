@@ -94,7 +94,7 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: "Lectra ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}"
           releaseBody: |
-            ## v2.8.0-1 の変更点（開発版）
+            ## v2.7.0-1 の変更点（開発版）
 
             ### 録音中の AI への質問
             - 録音開始からの内容を質問できます。クラウドの AI は、必要なときに字幕を自分で検索して読みます（対応していないモデルと内蔵 AI は、直近の字幕と検索結果で答えます）。
