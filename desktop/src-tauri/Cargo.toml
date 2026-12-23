@@ -1,6 +1,6 @@
 [package]
 name = "lectra-desktop"
-version = "2.7.0"
+version = "2.8.0-1"
 description = "Lectra local-first lecture recording, ASR, summarization, and archive desktop app"
 authors = ["Lectra Contributors"]
 edition = "2021"
