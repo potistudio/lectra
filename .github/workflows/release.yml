@@ -94,7 +94,7 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: "Lectra ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}"
           releaseBody: |
-            ## v2.7.0 の変更点
+            ## v2.6.4 の変更点
 
             ### 開発版の受け取り
             - 設定の「アプリのアップデート」に「開発版を受け取る」を追加しました（初期 OFF）。ON にすると、正式版より前の試験中のバージョンも届きます。
