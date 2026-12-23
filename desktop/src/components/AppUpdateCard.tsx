@@ -90,6 +90,16 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({ locale, updater })
         </div>
       </div>
 
+      <div className="switch-row">
+        <Switch
+          label={t.devChannel}
+          helperText={t.devChannelHint}
+          checked={prefs.devChannel}
+          disabled={!isTauriRuntime() || updater.checking || state.kind === "downloading" || state.kind === "restarting"}
+          onCheckedChange={(d) => updater.setDevChannel(d.checked)}
+        />
+      </div>
+
       {prefs.autoCheck && (
         <div className="select-compact">
           <SerendieSelect

@@ -94,11 +94,10 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: "Lectra ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}"
           releaseBody: |
-            ## v2.6.3 の変更点
+            ## v2.7.0 の変更点
 
-            ### テーマ・外観の改善
-            - アプリの既定テーマをダークモードに変更しました（設定でライトモードへ切り替え可能です）。
-            - カラーテーマを `tsutsuji`（ピンク系）から `konjo`（青系）へ変更し、ライトモードとダークモードの配色を統一しました。
+            ### 開発版の受け取り
+            - 設定の「アプリのアップデート」に「開発版を受け取る」を追加しました（初期 OFF）。ON にすると、正式版より前の試験中のバージョンも届きます。
 
             ---
 
@@ -123,5 +122,22 @@ jobs:
             - 講義横断 AI チャット（セッション保存・リジューム・複数ターン会話対応）＆全文検索（`Ctrl+K` / `⌘K`）
             - アプリ内アップデーター（手動確認・自動確認＆確認間隔設定・ホーム通知・Markdown リリースノート表示）
           releaseDraft: false
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
+
+  # Development-channel users read one fixed URL, which always holds the newest release.
+  publish-dev-channel:
+    needs: publish-tauri
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Copy latest.json to the channel-dev release
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern latest.json
+          gh release view channel-dev >/dev/null 2>&1 || gh release create channel-dev \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Development update channel" --notes "アプリの「開発版を受け取る」が参照する固定のリリースです。"
+          gh release upload channel-dev latest.json --clobber

@@ -1,3 +1,4 @@
+mod app_update;
 mod messages;
 pub mod asr_runtime;
 mod crispasr_engine;
@@ -209,6 +210,7 @@ pub fn run() {
             moonshine::moonshine_models,
             moonshine::download_moonshine,
             moonshine::manage_moonshine,
+            app_update::check_app_update,
             live_recording::poll_live_transcript,
             live_ask::ask_live_recording,
             commands::read_session_audio_wav,
