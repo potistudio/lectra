@@ -41,8 +41,9 @@ pub struct ZoomWindowStatus {
 pub struct WindowInfo {
     pub owner: String,
     pub title: Option<String>,
-    /// Not on screen (only Windows reports such windows as meeting candidates).
-    pub hidden: bool,
+    /// Keeps a recording going but never starts one: a meeting window that is not on screen, or a
+    /// breakout room transition screen (only Windows reports either).
+    pub sustain_only: bool,
 }
 
 /// Process / owner names accepted as the Zoom desktop client.
@@ -268,7 +269,7 @@ pub fn summarize_zoom_windows(
 
     let meeting_open = !meetings.is_empty();
     let can_start = chosen.is_some()
-        && zoom.iter().any(|w| !w.hidden && w.title.as_deref().is_some_and(|t| classify_zoom_window_title(t).is_some()));
+        && zoom.iter().any(|w| !w.sustain_only && w.title.as_deref().is_some_and(|t| classify_zoom_window_title(t).is_some()));
     let matched = chosen.and_then(|(_, clean)| match_course_for_title(clean, courses));
     let note = if !zoom_running {
         None
@@ -343,6 +344,13 @@ pub const ZOOM_MEETING_WINDOW_CLASS: &str = "ZPContentViewWndClass";
 /// Meeting window class used by current Zoom Workplace builds (title "Zoom ミーティング").
 pub const ZOOM_MEETING_TAB_WINDOW_CLASS: &str = "ConfMultiTabContentWndClass";
 
+/// Screens Zoom shows while moving to or from a breakout room, when the meeting window may be gone.
+const ZOOM_BREAKOUT_TRANSITION_CLASSES: [&str; 2] = ["zWaitingBOAnimationWnd", "zNewBOAnimationWnd"];
+
+pub fn is_breakout_transition_class(class: &str) -> bool {
+    ZOOM_BREAKOUT_TRANSITION_CLASSES.iter().any(|c| class.eq_ignore_ascii_case(c))
+}
+
 fn is_meeting_window_class(class: &str) -> bool {
     [ZOOM_MEETING_WINDOW_CLASS, ZOOM_MEETING_TAB_WINDOW_CLASS]
         .iter()
@@ -374,7 +382,9 @@ pub fn windows_window_title(title: &str, class: &str, visible: bool) -> String {
         let meeting = is_meeting_window_class(class) && classify_zoom_window_title(title).is_some();
         return if meeting { title.to_string() } else { String::new() };
     }
-    if is_prejoin_window(title) {
+    if is_breakout_transition_class(class) {
+        "Zoom Meeting".to_string()
+    } else if is_prejoin_window(title) {
         title.to_string()
     } else if is_prejoin_window(class) {
         class.to_string()
@@ -459,14 +469,14 @@ pub fn parse_wmctrl_zoom_windows(output: &str, zoom_pids: &[u32]) -> Vec<WindowI
             continue;
         }
         let title = rest.trim();
-        out.push(WindowInfo { owner: "zoom".into(), title: (!title.is_empty()).then(|| title.to_string()), hidden: false });
+        out.push(WindowInfo { owner: "zoom".into(), title: (!title.is_empty()).then(|| title.to_string()), sustain_only: false });
     }
     out
 }
 
 #[cfg(windows)]
 mod win {
-    use super::{windows_window_title, ProcessEntry, WindowInfo, ZOOM_EXE_WINDOWS};
+    use super::{is_breakout_transition_class, windows_window_title, ProcessEntry, WindowInfo, ZOOM_EXE_WINDOWS};
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -523,7 +533,11 @@ mod win {
         let m = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
         let title = String::from_utf16_lossy(&title[..n.max(0) as usize]);
         let class = String::from_utf16_lossy(&class[..m.max(0) as usize]);
-        ctx.windows.push(WindowInfo { owner: "zoom".into(), title: Some(windows_window_title(&title, &class, visible)), hidden: !visible });
+        ctx.windows.push(WindowInfo {
+            owner: "zoom".into(),
+            title: Some(windows_window_title(&title, &class, visible)),
+            sustain_only: !visible || is_breakout_transition_class(&class),
+        });
         1
     }
 
@@ -654,7 +668,7 @@ mod macos {
                     let layer = cf_i64(CFDictionaryGetValue(dict, kCGWindowLayer)).unwrap_or(0);
                     title = title.map(|t| macos_window_title(t, layer, meeting_host));
                 }
-                out.push(WindowInfo { owner, title, hidden: false });
+                out.push(WindowInfo { owner, title, sustain_only: false });
             }
             CFRelease(array);
         }
@@ -731,7 +745,7 @@ mod linux {
             }
         }
         // Fallback: Zoom is running, but Wayland / missing wmctrl prevents reading titles.
-        (vec![WindowInfo { owner: "zoom".into(), title: None, hidden: false }], "linux_proc", Some(false))
+        (vec![WindowInfo { owner: "zoom".into(), title: None, sustain_only: false }], "linux_proc", Some(false))
     }
 }
 
@@ -754,7 +768,7 @@ mod tests {
     }
 
     fn w(owner: &str, title: Option<&str>) -> WindowInfo {
-        WindowInfo { owner: owner.into(), title: title.map(Into::into), hidden: false }
+        WindowInfo { owner: owner.into(), title: title.map(Into::into), sustain_only: false }
     }
 
     /// Window list of Zoom 7.1.9 on macOS during a meeting, and the same helpers without one.
@@ -961,7 +975,7 @@ mod tests {
             let windows: Vec<_> = windows
                 .iter()
                 .map(|(title, class, visible)| WindowInfo {
-                    hidden: !visible,
+                    sustain_only: !visible || is_breakout_transition_class(class),
                     ..w("zoom", Some(&windows_window_title(title, class, *visible)))
                 })
                 .collect();
@@ -991,6 +1005,10 @@ mod tests {
             ("Zoom ミーティング", ZOOM_MEETING_TAB_WINDOW_CLASS, true),
         ]);
         assert!(join_dialog.meeting_open && !join_dialog.can_start);
+        // Between rooms only the transition screen is up.
+        let moving = status(&[("", "zWaitingBOAnimationWnd", true)]);
+        assert!(moving.meeting_open && !moving.can_start);
+        assert!(!status(&[("", "zWaitingBOAnimationWnd", false)]).meeting_open);
     }
 
     #[test]
