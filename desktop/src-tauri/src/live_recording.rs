@@ -12,6 +12,8 @@ use crate::worker_bridge::SummaryTarget;
 use crate::models::RecordingState;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::io::{Cursor, Read};
 use std::time::Duration;
 use tauri::AppHandle;
@@ -466,6 +468,7 @@ impl AppState {
         messages: Value,
         max_tokens: u32,
         timeout: Duration,
+        cancel: Option<Arc<AtomicBool>>,
     ) -> Result<String, String> {
         let target = SummaryTarget {
             provider: SummaryTarget::BUILTIN.into(),
@@ -493,6 +496,7 @@ impl AppState {
             target.api_key.as_deref(),
             Duration::from_secs(2),
             timeout,
+            cancel,
         )?;
         if response.status != 200 {
             return Err(format!("built-in AI: HTTP {}", response.status));

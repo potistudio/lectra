@@ -406,6 +406,7 @@ impl Server {
             Some(&self.key),
             CONNECT_TIMEOUT,
             timeout,
+            None,
         )
         .map_err(|e| format!("CrispASR transcription request failed: {e}"))?;
         if response.status != 200 {

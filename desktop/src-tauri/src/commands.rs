@@ -1422,7 +1422,7 @@ impl AppState {
             report.reasons.retain(|r| !r.starts_with("no local runtime binding"));
             let started = std::time::Instant::now();
             let messages = serde_json::json!([{ "role": "user", "content": "Reply with only the word OK." }]);
-            match self.builtin_chat(model_id, messages, 16, std::time::Duration::from_secs(60)) {
+            match self.builtin_chat(model_id, messages, 16, std::time::Duration::from_secs(60), None) {
                 Ok(text) if !text.trim().is_empty() => {
                     report.runtime_available = Some(true);
                     report.transcript_preview = Some(text.trim().chars().take(80).collect());

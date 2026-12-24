@@ -24,6 +24,16 @@ export function useLiveAsk(sessionId: string | null, locale: string) {
     return () => void unlisten.then((stop) => stop());
   }, []);
 
+  // A question belongs to its recording: stop it when that changes, so it cannot block the next one.
+  useEffect(() => () => {
+    const id = pending.current;
+    if (!id) return;
+    pending.current = null;
+    setAsking(false);
+    setProgress(null);
+    void desktopApi.cancelChatStream(id);
+  }, [sessionId]);
+
   const ask = async (question: string) => {
     if (!sessionId || pending.current) return;
     const id = crypto.randomUUID();
@@ -41,6 +51,7 @@ export function useLiveAsk(sessionId: string | null, locale: string) {
       const message = String(err);
       end = message.toLowerCase().includes("cancel") ? { cancelled: true } : { error: message };
     }
+    if (pending.current !== id) return;
     pending.current = null;
     setAsking(false);
     setState((prev) => ({ ...prev, turns: prev.turns.map((turn) => (turn.id === id ? { ...turn, ...end } : turn)) }));

@@ -765,6 +765,7 @@ pub fn loopback_request(
         None,
         connect_timeout,
         read_timeout,
+        None,
     )
 }
 
@@ -781,6 +782,7 @@ pub(crate) fn loopback_request_with_body(
     bearer: Option<&str>,
     connect_timeout: Duration,
     read_timeout: Duration,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> Result<LoopbackResponse, String> {
     let addr = (url.host.as_str(), url.port)
         .to_socket_addrs()
@@ -811,7 +813,10 @@ pub(crate) fn loopback_request_with_body(
         }
     }
 
-    let mut reader = BufReader::new(stream);
+    if cancel.is_some() {
+        stream.set_nonblocking(true).map_err(|e| e.to_string())?;
+    }
+    let mut reader = BufReader::new(LoopbackStream { stream, cancel, read_timeout });
     let mut status_line = String::new();
     reader.read_line(&mut status_line).map_err(|e| format!("response read failed: {}", e))?;
     let status: u16 = status_line
@@ -846,6 +851,35 @@ pub(crate) fn loopback_request_with_body(
         Box::new(reader)
     };
     Ok(LoopbackResponse { status, content_length, reader })
+}
+
+/// The response side of a loopback connection. With `cancel` the socket is non-blocking and the
+/// flag is checked while waiting, so a request can be given up before the server answers;
+/// dropping the connection makes the server stop working on it.
+struct LoopbackStream {
+    stream: TcpStream,
+    cancel: Option<Arc<AtomicBool>>,
+    read_timeout: Duration,
+}
+
+impl Read for LoopbackStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Some(cancel) = &self.cancel else {
+            return self.stream.read(buf);
+        };
+        let started = std::time::Instant::now();
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(io::Error::other("cancelled"));
+            }
+            match self.stream.read(buf) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && started.elapsed() < self.read_timeout => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                result => return result,
+            }
+        }
+    }
 }
 
 struct ChunkedReader<R: BufRead> {
@@ -2179,4 +2213,29 @@ pub(crate) fn run_model_self_test(
 
     report.duration_ms = started.elapsed().as_millis() as u64;
     report
+}
+
+#[cfg(test)]
+mod loopback_cancel_tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_request_stops_waiting_and_closes_the_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = parse_loopback_http(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        // Reads the request, never answers, and returns once the client hangs up.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            assert!(stream.read(&mut buf).unwrap() > 0);
+            flag.store(true, Ordering::SeqCst);
+            while stream.read(&mut buf).unwrap_or(0) > 0 {}
+        });
+        let timeout = Duration::from_secs(30);
+        let result = loopback_request_with_body("GET", &url, None::<LoopbackBody<'_, &[u8]>>, None, timeout, timeout, Some(cancel));
+        assert!(result.is_err_and(|e| e.contains("cancelled")));
+        server.join().unwrap();
+    }
 }
