@@ -48,6 +48,8 @@ export const LIVE_ASR_MODEL_ID = "moonshine-small-ja";
 export interface LiveTranscriptSnapshot {
   session_id: string;
   status: "listening" | "missing_model" | "missing_runtime" | "busy" | "no_capture";
+  /** Position of `segments[0]` among all committed segments of the recording. */
+  first_index: number;
   segments: { start_ms: number; text: string }[];
   active?: {
     start_ms: number;
@@ -1550,9 +1552,12 @@ export const desktopApi = {
     }
     return tauriInvoke<void>("manage_moonshine", { id, action });
   },
-  async pollLiveTranscript(): Promise<LiveTranscriptSnapshot | null> {
+  async pollLiveTranscript(
+    knownSessionId: string,
+    knownCount: number
+  ): Promise<LiveTranscriptSnapshot | null> {
     if (!isTauriRuntime()) return null;
-    return tauriInvoke("poll_live_transcript");
+    return tauriInvoke("poll_live_transcript", { knownSessionId, knownCount });
   },
 
   async askLiveRecording(

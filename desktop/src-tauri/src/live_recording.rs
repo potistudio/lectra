@@ -16,8 +16,6 @@ use std::io::{Cursor, Read};
 use std::time::Duration;
 use tauri::AppHandle;
 
-/// Newest committed segments sent to the UI. The whole recording stays in memory for Q&A.
-const SNAPSHOT_SEGMENTS: usize = 120;
 /// Minimum new audio (~0.35 s) before feeding the continuous Moonshine stream again.
 const MOONSHINE_STEP: usize = (TARGET_SAMPLE_RATE as usize * 35) / 100;
 /// Sub-frame size (50 ms at 16 kHz) for speech-energy detection so a brief utterance inside a
@@ -80,10 +78,20 @@ enum LiveWork {
     Moonshine { start: u64, samples: Vec<i16>, finish: bool },
 }
 
+/// Committed segments the UI already holds. They never change once committed, so a poll only
+/// sends the ones after them; the UI keeps the whole recording without re-reading it every time.
+#[derive(Clone, Copy)]
+pub(crate) struct KnownLines<'a> {
+    session_id: &'a str,
+    count: usize,
+}
+
 #[derive(Serialize)]
 pub(crate) struct LiveSnapshot {
     session_id: String,
     status: &'static str,
+    /// Position of `segments[0]` among all committed segments.
+    first_index: usize,
     segments: Vec<LiveSegment>,
     active: Option<LiveActiveSegment>,
     skipped_audio: bool,
@@ -137,11 +145,17 @@ impl LiveTranscript {
         })
     }
 
-    fn snapshot(&self, status: &'static str) -> LiveSnapshot {
+    fn snapshot(&self, known: KnownLines, status: &'static str) -> LiveSnapshot {
+        let first_index = if known.session_id == self.session_id {
+            known.count.min(self.segments.len())
+        } else {
+            0
+        };
         LiveSnapshot {
             session_id: self.session_id.clone(),
             status,
-            segments: self.segments[self.segments.len().saturating_sub(SNAPSHOT_SEGMENTS)..].to_vec(),
+            first_index,
+            segments: self.segments[first_index..].to_vec(),
             active: self.active_segment(),
             skipped_audio: self.skipped_audio,
         }
@@ -270,7 +284,7 @@ fn frame_to_ms(frame: u64) -> i64 {
 }
 
 impl AppState {
-    fn poll_live_transcript(&self) -> Result<Option<LiveSnapshot>, String> {
+    fn poll_live_transcript(&self, known: KnownLines) -> Result<Option<LiveSnapshot>, String> {
         let _inference = match self.live_inference.try_lock() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
@@ -300,7 +314,7 @@ impl AppState {
             }
             let capture = lock(&self.capture);
             let Some(capture) = capture.as_ref() else {
-                return Ok(Some(live.snapshot("no_capture")));
+                return Ok(Some(live.snapshot(known, "no_capture")));
             };
             if live.model_id != live_model {
                 live.model_id.clone_from(&live_model);
@@ -310,13 +324,13 @@ impl AppState {
             }
             let model_status = if crate::moonshine::size(&live_model).is_some() {
                 if !self.moonshine_ready(&live_model) {
-                    return Ok(Some(live.snapshot("missing_model")));
+                    return Ok(Some(live.snapshot(known, "missing_model")));
                 }
                 None
             } else {
                 let status = self.models.status(&live_model)?;
                 if status.state != ModelState::Installed || status.kind != ModelKind::Asr {
-                    return Ok(Some(live.snapshot("missing_model")));
+                    return Ok(Some(live.snapshot(known, "missing_model")));
                 }
                 Some(status)
             };
@@ -324,18 +338,18 @@ impl AppState {
             let work = if let Some(model_status) = model_status {
                 let Some(window) = capture.live_window(live.next_frame, live.preview_end_frame, paused)
                 else {
-                    return Ok(Some(live.snapshot("listening")));
+                    return Ok(Some(live.snapshot(known, "listening")));
                 };
                 LiveWork::Window(window, model_status)
             } else {
                 let Some((start, samples)) = capture.live_samples_since(live.next_frame) else {
-                    return Ok(Some(live.snapshot("listening")));
+                    return Ok(Some(live.snapshot(known, "listening")));
                 };
                 // No audio arrives while paused: flush the open stream so its last line completes.
                 let streaming = live.moonshine.as_ref().is_some_and(|stream| stream.is_open());
                 let finish = paused && (streaming || !samples.is_empty());
                 if !finish && samples.len() < MOONSHINE_STEP {
-                    return Ok(Some(live.snapshot("listening")));
+                    return Ok(Some(live.snapshot(known, "listening")));
                 }
                 LiveWork::Moonshine { start, samples, finish }
             };
@@ -357,14 +371,14 @@ impl AppState {
                 live.next_frame = start + samples.len() as u64;
                 live.preview_end_frame = live.next_frame;
                 live.apply_moonshine_lines(lines);
-                return Ok(Some(live.snapshot("listening")));
+                return Ok(Some(live.snapshot(known, "listening")));
             }
         };
         let Some(runtime) = asr_runtime::installed_runtime(&self.app_dir)? else {
-            return self.live_snapshot_for(&session_id, "missing_runtime");
+            return self.live_snapshot_for(&session_id, known, "missing_runtime");
         };
         if !lock(&self.transcribing).is_empty() {
-            return self.live_snapshot_for(&session_id, "busy");
+            return self.live_snapshot_for(&session_id, known, "busy");
         }
         let mut segments = Vec::new();
         // Skip silence and low room-floor noise without spinning up the model.
@@ -419,18 +433,19 @@ impl AppState {
                 .unwrap_or_else(|| frame_to_ms(window.start_frame));
             live.apply_preview(start_ms, &combined);
         }
-        Ok(Some(live.snapshot("listening")))
+        Ok(Some(live.snapshot(known, "listening")))
     }
 
     fn live_snapshot_for(
         &self,
         session_id: &str,
+        known: KnownLines,
         status: &'static str,
     ) -> Result<Option<LiveSnapshot>, String> {
         let rec = lock(&self.recorder);
         Ok(
             (rec.active_session_id() == Some(session_id))
-                .then(|| lock(&self.live).snapshot(status)),
+                .then(|| lock(&self.live).snapshot(known, status)),
         )
     }
 
@@ -490,8 +505,15 @@ impl AppState {
 }
 
 #[tauri::command]
-pub(crate) async fn poll_live_transcript(app: AppHandle) -> Result<Option<LiveSnapshot>, String> {
-    blocking(app, AppState::poll_live_transcript).await
+pub(crate) async fn poll_live_transcript(
+    app: AppHandle,
+    known_session_id: String,
+    known_count: usize,
+) -> Result<Option<LiveSnapshot>, String> {
+    blocking(app, move |state| {
+        state.poll_live_transcript(KnownLines { session_id: &known_session_id, count: known_count })
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -499,9 +521,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn snapshot_sends_only_lines_the_ui_does_not_hold() {
+        let mut live = LiveTranscript { session_id: "s".into(), ..Default::default() };
+        for i in 0..3 {
+            live.apply_moonshine_lines(vec![line(i, i as i64 * 1000, &format!("発言{i}"), true)]);
+        }
+        let sent = |session_id, count| {
+            let snapshot = live.snapshot(KnownLines { session_id, count }, "listening");
+            (snapshot.first_index, snapshot.segments.len())
+        };
+        assert_eq!(sent("s", 2), (2, 1));
+        assert_eq!(sent("s", 3), (3, 0));
+        // A new recording starts over, whatever the UI held for the previous one.
+        assert_eq!(sent("previous", 2), (0, 3));
+    }
+
+    #[test]
     fn question_lines_cover_the_whole_recording() {
         let mut live = LiveTranscript::default();
-        for i in 0..SNAPSHOT_SEGMENTS as u64 + 1 {
+        for i in 0..121u64 {
             live.apply_moonshine_lines(vec![line(i, i as i64 * 1000, &format!("発言{i}"), true)]);
         }
         live.apply_preview(135_000, "提出方法は");
@@ -509,7 +547,6 @@ mod tests {
         assert_eq!(lines.first(), Some(&(0, "発言0".to_owned())));
         assert_eq!(lines.last(), Some(&(135_000, "提出方法は".to_owned())));
         // The UI still receives only the newest lines.
-        assert_eq!(live.snapshot("listening").segments.len(), SNAPSHOT_SEGMENTS);
     }
 
     #[test]

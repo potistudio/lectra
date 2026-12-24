@@ -7,6 +7,7 @@ import { SymIcon } from "./SerendieControls";
 import type { useLiveAsk } from "../hooks/useLiveAsk";
 import { formatTokenUsage, GenerationProgressCard } from "./GenerationProgressCard";
 import { SummaryMarkdown } from "./SummaryMarkdown";
+import { useFollowBottom } from "../hooks/useFollowBottom";
 
 interface LiveTranscriptPanelProps {
   chat: ReturnType<typeof useLiveAsk>;
@@ -231,6 +232,18 @@ function FlowingText({ text, confirmedChars }: { text: string; confirmedChars: n
   );
 }
 
+/** The scrolling transcript: it follows new text until the user scrolls up to read back. */
+function TranscriptViewport({ children }: { children: React.ReactNode }) {
+  const { viewportRef, contentRef, onScroll } = useFollowBottom<HTMLDivElement, HTMLOListElement>();
+  return (
+    <div className="card-subtle progressive-blur-frame live-transcript-frame">
+      <div className="live-transcript-viewport" ref={viewportRef} onScroll={onScroll}>
+        <ol ref={contentRef} className="stack-xs live-transcript-lines">{children}</ol>
+      </div>
+    </div>
+  );
+}
+
 export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
   locale, snapshot, error, paused, model, startingDownload, onDownload, onCancelDownload, onOpenSettings, chat,
 }) => {
@@ -252,17 +265,6 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
   const lineKeys = segments.map((segment) => lineKey(segment.start_ms, seenStarts));
   const activeKey = active ? lineKey(active.start_ms, seenStarts) : "";
   const showTranscript = hasAnyText || snapshot?.status === "listening";
-  const lines = React.useRef<HTMLOListElement>(null);
-  React.useLayoutEffect(() => {
-    const list = lines.current;
-    const viewport = list?.parentElement;
-    if (!list || !viewport) return;
-    const observer = new ResizeObserver(() => {
-      viewport.scrollTo({ top: viewport.scrollHeight });
-    });
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [showTranscript]);
   const progress = Math.round((model?.progress ?? 0) * 100);
   const downloading = startingDownload || model?.state === "downloading" || model?.state === "verifying";
   const statusKey = snapshot?.status ?? "listening";
@@ -323,10 +325,7 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
         </div>
       )}
       {showTranscript && (
-        <div className="card-subtle progressive-blur-frame live-transcript-frame">
-          <div className="live-transcript-viewport" onScroll={({ currentTarget }) =>
-            currentTarget.classList.toggle("has-scrolled", currentTarget.scrollTop > 0)}>
-            <ol ref={lines} className="stack-xs live-transcript-lines">
+        <TranscriptViewport>
               {[
                 ...segments.map((segment, index) => (
                   <li className="live-transcript-line" key={lineKeys[index]}>
@@ -350,9 +349,7 @@ export const LiveTranscriptPanel: React.FC<LiveTranscriptPanelProps> = ({
                   </li>
                 ),
               ]}
-            </ol>
-          </div>
-        </div>
+        </TranscriptViewport>
       )}
       {isTauriRuntime() && (
         <div className="stack-sm">

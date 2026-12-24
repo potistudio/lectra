@@ -12,13 +12,18 @@ export function useLiveTranscript(active: boolean) {
     }
     let cancelled = false;
     let timer: number;
+    // Committed lines never change, so each poll only brings the ones not held yet.
+    let sessionId = "";
+    let segments: LiveTranscriptSnapshot["segments"] = [];
     const poll = async () => {
       let delay = 250;
       try {
-        const update = await desktopApi.pollLiveTranscript();
+        const update = await desktopApi.pollLiveTranscript(sessionId, segments.length);
         if (cancelled) return;
         if (update) {
-          setSnapshot(update);
+          sessionId = update.session_id;
+          segments = [...segments.slice(0, update.first_index), ...update.segments];
+          setSnapshot({ ...update, first_index: 0, segments });
           setError(null);
         }
       } catch (err) {

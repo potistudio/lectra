@@ -1729,7 +1729,6 @@
   .live-transcript-viewport {
     height: 12lh;
     overflow-y: auto;
-    scroll-behavior: smooth;
   }
 
   .live-transcript-lines {
@@ -1751,10 +1750,6 @@
     height: 1lh;
     background: var(--lectra-blur-surface);
     backdrop-filter: blur(var(--spacing-sd-system-dimension-spacing-small));
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .live-transcript-viewport { scroll-behavior: auto; }
   }
 
   .live-transcript-line {
