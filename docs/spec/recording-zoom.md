@@ -80,7 +80,7 @@ Lectra デスクトップの音声収録、再生タイムライン、ファイ�
 ### 会議ウィンドウ検知（`zoom_window.rs`, `macos_bridge.m`）
 - ポーリングは読み取り専用かつ受動的に行う（AppleScript 等の権限ダイアログを出さない）。
   - **macOS**: `CGWindowListCopyWindowInfo`（通常レイヤーのみ）。固有の会議タイトルは会議用ヘルパープロセス `us.zoom.CptHost` が稼働している間のみ会議中とみなす。
-  - **Windows**: `CreateToolhelp32Snapshot` で `zoom.exe` のルート PID を特定し、`EnumWindows` で `ZPContentViewWndClass` / `ConfMultiTabContentWndClass` の可視ウィンドウを検知する。
+  - **Windows**: `CreateToolhelp32Snapshot` で `zoom.exe` のルート PID を特定し、`EnumWindows` で `ZPContentViewWndClass` / `ConfMultiTabContentWndClass` の可視ウィンドウを検知する。Zoom は会議中でも会議ウィンドウを隠す（最小化して小さい映像窓にした時や画面共有中）ため、非表示の会議ウィンドウも、タイトルが会議名（`Zoom ミーティング` など）なら会議中とみなす。退出後に Zoom が非表示で先読みしておく同じクラスのウィンドウは、タイトルが `Zoom Workplace` なので除外される。可視ウィンドウだけを見る方式は、最小化しただけで自動録音が止まるため採らない。
   - **Linux**: `/proc` + `wmctrl -lpx`（Wayland 等で `wmctrl` 不可時はタイトル取得不可として扱う）。
 - ロビー・設定・チャット・待機室・ビデオプレビュー等の非会議ウィンドウは除外する。**入室前（プレビュー・待機室）ウィンドウが 1 つでも存在する場合は `in_meeting` を `false` に強制し、誤開始を防ぐ。**
 - 会議タイトルは登録済み科目と正規化部分一致（`name` > `code` > `tags`、同順位は最長一致）で自動紐付けする。汎用タイトル（`Zoom Meeting` 等）や 2 文字未満のキーは一致対象外。

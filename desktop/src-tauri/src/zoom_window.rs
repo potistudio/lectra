@@ -350,7 +350,16 @@ pub fn pick_zoom_root_pid(procs: &[ProcessEntry]) -> Option<u32> {
 
 /// Only the known meeting class can supply a meeting title on Windows. Keep pre-join markers
 /// from either the title or the class so the window list can suppress auto-start.
-pub fn windows_window_title(title: &str, class: &str) -> String {
+///
+/// Zoom hides the meeting window while the meeting goes on (minimised to the floating video, or
+/// screen sharing). A hidden window of the meeting class still counts as long as Zoom has named it
+/// after a meeting: the windows Zoom keeps preloaded after leaving are called just "Zoom
+/// Workplace". Other hidden windows are ignored.
+pub fn windows_window_title(title: &str, class: &str, visible: bool) -> String {
+    if !visible {
+        let meeting = is_meeting_window_class(class) && classify_zoom_window_title(title).is_some();
+        return if meeting { title.to_string() } else { String::new() };
+    }
     if is_prejoin_window(title) {
         title.to_string()
     } else if is_prejoin_window(class) {
@@ -488,9 +497,7 @@ mod win {
 
     unsafe extern "system" fn on_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let ctx = &mut *(lparam as *mut Ctx);
-        if IsWindowVisible(hwnd) == 0 {
-            return 1;
-        }
+        let visible = IsWindowVisible(hwnd) != 0;
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
         if !ctx.zoom_pids.contains(&pid) {
@@ -502,11 +509,11 @@ mod win {
         let m = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
         let title = String::from_utf16_lossy(&title[..n.max(0) as usize]);
         let class = String::from_utf16_lossy(&class[..m.max(0) as usize]);
-        ctx.windows.push(WindowInfo { owner: "zoom".into(), title: Some(windows_window_title(&title, &class)) });
+        ctx.windows.push(WindowInfo { owner: "zoom".into(), title: Some(windows_window_title(&title, &class, visible)) });
         1
     }
 
-    /// Visible top-level windows owned by any `Zoom.exe` process.
+    /// Top-level windows owned by any `Zoom.exe` process.
     pub fn list_zoom_windows() -> Vec<WindowInfo> {
         let zoom_pids: Vec<u32> = processes()
             .into_iter()
@@ -920,12 +927,12 @@ mod tests {
 
     #[test]
     fn windows_meeting_window_class_counts_as_meeting() {
-        assert_eq!(windows_window_title("Zoom Workplace", ZOOM_MEETING_WINDOW_CLASS), "Zoom Meeting");
-        assert_eq!(windows_window_title("Zoom Workplace", "ZPPTMainFrmWndClassEx"), "");
+        assert_eq!(windows_window_title("Zoom Workplace", ZOOM_MEETING_WINDOW_CLASS, true), "Zoom Meeting");
+        assert_eq!(windows_window_title("Zoom Workplace", "ZPPTMainFrmWndClassEx", true), "");
         // a recognisable lecture title is kept even on the meeting window
-        assert_eq!(windows_window_title("線形代数 第3回", ZOOM_MEETING_WINDOW_CLASS), "線形代数 第3回");
+        assert_eq!(windows_window_title("線形代数 第3回", ZOOM_MEETING_WINDOW_CLASS, true), "線形代数 第3回");
         let s = summarize_zoom_windows(
-            &[w("zoom", Some(&windows_window_title("Zoom Workplace", ZOOM_MEETING_WINDOW_CLASS)))],
+            &[w("zoom", Some(&windows_window_title("Zoom Workplace", ZOOM_MEETING_WINDOW_CLASS, true)))],
             &[],
             Some(true),
             "win32_windows",
@@ -934,13 +941,43 @@ mod tests {
     }
 
     #[test]
+    fn hidden_meeting_window_keeps_the_meeting_until_leaving() {
+        // Observed on Zoom Workplace (Windows, 2026-12): minimised to the floating video, then left.
+        let status = |windows: &[(&str, &str, bool)]| {
+            let windows: Vec<_> = windows
+                .iter()
+                .map(|(title, class, visible)| w("zoom", Some(&windows_window_title(title, class, *visible))))
+                .collect();
+            summarize_zoom_windows(&windows, &[], Some(true), "win32_windows")
+        };
+        let minimised = status(&[
+            ("Zoom ミーティング", ZOOM_MEETING_TAB_WINDOW_CLASS, false),
+            ("Zoom Workplace", "ZPFloatVideoWndClass", true),
+            ("ZPToolBarParentWnd", "ZPToolBarParentWndClass", true),
+        ]);
+        assert!(minimised.in_meeting);
+        let left = status(&[
+            ("Zoom Workplace", ZOOM_MEETING_TAB_WINDOW_CLASS, false),
+            ("Zoom Workplace", "ZPPTMainFrmWndClassEx", false),
+        ]);
+        assert!(left.zoom_running && !left.in_meeting);
+        // A hidden preview or waiting room left over from joining does not end the meeting.
+        let joined = status(&[
+            ("video_preview_fit_panel", ZOOM_MEETING_WINDOW_CLASS, false),
+            ("Waiting Room", "ZPWaitingRoomWndClass", false),
+            ("Zoom ミーティング", ZOOM_MEETING_TAB_WINDOW_CLASS, true),
+        ]);
+        assert!(joined.in_meeting);
+    }
+
+    #[test]
     fn current_zoom_meeting_tab_window_counts_as_meeting() {
         // Visible Zoom windows observed in a live meeting on Zoom Workplace (Windows, 2026-12).
         let titles = [
-            windows_window_title("ZPToolBarParentWnd", "ZPToolBarParentWndClass"),
-            windows_window_title("Zoom ミーティング", ZOOM_MEETING_TAB_WINDOW_CLASS),
-            windows_window_title("", "zoom_acc_notify_wnd"),
-            windows_window_title("Zoom Workplace", "ZPPTMainFrmWndClassEx"),
+            windows_window_title("ZPToolBarParentWnd", "ZPToolBarParentWndClass", true),
+            windows_window_title("Zoom ミーティング", ZOOM_MEETING_TAB_WINDOW_CLASS, true),
+            windows_window_title("", "zoom_acc_notify_wnd", true),
+            windows_window_title("Zoom Workplace", "ZPPTMainFrmWndClassEx", true),
         ];
         let windows: Vec<_> = titles.iter().map(|t| w("zoom", Some(t))).collect();
         let s = summarize_zoom_windows(&windows, &[], Some(true), "win32_windows");
@@ -950,10 +987,10 @@ mod tests {
 
     #[test]
     fn preview_windows_do_not_start_windows_recording_or_fill_the_title() {
-        let preview = windows_window_title("video_preview_fit_panel", ZOOM_MEETING_WINDOW_CLASS);
-        let preview_class = windows_window_title("Zoom", "video_preview_fit_panel");
-        let helper = windows_window_title("Audio settings", "ZPPTMainFrmWndClassEx");
-        let meeting = windows_window_title("線形代数 第3回", ZOOM_MEETING_WINDOW_CLASS);
+        let preview = windows_window_title("video_preview_fit_panel", ZOOM_MEETING_WINDOW_CLASS, true);
+        let preview_class = windows_window_title("Zoom", "video_preview_fit_panel", true);
+        let helper = windows_window_title("Audio settings", "ZPPTMainFrmWndClassEx", true);
+        let meeting = windows_window_title("線形代数 第3回", ZOOM_MEETING_WINDOW_CLASS, true);
         for prejoin in [&preview, &preview_class] {
             let status = summarize_zoom_windows(&[w("zoom", Some(prejoin)), w("zoom", Some(&meeting))], &[], Some(true), "win32_windows");
             assert!(status.zoom_running && !status.in_meeting);
