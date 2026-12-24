@@ -47,9 +47,12 @@ export function useFollowBottom<V extends HTMLElement, C extends HTMLElement>() 
     const el = viewportRef.current;
     if (!el) return;
     el.classList.toggle("has-scrolled", el.scrollTop > 0);
-    // Gliding only ever moves down, so moving up is the user.
-    if (el.scrollHeight - el.clientHeight - el.scrollTop < 24) pinned.current = true;
-    else if (el.scrollTop < lastTop.current) pinned.current = false;
+    // Gliding only ever moves down, so moving up away from the end is the user, however little.
+    // (Content that shrinks also moves the position up, but leaves it at the end.)
+    const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
+    const moved = el.scrollTop - lastTop.current;
+    if (rest < 1 || (moved > 0 && rest < 24)) pinned.current = true;
+    else if (moved < 0) pinned.current = false;
     lastTop.current = el.scrollTop;
   }, []);
 

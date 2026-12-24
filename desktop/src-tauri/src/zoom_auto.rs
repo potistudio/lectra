@@ -49,6 +49,7 @@ pub fn run_loop(app: AppHandle) {
             previous = Some(detection.clone());
         }
         let in_meeting = detection.in_meeting;
+        let (can_start, meeting_open) = (detection.can_start, detection.meeting_open);
 
         // Schedule-driven automatic Zoom/online class URL join (off by default).
         if settings.timetable_auto_join {
@@ -99,7 +100,8 @@ pub fn run_loop(app: AppHandle) {
         let action = auto.step(AutoInput {
             enabled: settings.zoom_auto_start,
             auto_stop: settings.zoom_auto_stop,
-            in_meeting,
+            can_start,
+            meeting_open,
             state: &rec_state,
             active_session_id: active.as_deref(),
             now_ms: epoch.elapsed().as_millis() as i64,
@@ -277,7 +279,10 @@ pub enum AutoAction {
 pub struct AutoInput<'a> {
     pub enabled: bool,
     pub auto_stop: bool,
-    pub in_meeting: bool,
+    /// A meeting window is on screen: a new recording may start.
+    pub can_start: bool,
+    /// The meeting still exists, on screen or not: an ongoing recording continues.
+    pub meeting_open: bool,
     pub state: &'a RecordingState,
     pub active_session_id: Option<&'a str>,
     pub now_ms: i64,
@@ -302,12 +307,12 @@ impl ZoomAutoRecorder {
         if let Some(own) = &self.auto_session {
             if i.active_session_id != Some(own.as_str()) {
                 self.release();
-                if i.in_meeting {
+                if i.meeting_open {
                     self.suppressed = true;
                 }
             }
         }
-        if !i.in_meeting && self.auto_session.is_none() {
+        if !i.meeting_open && self.auto_session.is_none() {
             self.suppressed = false;
         }
         if !i.enabled {
@@ -317,19 +322,20 @@ impl ZoomAutoRecorder {
             // Auto-stop disabled: never pause or finalize when the meeting window closes.
             self.missing_since_ms = None;
             self.paused_by_auto = false;
-            return match (self.auto_session.is_some(), i.in_meeting) {
+            return match (self.auto_session.is_some(), i.can_start) {
                 (false, true) if *i.state == RecordingState::Idle && !self.suppressed => AutoAction::Start,
                 _ => AutoAction::None,
             };
         }
         if self.auto_session.is_some()
             && (self.missing_since_ms.is_some_and(|since| i.now_ms - since >= i.grace_ms)
-                || (!i.in_meeting && i.grace_ms == 0))
+                || (!i.meeting_open && i.grace_ms == 0))
         {
             self.release();
             return AutoAction::Stop;
         }
-        match (self.auto_session.is_some(), i.in_meeting) {
+        let present = if self.auto_session.is_some() { i.meeting_open } else { i.can_start };
+        match (self.auto_session.is_some(), present) {
             (false, true) => {
                 if *i.state == RecordingState::Idle && !self.suppressed {
                     AutoAction::Start
@@ -502,7 +508,8 @@ mod tests {
             let action = self.auto.step(AutoInput {
                 enabled,
                 auto_stop: self.auto_stop,
-                in_meeting,
+                can_start: in_meeting,
+                meeting_open: in_meeting,
                 state: &self.state,
                 active_session_id: self.session.as_deref(),
                 now_ms,
@@ -628,7 +635,8 @@ mod tests {
         let a = s.auto.step(AutoInput {
             enabled: true,
             auto_stop: true,
-            in_meeting: true,
+            can_start: true,
+            meeting_open: true,
             state: &RecordingState::Idle,
             active_session_id: None,
             now_ms: 0,
@@ -706,6 +714,33 @@ mod tests {
             }),
             TimetableAction::Stop
         );
+    }
+
+    #[test]
+    fn a_hidden_meeting_keeps_a_recording_but_never_starts_one() {
+        let mut auto = ZoomAutoRecorder::default();
+        let mut step = |can_start, meeting_open, state: RecordingState, session: Option<&str>, now_ms| {
+            let action = auto.step(AutoInput {
+                enabled: true,
+                auto_stop: true,
+                can_start,
+                meeting_open,
+                state: &state,
+                active_session_id: session,
+                now_ms,
+                grace_ms: 10_000,
+            });
+            if action == AutoAction::Start {
+                auto.started("s1".into());
+            }
+            action
+        };
+        assert_eq!(step(false, true, RecordingState::Idle, None, 0), AutoAction::None);
+        assert_eq!(step(true, true, RecordingState::Idle, None, 3_000), AutoAction::Start);
+        // Minimised for a long time: still the same meeting.
+        assert_eq!(step(false, true, RecordingState::Recording, Some("s1"), 60_000), AutoAction::None);
+        assert_eq!(step(false, false, RecordingState::Recording, Some("s1"), 63_000), AutoAction::WaitForReconnect { pause: true });
+        assert_eq!(step(false, false, RecordingState::Paused, Some("s1"), 73_000), AutoAction::Stop);
     }
 
     #[test]

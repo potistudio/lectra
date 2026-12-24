@@ -17,6 +17,13 @@ use serde::{Deserialize, Serialize};
 pub struct ZoomWindowStatus {
     pub zoom_running: bool,
     pub in_meeting: bool,
+    /// Some meeting window exists, hidden ones and ones next to a pre-join window included. Keeps
+    /// an automatic recording going.
+    #[serde(skip)]
+    pub meeting_open: bool,
+    /// `in_meeting` with a meeting window on screen: only this starts an automatic recording.
+    #[serde(skip)]
+    pub can_start: bool,
     pub raw_window_title: Option<String>,
     pub suggested_title: Option<String>,
     pub matched_course_id: Option<String>,
@@ -34,6 +41,8 @@ pub struct ZoomWindowStatus {
 pub struct WindowInfo {
     pub owner: String,
     pub title: Option<String>,
+    /// Not on screen (only Windows reports such windows as meeting candidates).
+    pub hidden: bool,
 }
 
 /// Process / owner names accepted as the Zoom desktop client.
@@ -257,6 +266,9 @@ pub fn summarize_zoom_windows(
             .or_else(|| meetings.first())
     };
 
+    let meeting_open = !meetings.is_empty();
+    let can_start = chosen.is_some()
+        && zoom.iter().any(|w| !w.hidden && w.title.as_deref().is_some_and(|t| classify_zoom_window_title(t).is_some()));
     let matched = chosen.and_then(|(_, clean)| match_course_for_title(clean, courses));
     let note = if !zoom_running {
         None
@@ -276,6 +288,8 @@ pub fn summarize_zoom_windows(
     ZoomWindowStatus {
         zoom_running,
         in_meeting: chosen.is_some(),
+        meeting_open,
+        can_start,
         raw_window_title: chosen.map(|(raw, _)| (*raw).to_string()),
         suggested_title: chosen.map(|(_, clean)| clean.clone()),
         matched_course_id: matched.as_ref().map(|m| m.0.clone()),
@@ -445,7 +459,7 @@ pub fn parse_wmctrl_zoom_windows(output: &str, zoom_pids: &[u32]) -> Vec<WindowI
             continue;
         }
         let title = rest.trim();
-        out.push(WindowInfo { owner: "zoom".into(), title: (!title.is_empty()).then(|| title.to_string()) });
+        out.push(WindowInfo { owner: "zoom".into(), title: (!title.is_empty()).then(|| title.to_string()), hidden: false });
     }
     out
 }
@@ -509,7 +523,7 @@ mod win {
         let m = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
         let title = String::from_utf16_lossy(&title[..n.max(0) as usize]);
         let class = String::from_utf16_lossy(&class[..m.max(0) as usize]);
-        ctx.windows.push(WindowInfo { owner: "zoom".into(), title: Some(windows_window_title(&title, &class, visible)) });
+        ctx.windows.push(WindowInfo { owner: "zoom".into(), title: Some(windows_window_title(&title, &class, visible)), hidden: !visible });
         1
     }
 
@@ -640,7 +654,7 @@ mod macos {
                     let layer = cf_i64(CFDictionaryGetValue(dict, kCGWindowLayer)).unwrap_or(0);
                     title = title.map(|t| macos_window_title(t, layer, meeting_host));
                 }
-                out.push(WindowInfo { owner, title });
+                out.push(WindowInfo { owner, title, hidden: false });
             }
             CFRelease(array);
         }
@@ -717,7 +731,7 @@ mod linux {
             }
         }
         // Fallback: Zoom is running, but Wayland / missing wmctrl prevents reading titles.
-        (vec![WindowInfo { owner: "zoom".into(), title: None }], "linux_proc", Some(false))
+        (vec![WindowInfo { owner: "zoom".into(), title: None, hidden: false }], "linux_proc", Some(false))
     }
 }
 
@@ -740,7 +754,7 @@ mod tests {
     }
 
     fn w(owner: &str, title: Option<&str>) -> WindowInfo {
-        WindowInfo { owner: owner.into(), title: title.map(Into::into) }
+        WindowInfo { owner: owner.into(), title: title.map(Into::into), hidden: false }
     }
 
     /// Window list of Zoom 7.1.9 on macOS during a meeting, and the same helpers without one.
@@ -946,7 +960,10 @@ mod tests {
         let status = |windows: &[(&str, &str, bool)]| {
             let windows: Vec<_> = windows
                 .iter()
-                .map(|(title, class, visible)| w("zoom", Some(&windows_window_title(title, class, *visible))))
+                .map(|(title, class, visible)| WindowInfo {
+                    hidden: !visible,
+                    ..w("zoom", Some(&windows_window_title(title, class, *visible)))
+                })
                 .collect();
             summarize_zoom_windows(&windows, &[], Some(true), "win32_windows")
         };
@@ -955,7 +972,7 @@ mod tests {
             ("Zoom Workplace", "ZPFloatVideoWndClass", true),
             ("ZPToolBarParentWnd", "ZPToolBarParentWndClass", true),
         ]);
-        assert!(minimised.in_meeting);
+        assert!(minimised.in_meeting && minimised.meeting_open && !minimised.can_start);
         let left = status(&[
             ("Zoom Workplace", ZOOM_MEETING_TAB_WINDOW_CLASS, false),
             ("Zoom Workplace", "ZPPTMainFrmWndClassEx", false),
@@ -967,7 +984,13 @@ mod tests {
             ("Waiting Room", "ZPWaitingRoomWndClass", false),
             ("Zoom ミーティング", ZOOM_MEETING_TAB_WINDOW_CLASS, true),
         ]);
-        assert!(joined.in_meeting);
+        assert!(joined.in_meeting && joined.can_start);
+        // The Join dialog opened during a meeting blocks a new start but does not end the meeting.
+        let join_dialog = status(&[
+            ("Join Meeting", "ZPPTMainFrmWndClassEx", true),
+            ("Zoom ミーティング", ZOOM_MEETING_TAB_WINDOW_CLASS, true),
+        ]);
+        assert!(join_dialog.meeting_open && !join_dialog.can_start);
     }
 
     #[test]

@@ -546,7 +546,6 @@ mod tests {
         let lines = live.lines();
         assert_eq!(lines.first(), Some(&(0, "発言0".to_owned())));
         assert_eq!(lines.last(), Some(&(135_000, "提出方法は".to_owned())));
-        // The UI still receives only the newest lines.
     }
 
     #[test]
