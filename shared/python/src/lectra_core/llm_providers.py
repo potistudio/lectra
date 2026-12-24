@@ -599,9 +599,12 @@ def _resolve_refs(text: str, known: set[str]) -> tuple[str, list[str]]:
     used: dict[str, None] = {}
 
     def repl(m: re.Match[str]) -> str:
-        for ref in re.findall(r"C\d+", m.group(0)):
-            if ref in known:
-                used.setdefault(ref, None)
+        # ``C1``, ``C1, 3`` or a range such as ``C1-C3``.
+        for first, last in re.findall(r"(\d+)(?:\s*[\-–~〜]\s*C?(\d+))?", m.group(0)):
+            low, high = int(first), int(last or first)
+            for n in sorted(int(ref[1:]) for ref in known):
+                if low <= n <= high:
+                    used.setdefault(f"C{n}", None)
         return _GAP
 
     clean = "\n".join(_tidy(_STRAY_TIME.sub(_GAP, _QA_MARKER.sub(repl, ln))) for ln in text.splitlines()).strip()

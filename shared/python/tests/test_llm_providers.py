@@ -244,6 +244,14 @@ def test_answer_cites_only_known_passages():
     assert "引用データ" in t.calls[0][2]["messages"][1]["content"]
 
 
+@pytest.mark.parametrize("marker", ["[C1-C3]", "[C1-3]", "[C1〜C3]", "[C1, 2, C3]"])
+def test_answer_cites_every_passage_of_a_range(marker):
+    t = ScriptedTransport(lambda user: f"- 範囲 {marker}")
+    passages = [{"ref": f"C{n}", "label": "x", "text": "y"} for n in (1, 2, 3, 4)]
+    text, used = _local(transport=t).answer("範囲は？", passages)
+    assert used == ["C1", "C2", "C3"] and "[C" not in text
+
+
 def test_answer_without_passages_still_asks_the_model():
     t = ScriptedTransport(lambda user: "講義の要点整理などができます [C1]")
     text, used = _local(transport=t).answer("何ができる？", [])
