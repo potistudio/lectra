@@ -1811,7 +1811,10 @@
     }
   }
 
-  .live-transcript-line > span:last-child,
+  .live-transcript-line > span:last-child {
+    overflow-wrap: anywhere;
+  }
+
   .live-answers {
     max-height: 40vh;
     overflow-y: auto;
