@@ -217,6 +217,9 @@ messages! {
     open_failed(status),
         "URL を開けませんでした (/usr/bin/open exited with {status})",
         "Could not open URL (/usr/bin/open exited with {status})";
+    keep_awake(error),
+        "スリープ防止を有効にできません: {error}",
+        "Could not keep the computer awake: {error}";
     zoom_meeting,
         "Zoom 会議",
         "Zoom Meeting";

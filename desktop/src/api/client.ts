@@ -75,8 +75,8 @@ export interface StorageLocations {
 
 /** Emitted by the Rust Zoom / timetable auto-recorder (`zoom_auto.rs`). */
 export interface ZoomAutoRecordEvent {
-  kind: "started" | "waiting_for_reconnect" | "reconnected" | "resumed" | "stopped" | "joined" | "error";
-  source?: "zoom" | "timetable";
+  kind: "started" | "waiting_for_reconnect" | "reconnected" | "resumed" | "stopped" | "class_ended" | "joined" | "error";
+  source?: "zoom" | "timetable" | "keep_awake";
   session_id: string | null;
   message: string | null;
 }
@@ -340,6 +340,7 @@ export interface LocalSettingsState {
   zoomAutoFillTitle: boolean;
   zoomAutoStart: boolean;
   zoomAutoStop: boolean;
+  keepAwake: boolean;
   timetableAutoStart: boolean;
   timetableAutoJoin: boolean;
   timetableAutoJoinLeadMinutes: number;
@@ -887,6 +888,7 @@ let demoSettings: LocalSettingsState = {
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
   zoomAutoStop: true,
+  keepAwake: false,
   timetableAutoStart: false,
   timetableAutoJoin: false,
   timetableAutoJoinLeadMinutes: 5,
@@ -1132,6 +1134,7 @@ function mapBackendSettings(raw: Record<string, any>): LocalSettingsState {
     zoomAutoFillTitle: raw.zoom_auto_fill_title !== undefined ? Boolean(raw.zoom_auto_fill_title) : true,
     zoomAutoStart: Boolean(raw.zoom_auto_start ?? false),
     zoomAutoStop: raw.zoom_auto_stop !== undefined ? Boolean(raw.zoom_auto_stop) : true,
+    keepAwake: Boolean(raw.keep_awake ?? false),
     timetableAutoStart: Boolean(raw.timetable_auto_start ?? false),
     timetableAutoJoin: Boolean(raw.timetable_auto_join ?? false),
     timetableAutoJoinLeadMinutes: Number(raw.timetable_auto_join_lead_minutes ?? 5),
@@ -1185,6 +1188,7 @@ function toBackendSettings(s: LocalSettingsState): Record<string, unknown> {
     zoom_auto_fill_title: s.zoomAutoFillTitle,
     zoom_auto_start: s.zoomAutoStart,
     zoom_auto_stop: s.zoomAutoStop,
+    keep_awake: s.keepAwake,
     timetable_auto_start: s.timetableAutoStart,
     timetable_auto_join: s.timetableAutoJoin,
     timetable_auto_join_lead_minutes: s.timetableAutoJoinLeadMinutes,

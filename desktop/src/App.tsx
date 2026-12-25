@@ -96,6 +96,7 @@ const DEFAULT_SETTINGS: LocalSettingsState = {
   zoomAutoFillTitle: true,
   zoomAutoStart: false,
   zoomAutoStop: true,
+  keepAwake: false,
   timetableAutoStart: false,
   timetableAutoJoin: false,
   timetableAutoJoinLeadMinutes: 5,
@@ -587,7 +588,9 @@ export const App: React.FC = () => {
       const ttMsgs = t.timetable;
       const isTimetable = e.source === "timetable";
       setZoomReconnectPending(!isTimetable && e.kind === "waiting_for_reconnect");
-      if (e.kind === "error") {
+      if (e.source === "keep_awake") {
+        setErrorMsg(e.message ?? "");
+      } else if (e.kind === "error") {
         setErrorMsg(
           translate(isTimetable ? "timetable.autoError" : "zoomAuto.error", { message: e.message ?? "" })
         );
@@ -605,7 +608,7 @@ export const App: React.FC = () => {
       } else if (e.kind === "waiting_for_reconnect") {
         setNoticeMsg(null);
       } else {
-        if (e.kind === "stopped") {
+        if (e.kind === "stopped" || e.kind === "class_ended") {
           elapsedBaseMsRef.current = 0;
           recordingSegmentStartRef.current = null;
           setElapsedBaseMs(0);

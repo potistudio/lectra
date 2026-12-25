@@ -35,6 +35,7 @@ Lectra デスクトップのローカル永続化、保存先移動、設定・�
 - **設定値への秘密情報混入防止**: キー名（`secret`, `token`, `password`, `api_key` 等）と値パターン（`sk-`, `lct-`, `ghp_`, `Bearer `, URL ユーザー情報等）を拒否する。
 - **初期値（Default Deny）**: 自動録音（`auto_record_enabled` / `zoom_auto_start` / `timetable_auto_start`）・時間割自動参加（`timetable_auto_join`）・マイク収録（`microphone_enabled`）・クラウド ASR フォールバック（`cloud_asr_fallback_enabled`）・サーバー接続（`server_url`）はすべて初期 OFF / `None`。
 - **既定の動作設定**: 言語 `ja`、テーマ `dark`（UI では `light`/`dark` 選択）、再接続猶予 30 秒、チャンク長 30 秒、保持期間 365 日、内蔵 AI 要約（`summary_engine: "builtin"`, `llm_model_id: "qwen3.5-9b-gguf"`）、ASR `cohere-transcribe-2.0`、リアルタイム字幕 ON（対応環境は `moonshine-small-ja`、非対応は `cohere-transcribe-2.0-nano`）、録音後・取り込み後の自動文字起こし ON。
+- **スリープ防止（`keep_awake.rs`）**: `keep_awake`（初期 OFF）が ON の間、システムのスリープを抑止する（画面の消灯は妨げない）。Windows は `SetThreadExecutionState`、macOS は `caffeinate -i`、Linux は `systemd-inhibit` を使い、いずれも Lectra の終了で解除される。授業の自動参加・自動録音はスリープ中に動かないため。失敗した場合はエラーを表示する。
 - **旧設定マイグレーション**: 起動時に旧 `ollama` 設定を内蔵 AI（`builtin` + 対応 GGUF ID）へ自動移行する。
 - **OS キーリング（`secrets.rs`）**: `keyring` v3（macOS Keychain / Windows Credential Manager / Linux Secret Service）にサービス名 `"Lectra"`、アカウント `"cloud-api:{provider}"` で API キーを保存する。UI には設定済み有無（`bool`）のみ返し、実値はクラウド呼び出し直前にのみ読み出す。
 - **設定画面（`SettingsPage.tsx`）**: 「一般」「モデル」「保存」「このアプリについて」の 4 タブ構成。

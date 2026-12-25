@@ -9,6 +9,7 @@ pub mod chat;
 mod chat_tools;
 pub mod commands;
 pub mod exporter;
+mod keep_awake;
 pub mod llm_runtime;
 pub mod local_summary;
 mod live_ask;

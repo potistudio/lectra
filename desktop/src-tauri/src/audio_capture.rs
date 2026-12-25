@@ -47,6 +47,9 @@ const LIVE_PREVIEW_STEP: usize = (TARGET_SAMPLE_RATE as usize * 35) / 100;
 const LIVE_VAD_MIN_COMMIT: usize = TARGET_SAMPLE_RATE as usize * 2;
 /// Trailing silence duration treated as an utterance boundary (~0.45 s).
 const LIVE_VAD_SILENCE: usize = (TARGET_SAMPLE_RATE as usize * 45) / 100;
+/// `rms_to_level` value of -50 dBFS: quieter than this does not count as sound. A Zoom meeting in
+/// which nobody speaks delivers digital silence.
+const SOUND_LEVEL: f32 = 1.0 / 6.0;
 /// RMS threshold (i16 scale, ~-44 dBFS) below which trailing audio counts as silence.
 const LIVE_VAD_SILENCE_RMS: f32 = 200.0;
 
@@ -209,6 +212,8 @@ struct Shared {
     paused: AtomicBool,
     dropped: AtomicU64,
     levels: Mutex<[f32; LEVEL_HISTORY]>,
+    /// Capture start (or last resume) and the last time something audible arrived.
+    sound: Mutex<(Instant, Option<Instant>)>,
     error: Mutex<Option<String>>,
     live: Mutex<LiveAudio>,
 }
@@ -219,6 +224,7 @@ impl Shared {
             paused: AtomicBool::new(false),
             dropped: AtomicU64::new(0),
             levels: Mutex::new([0.0; LEVEL_HISTORY]),
+            sound: Mutex::new((Instant::now(), None)),
             error: Mutex::new(None),
             live: Mutex::new(LiveAudio::default()),
         }
@@ -228,6 +234,11 @@ impl Shared {
         if let Ok(mut l) = self.levels.lock() {
             l.rotate_left(1);
             l[LEVEL_HISTORY - 1] = level.clamp(0.0, 1.0);
+        }
+        if level > SOUND_LEVEL {
+            if let Ok(mut s) = self.sound.lock() {
+                s.1 = Some(Instant::now());
+            }
         }
     }
 
@@ -626,7 +637,21 @@ impl CaptureHandle {
     pub fn resume(&self) -> Result<(), String> {
         self.tx.send(Msg::Resume).map_err(|_| "audio pipeline stopped".to_string())?;
         self.shared.paused.store(false, Ordering::SeqCst);
+        // Silence is counted from the resume, not across the pause.
+        if let Ok(mut s) = self.shared.sound.lock() {
+            *s = (Instant::now(), None);
+        }
         Ok(())
+    }
+
+    /// How long nothing audible has arrived.
+    pub fn silent_for(&self) -> Duration {
+        self.shared.sound.lock().map(|s| s.1.unwrap_or(s.0).elapsed()).unwrap_or_default()
+    }
+
+    /// Something audible arrived within the last `window`.
+    pub fn heard_within(&self, window: Duration) -> bool {
+        self.shared.sound.lock().is_ok_and(|s| s.1.is_some_and(|at| at.elapsed() <= window))
     }
 
     pub fn level(&self) -> AudioLevelReport {

@@ -501,6 +501,11 @@ impl AppState {
         (session_id, self.stop_recording_locked(&mut rec))
     }
 
+    /// How long the running capture has heard nothing; `None` when not capturing.
+    pub(crate) fn capture_silent_for(&self) -> Option<std::time::Duration> {
+        lock(&self.capture).as_ref().map(|c| c.silent_for())
+    }
+
     /// Stop an automatic recording only if it is still the session that requested the stop.
     pub(crate) fn stop_recording_for(&self, session_id: &str) -> Result<bool, String> {
         let mut rec = lock(&self.recorder);

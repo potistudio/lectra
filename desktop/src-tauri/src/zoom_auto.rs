@@ -7,25 +7,33 @@
 //!   reconnection with capture paused; return before the deadline to continue the same session;
 //! - recordings the user started or stopped by hand are never touched: stopping an automatic
 //!   recording while still in the meeting suppresses auto start until that meeting ends;
-//! - a failed start is not retried until the meeting ends (no error loop).
+//! - a failed start is not retried until the meeting ends (no error loop);
+//! - a meeting that stays open after the timetable class ended does not record on forever: after
+//!   `CLASS_END_SILENCE` the recording is finalized, and the next class starts a new one as soon
+//!   as the meeting is audible again.
 //!
 //! Zoom merely running (home/lobby windows) never counts as a meeting (see `zoom_window`).
 
+use crate::audio_capture::CaptureHandle;
 use crate::commands::AppState;
+use chrono::NaiveDateTime;
 use crate::models::RecordingState;
 use serde::Serialize;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 const POLL: Duration = Duration::from_secs(3);
+/// Silence after the class has ended that finalizes an automatic recording.
+const CLASS_END_SILENCE: Duration = Duration::from_secs(5 * 60);
 /// Event the UI listens to (refresh state, show a notice or the error).
 pub const EVENT: &str = "zoom-auto-record";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AutoEvent {
-    /// `started` | `waiting_for_reconnect` | `reconnected` | `resumed` | `stopped` | `joined` | `error`
+    /// `started` | `waiting_for_reconnect` | `reconnected` | `resumed` | `stopped` | `class_ended` |
+    /// `joined` | `error`
     pub kind: &'static str,
-    /// `"zoom"` | `"timetable"`
+    /// `"zoom"` | `"timetable"` | `"keep_awake"`
     pub source: &'static str,
     pub session_id: Option<String>,
     pub message: Option<String>,
@@ -38,11 +46,18 @@ pub fn run_loop(app: AppHandle) {
     let mut timetable_auto = TimetableAutoRecorder::default();
     let mut timetable_joiner = TimetableAutoJoiner::default();
     let mut previous = None;
+    let mut keep_awake = crate::keep_awake::KeepAwake::default();
+    // Listens (without saving) for the next class after a class-end stop.
+    let mut listener: Option<CaptureHandle> = None;
     let epoch = Instant::now();
     loop {
         std::thread::sleep(POLL);
         let state = app.state::<AppState>();
         let Ok(settings) = state.get_app_settings() else { continue };
+        if let Err(e) = keep_awake.set(settings.keep_awake) {
+            let message = Some(crate::messages::keep_awake(&settings.language, &e));
+            let _ = app.emit(EVENT, AutoEvent { kind: "error", source: "keep_awake", session_id: None, message });
+        }
         let detection = crate::zoom_window::detect_zoom_meeting(&[]);
         if previous.as_ref() != Some(&detection) {
             let _ = app.emit("zoom-detection-updated", &detection);
@@ -97,7 +112,34 @@ pub fn run_loop(app: AppHandle) {
 
         let rec_state = state.recording_state();
         let active = state.active_session_id();
+        // The class of an automatic recording, or the one a stopped recording is waiting for.
+        let class = state
+            .current_timetable_match(crate::timetable::DEFAULT_LEAD_MINUTES)
+            .ok()
+            .flatten()
+            .and_then(|m| ClassRef::today(&m));
+        if auto.is_standby() && rec_state == RecordingState::Idle {
+            if listener.is_none() {
+                let locale = settings.language.as_str();
+                let opened = crate::commands::zoom_capture_source(locale)
+                    .and_then(|source| CaptureHandle::start_localized(source, std::sync::Arc::new(|_| Ok(())), locale));
+                match opened {
+                    Ok(handle) => listener = Some(handle),
+                    Err(e) => {
+                        auto.start_failed();
+                        let _ = app.emit(EVENT, AutoEvent { kind: "error", source: "zoom", session_id: None, message: Some(e) });
+                    }
+                }
+            }
+        } else {
+            listener = None;
+        }
+        let quiet = state.capture_silent_for().is_some_and(|d| d >= CLASS_END_SILENCE);
         let action = auto.step(AutoInput {
+            class: class.as_ref(),
+            now: chrono::Local::now().naive_local(),
+            quiet,
+            heard: listener.as_ref().is_some_and(|l| l.heard_within(POLL * 2)),
             enabled: settings.zoom_auto_start,
             auto_stop: settings.zoom_auto_stop,
             can_start,
@@ -110,6 +152,7 @@ pub fn run_loop(app: AppHandle) {
         let zoom_event = match action {
             AutoAction::None => None,
             AutoAction::Start => {
+                listener = None;
                 let mut status = detection;
                 if let Some(title) = status.suggested_title.as_deref() {
                     let Ok(courses) = state.list_courses() else { continue };
@@ -161,7 +204,8 @@ pub fn run_loop(app: AppHandle) {
                 let result = if resume { state.resume_recording().map(|_| ()) } else { Ok(()) };
                 Some(outcome(result, if resume { "resumed" } else { "reconnected" }, active.clone()))
             }
-            AutoAction::Stop => {
+            action @ (AutoAction::Stop | AutoAction::ClassEnded) => {
+                let kind = if action == AutoAction::Stop { "stopped" } else { "class_ended" };
                 if let Some(session_id) = active.clone() {
                     let result = match state.stop_recording_for(&session_id) {
                         Ok(false) => None, // Already saved or replaced by a manual recording.
@@ -171,7 +215,7 @@ pub fn run_loop(app: AppHandle) {
                     if let Some(result) = result {
                         // Saved by the automatic stop (after the reconnect grace, if any): process it.
                         crate::auto_process::spawn(app.clone(), session_id.clone());
-                        Some(outcome(result, "stopped", Some(session_id)))
+                        Some(outcome(result, kind, Some(session_id)))
                     } else {
                         None
                     }
@@ -273,10 +317,34 @@ pub enum AutoAction {
     WaitForReconnect { pause: bool },
     Reconnected { resume: bool },
     Stop,
+    /// The class is over and nothing is being said, though the meeting is still open: finalize,
+    /// then wait in the same meeting for the next class.
+    ClassEnded,
+}
+
+/// A timetable class occurrence, as far as ending a recording needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassRef {
+    pub key: String,
+    pub ends_at: NaiveDateTime,
+}
+
+impl ClassRef {
+    fn today(m: &crate::timetable::TimetableMatch) -> Option<Self> {
+        let end = chrono::NaiveTime::parse_from_str(&m.end_time, "%H:%M").ok()?;
+        Some(Self { key: m.occurrence_key.clone(), ends_at: chrono::Local::now().date_naive().and_time(end) })
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct AutoInput<'a> {
+    /// The class in session now (or about to start).
+    pub class: Option<&'a ClassRef>,
+    pub now: NaiveDateTime,
+    /// The recording has heard nothing for `CLASS_END_SILENCE`.
+    pub quiet: bool,
+    /// While standing by: the meeting is audible again.
+    pub heard: bool,
     pub enabled: bool,
     pub auto_stop: bool,
     /// A meeting window is on screen: a new recording may start.
@@ -299,6 +367,10 @@ pub struct ZoomAutoRecorder {
     paused_by_auto: bool,
     /// No auto start until the current meeting ends (user stopped it, or start failed).
     suppressed: bool,
+    /// The class the owned recording belongs to.
+    class: Option<ClassRef>,
+    /// Stopped at the end of this class while the meeting stayed open.
+    finished: Option<ClassRef>,
 }
 
 impl ZoomAutoRecorder {
@@ -314,6 +386,10 @@ impl ZoomAutoRecorder {
         }
         if !i.meeting_open && self.auto_session.is_none() {
             self.suppressed = false;
+            self.finished = None;
+        }
+        if !i.enabled || !i.auto_stop {
+            self.finished = None;
         }
         if !i.enabled {
             return AutoAction::None;
@@ -333,6 +409,24 @@ impl ZoomAutoRecorder {
         {
             self.release();
             return AutoAction::Stop;
+        }
+        if self.auto_session.is_some() {
+            if self.class.is_none() {
+                self.class = i.class.cloned();
+            }
+            let over = self.class.as_ref().is_some_and(|c| i.now > c.ends_at);
+            if over && i.quiet && i.meeting_open && *i.state == RecordingState::Recording {
+                self.finished = self.class.take();
+                self.release();
+                return AutoAction::ClassEnded;
+            }
+        } else if let Some(done) = &self.finished {
+            let next = i.class.is_some_and(|c| c.key != done.key);
+            return if next && i.heard && !self.suppressed && *i.state == RecordingState::Idle {
+                AutoAction::Start
+            } else {
+                AutoAction::None
+            };
         }
         let present = if self.auto_session.is_some() { i.meeting_open } else { i.can_start };
         match (self.auto_session.is_some(), present) {
@@ -367,6 +461,8 @@ impl ZoomAutoRecorder {
     /// The caller started the recording that `Start` asked for.
     pub fn started(&mut self, session_id: String) {
         self.auto_session = Some(session_id);
+        self.class = None;
+        self.finished = None;
         self.missing_since_ms = None;
         self.paused_by_auto = false;
     }
@@ -374,12 +470,19 @@ impl ZoomAutoRecorder {
     /// Starting failed (e.g. Zoom audio unavailable): do not retry during this meeting.
     pub fn start_failed(&mut self) {
         self.suppressed = true;
+        self.finished = None;
+    }
+
+    /// Waiting in a meeting for the class after the one just recorded.
+    pub fn is_standby(&self) -> bool {
+        self.finished.is_some()
     }
 
     fn release(&mut self) {
         self.auto_session = None;
         self.missing_since_ms = None;
         self.paused_by_auto = false;
+        self.class = None;
     }
 }
 
@@ -506,6 +609,10 @@ mod tests {
         /// One poll; applies the action like the app would and returns it.
         fn tick(&mut self, enabled: bool, in_meeting: bool, now_ms: i64) -> AutoAction {
             let action = self.auto.step(AutoInput {
+                class: None,
+                now: NaiveDateTime::default(),
+                quiet: false,
+                heard: false,
                 enabled,
                 auto_stop: self.auto_stop,
                 can_start: in_meeting,
@@ -633,6 +740,10 @@ mod tests {
     fn failed_start_is_not_retried_in_the_same_meeting() {
         let mut s = Sim::new();
         let a = s.auto.step(AutoInput {
+            class: None,
+            now: NaiveDateTime::default(),
+            quiet: false,
+            heard: false,
             enabled: true,
             auto_stop: true,
             can_start: true,
@@ -721,6 +832,10 @@ mod tests {
         let mut auto = ZoomAutoRecorder::default();
         let mut step = |can_start, meeting_open, state: RecordingState, session: Option<&str>, now_ms| {
             let action = auto.step(AutoInput {
+                class: None,
+                now: NaiveDateTime::default(),
+                quiet: false,
+                heard: false,
                 enabled: true,
                 auto_stop: true,
                 can_start,
@@ -741,6 +856,44 @@ mod tests {
         assert_eq!(step(false, true, RecordingState::Recording, Some("s1"), 60_000), AutoAction::None);
         assert_eq!(step(false, false, RecordingState::Recording, Some("s1"), 63_000), AutoAction::WaitForReconnect { pause: true });
         assert_eq!(step(false, false, RecordingState::Paused, Some("s1"), 73_000), AutoAction::Stop);
+    }
+
+    #[test]
+    fn a_meeting_left_open_after_class_is_split_at_the_next_class() {
+        let at = |h: u32, m: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap().and_hms_opt(h, m, 0).unwrap();
+        let second = ClassRef { key: "2".into(), ends_at: at(11, 50) };
+        let fourth = ClassRef { key: "4".into(), ends_at: at(15, 50) };
+        let mut auto = ZoomAutoRecorder::default();
+        let mut step = |class: Option<&ClassRef>, now, quiet, heard, state: RecordingState, session: Option<&str>| {
+            let action = auto.step(AutoInput {
+                class,
+                now,
+                quiet,
+                heard,
+                enabled: true,
+                auto_stop: true,
+                can_start: true,
+                meeting_open: true,
+                state: &state,
+                active_session_id: session,
+                now_ms: 0,
+                grace_ms: 10_000,
+            });
+            if action == AutoAction::Start {
+                auto.started("s".into());
+            }
+            action
+        };
+        use RecordingState::{Idle, Recording};
+        assert_eq!(step(Some(&second), at(10, 15), false, false, Idle, None), AutoAction::Start);
+        // Silence during class, or talk past its end, keeps the recording.
+        assert_eq!(step(Some(&second), at(11, 0), true, false, Recording, Some("s")), AutoAction::None);
+        assert_eq!(step(None, at(11, 55), false, false, Recording, Some("s")), AutoAction::None);
+        assert_eq!(step(None, at(12, 0), true, false, Recording, Some("s")), AutoAction::ClassEnded);
+        // Still in the meeting: wait for another class, and for someone to speak.
+        assert_eq!(step(None, at(12, 30), false, true, Idle, None), AutoAction::None);
+        assert_eq!(step(Some(&fourth), at(14, 5), false, false, Idle, None), AutoAction::None);
+        assert_eq!(step(Some(&fourth), at(14, 18), false, true, Idle, None), AutoAction::Start);
     }
 
     #[test]

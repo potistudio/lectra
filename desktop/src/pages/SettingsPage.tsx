@@ -334,6 +334,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           <section className="card stack">
             <h2 className="card-title">
+              <SymIcon name="moon" size="sm" className="sd-icon-primary" />
+              {t.settings.powerTitle}
+            </h2>
+            <div className="switch-row">
+              <Switch
+                label={t.settings.keepAwakeLabel}
+                helperText={t.settings.keepAwakeHint}
+                checked={settings.keepAwake}
+                onCheckedChange={(details) => onUpdateSettings({ keepAwake: details.checked })}
+              />
+            </div>
+          </section>
+
+          <section className="card stack">
+            <h2 className="card-title">
               <SymIcon name="mic" size="sm" className="sd-icon-primary" />
               {t.settings.recordingTitle}
             </h2>

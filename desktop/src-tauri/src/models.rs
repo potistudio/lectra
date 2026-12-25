@@ -377,6 +377,8 @@ pub struct AppSettings {
     pub zoom_join_mic: String,
     /// Preferred video state when joining Zoom via Lectra (`"off"` | `"on"`).
     pub zoom_join_video: String,
+    /// Keep the computer from sleeping while Lectra runs (off by default).
+    pub keep_awake: bool,
     /// Retention period in days (0 = unlimited, SPEC-01 §11). Expired local audio is removed, preserving transcripts and summaries.
     pub retention_days: i64,
 }
@@ -434,6 +436,7 @@ impl Default for AppSettings {
             zoom_join_auto_confirm: true,
             zoom_join_mic: "mute".into(),
             zoom_join_video: "off".into(),
+            keep_awake: false,
             retention_days: 365,
         }
     }
