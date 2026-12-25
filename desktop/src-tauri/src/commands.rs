@@ -516,6 +516,16 @@ impl AppState {
         Ok(true)
     }
 
+    /// Like `stop_recording_for`, but leaves a paused recording alone.
+    pub(crate) fn stop_recording_if_running(&self, session_id: &str) -> Result<bool, String> {
+        let mut rec = lock(&self.recorder);
+        if rec.active_session_id() != Some(session_id) || *rec.state() != RecordingState::Recording {
+            return Ok(false);
+        }
+        self.stop_recording_locked(&mut rec)?;
+        Ok(true)
+    }
+
     fn stop_recording_locked(&self, rec: &mut RecordingController) -> Result<RecordingState, String> {
         let sid = rec.active_session_id().map(str::to_string);
         if !matches!(rec.state(), RecordingState::Recording | RecordingState::Paused) {

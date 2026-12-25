@@ -587,10 +587,13 @@ export const App: React.FC = () => {
       const msgs = t.zoomAuto;
       const ttMsgs = t.timetable;
       const isTimetable = e.source === "timetable";
-      setZoomReconnectPending(!isTimetable && e.kind === "waiting_for_reconnect");
+      // A power error says nothing about the meeting: leave the reconnect state as it is.
       if (e.source === "keep_awake") {
         setErrorMsg(e.message ?? "");
-      } else if (e.kind === "error") {
+        return;
+      }
+      setZoomReconnectPending(!isTimetable && e.kind === "waiting_for_reconnect");
+      if (e.kind === "error") {
         setErrorMsg(
           translate(isTimetable ? "timetable.autoError" : "zoomAuto.error", { message: e.message ?? "" })
         );

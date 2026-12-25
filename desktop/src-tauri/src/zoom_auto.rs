@@ -207,8 +207,19 @@ pub fn run_loop(app: AppHandle) {
             action @ (AutoAction::Stop | AutoAction::ClassEnded) => {
                 let kind = if action == AutoAction::Stop { "stopped" } else { "class_ended" };
                 if let Some(session_id) = active.clone() {
-                    let result = match state.stop_recording_for(&session_id) {
-                        Ok(false) => None, // Already saved or replaced by a manual recording.
+                    let stopped = if action == AutoAction::ClassEnded {
+                        state.stop_recording_if_running(&session_id)
+                    } else {
+                        state.stop_recording_for(&session_id)
+                    };
+                    let result = match stopped {
+                        Ok(false) => {
+                            // Paused by the user just now, or already saved / replaced by a manual one.
+                            if action == AutoAction::ClassEnded && state.active_session_id().as_deref() == Some(session_id.as_str()) {
+                                auto.class_end_declined(session_id.clone());
+                            }
+                            None
+                        }
                         Ok(true) => Some(Ok(())),
                         Err(error) => Some(Err(error)),
                     };
@@ -371,10 +382,20 @@ pub struct ZoomAutoRecorder {
     class: Option<ClassRef>,
     /// Stopped at the end of this class while the meeting stayed open.
     finished: Option<ClassRef>,
+    /// The class at the moment `Start` was asked for; it may be over by the next poll.
+    starting: Option<ClassRef>,
 }
 
 impl ZoomAutoRecorder {
     pub fn step(&mut self, i: AutoInput<'_>) -> AutoAction {
+        let action = self.decide(i);
+        if action == AutoAction::Start {
+            self.starting = i.class.cloned();
+        }
+        action
+    }
+
+    fn decide(&mut self, i: AutoInput<'_>) -> AutoAction {
         // The user stopped (or replaced) our recording: let go, and stay out of this meeting.
         if let Some(own) = &self.auto_session {
             if i.active_session_id != Some(own.as_str()) {
@@ -461,7 +482,7 @@ impl ZoomAutoRecorder {
     /// The caller started the recording that `Start` asked for.
     pub fn started(&mut self, session_id: String) {
         self.auto_session = Some(session_id);
-        self.class = None;
+        self.class = self.starting.take();
         self.finished = None;
         self.missing_since_ms = None;
         self.paused_by_auto = false;
@@ -471,6 +492,12 @@ impl ZoomAutoRecorder {
     pub fn start_failed(&mut self) {
         self.suppressed = true;
         self.finished = None;
+    }
+
+    /// The recording `ClassEnded` asked to stop was paused by the user in the meantime: keep it.
+    pub fn class_end_declined(&mut self, session_id: String) {
+        self.auto_session = Some(session_id);
+        self.class = self.finished.take();
     }
 
     /// Waiting in a meeting for the class after the one just recorded.
@@ -894,6 +921,35 @@ mod tests {
         assert_eq!(step(None, at(12, 30), false, true, Idle, None), AutoAction::None);
         assert_eq!(step(Some(&fourth), at(14, 5), false, false, Idle, None), AutoAction::None);
         assert_eq!(step(Some(&fourth), at(14, 18), false, true, Idle, None), AutoAction::Start);
+    }
+
+    #[test]
+    fn a_class_that_ends_right_after_the_start_is_still_remembered() {
+        let at = |h: u32, m: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap().and_hms_opt(h, m, 0).unwrap();
+        let second = ClassRef { key: "2".into(), ends_at: at(11, 50) };
+        let mut auto = ZoomAutoRecorder::default();
+        let input = |class, now, quiet, state, session| AutoInput {
+            class,
+            now,
+            quiet,
+            heard: false,
+            enabled: true,
+            auto_stop: true,
+            can_start: true,
+            meeting_open: true,
+            state,
+            active_session_id: session,
+            now_ms: 0,
+            grace_ms: 10_000,
+        };
+        let (idle, recording) = (RecordingState::Idle, RecordingState::Recording);
+        assert_eq!(auto.step(input(Some(&second), at(11, 49), false, &idle, None)), AutoAction::Start);
+        auto.started("s".into());
+        assert_eq!(auto.step(input(None, at(11, 56), true, &recording, Some("s"))), AutoAction::ClassEnded);
+        // The user paused before the stop went through: the recording stays ours.
+        auto.class_end_declined("s".into());
+        assert!(!auto.is_standby());
+        assert_eq!(auto.step(input(None, at(11, 57), true, &recording, Some("s"))), AutoAction::ClassEnded);
     }
 
     #[test]
