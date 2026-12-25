@@ -28,7 +28,7 @@ cd lectra/packaging/arch
 makepkg -si
 ```
 
-更新するときは、`PKGBUILD` の `pkgver` を書き換えて `updpkgsums`（`pacman-contrib`）を実行してから、`makepkg -si` し直してください。
+アプリ内更新は `.deb` 向けのため、Arch では使えません。更新するときは、`PKGBUILD` の `pkgver` を書き換えて `updpkgsums`（`pacman-contrib`）を実行してから、`makepkg -si` し直してください。
 
 ## できること
 
